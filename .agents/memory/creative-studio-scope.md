@@ -122,3 +122,10 @@ Responsive Studio layouts must use the available Studio width rather than the ou
 **Why:** The mobile application can occupy a narrow column inside a wide browser. Viewport breakpoints then activate desktop grids inside that column and crush cards and rows.
 
 **How to apply:** Use container-responsive layouts in shared Studio components. Do not globally override mobile breakpoints, which would affect unrelated screens.
+
+Creative Studio assets come from a mixture of SharePoint/OneDrive, direct media
+links and a NAS platform.
+
+**Why:** The user confirmed mixed sources and explicitly added NAS to the requirement.
+
+**How to apply:** Do not assume every asset URL is a direct public file or browser-embeddable. Preserve source permissions and establish the NAS vendor and external accessibility before choosing a preview integration.
