@@ -3,14 +3,33 @@ import { logger } from "./logger";
 
 let db: admin.database.Database | null = null;
 
+function getProjectIdFromServiceAccount(): string | null {
+  const raw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as { project_id?: unknown };
+    if (typeof parsed?.project_id === "string" && parsed.project_id.trim()) {
+      return parsed.project_id.trim();
+    }
+  } catch {
+    // Malformed JSON is surfaced by initFirebaseAdmin().
+  }
+  return null;
+}
+
 export function getStorageBucketName(): string | null {
-  const name = (
+  const explicit = (
     process.env.CREATIVE_STUDIO_STORAGE_BUCKET ||
     process.env.FIREBASE_STORAGE_BUCKET ||
     process.env.VITE_FIREBASE_STORAGE_BUCKET ||
     ""
   ).trim();
-  return name || null;
+  if (explicit) return explicit;
+
+  const projectId =
+    (process.env.VITE_FIREBASE_PROJECT_ID || "").trim() ||
+    getProjectIdFromServiceAccount();
+  return projectId ? `${projectId}.firebasestorage.app` : null;
 }
 
 function initFirebaseAdmin(): void {
