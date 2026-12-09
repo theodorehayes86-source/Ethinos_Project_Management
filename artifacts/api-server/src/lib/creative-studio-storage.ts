@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import cron from "node-cron";
 import { getAdminDatabase, getAdminStorage, getStorageBucketName } from "./firebase-admin";
-import { fail, projectRepoEntry, StudioError, values, type RecordData } from "./creative-studio";
+import { fail, isStoredRepoFile, projectRepoEntry, StudioError, values, type RecordData } from "./creative-studio";
 import { withJobLock } from "./job-lock";
 import { logger } from "./logger";
 
 export const REPO_OBJECT_PREFIX = "creative-studio-repo/";
+export const DELIVERABLE_OBJECT_PREFIX = "creative-studio-deliverables/";
 export const DAY_MS = 86_400_000;
 export const RESERVATION_TTL_MS = 30 * 60_000; // 30 minutes
 export const ORPHAN_GRACE_MS = 60 * 60_000; // 1 hour
@@ -302,7 +303,7 @@ export async function saveStorageSettings(input: RecordData, uid: string): Promi
   const minFloor = now + MIN_PRE_DELETE_WARNING_DAYS * DAY_MS;
   for (const [clientId, entries] of Object.entries(allRepo)) {
     for (const entry of values(entries)) {
-      if (entry.kind !== "pdf" || entry.status !== "trashed") continue;
+      if (!isStoredRepoFile(entry) || entry.status !== "trashed") continue;
       let newScheduled: number | null = null;
       if (next.autoPurgeEnabled && !entry.retained) {
         const computed = (entry.trashedAt ?? now) + next.trashRetentionDays * DAY_MS;
@@ -508,27 +509,61 @@ export async function reconcileStorage(now = Date.now()): Promise<{
 
   try {
     const { bucket } = getRepositoryBucket();
-    const [files] = await bucket.getFiles({ prefix: REPO_OBJECT_PREFIX });
+    const [[repoFiles], [deliverableFiles]] = await Promise.all([
+      bucket.getFiles({ prefix: REPO_OBJECT_PREFIX }),
+      bucket.getFiles({ prefix: DELIVERABLE_OBJECT_PREFIX }),
+    ]);
     const actualByPath = new Map<string, { size: number; createdAt: number; file: any }>();
-    for (const file of files) {
+    for (const file of [...repoFiles, ...deliverableFiles]) {
       const size = Number(file.metadata?.size ?? 0);
       const createdAt = Date.parse(file.metadata?.timeCreated ?? "") || 0;
       actualByPath.set(file.name, { size: Number.isFinite(size) ? size : 0, createdAt, file });
     }
 
-    const allRepo = (await read("creativeStudio/repository")) ?? {};
+    const [allRepo, allItems] = await Promise.all([
+      read("creativeStudio/repository"),
+      read("creativeStudio/items"),
+    ]);
     const referencedPaths = new Set<string>();
     let liveBytes = 0;
     let trashBytes = 0;
 
-    for (const entries of Object.values(allRepo)) {
+    for (const entries of Object.values(allRepo ?? {})) {
       for (const entry of values(entries)) {
-        if (entry.kind !== "pdf" || !entry.objectPath) continue;
+        if (!isStoredRepoFile(entry)) continue;
         referencedPaths.add(entry.objectPath);
         const actual = actualByPath.get(entry.objectPath);
         const bytes = actual ? actual.size : Number(entry.sizeBytes ?? 0);
         if (entry.status === "trashed") trashBytes += bytes;
         else liveBytes += bytes;
+      }
+    }
+
+    for (const clientItems of Object.values(allItems ?? {})) {
+      for (const item of values(clientItems)) {
+        for (const asset of values(item.assets)) {
+          if (asset.objectPath && !referencedPaths.has(asset.objectPath)) {
+            referencedPaths.add(asset.objectPath);
+            const actual = actualByPath.get(asset.objectPath);
+            liveBytes += actual ? actual.size : Number(asset.sizeBytes ?? 0);
+          }
+          for (const hist of values(asset.history)) {
+            if (hist.objectPath && !referencedPaths.has(hist.objectPath)) {
+              referencedPaths.add(hist.objectPath);
+              const actual = actualByPath.get(hist.objectPath);
+              liveBytes += actual ? actual.size : Number(hist.sizeBytes ?? 0);
+            }
+          }
+        }
+        for (const approval of Object.values(item.approvals ?? {})) {
+          for (const sa of values((approval as RecordData)?.snapshot?.assets)) {
+            if (sa.objectPath && !referencedPaths.has(sa.objectPath)) {
+              referencedPaths.add(sa.objectPath);
+              const actual = actualByPath.get(sa.objectPath);
+              liveBytes += actual ? actual.size : Number(sa.sizeBytes ?? 0);
+            }
+          }
+        }
       }
     }
 
@@ -595,7 +630,7 @@ export async function reconcileStorage(now = Date.now()): Promise<{
 export async function purgeSingleTrashedPdf(clientId: string, entryId: string, expectedRevision?: number): Promise<void> {
   const ref = db().ref(`creativeStudio/repository/${clientId}/${entryId}`);
   const entry = (await ref.once("value")).val();
-  if (!entry || entry.kind !== "pdf") fail(404, "Repository file not found.");
+  if (!entry || !isStoredRepoFile(entry)) fail(404, "Repository file not found.");
   if (entry.status !== "trashed") fail(409, "Move file to trash before permanently purging.");
   if (entry.retained === true) fail(409, "This file has a retention hold and cannot be purged until the hold is removed.");
   if (expectedRevision !== undefined && entry.revision !== expectedRevision) {
@@ -657,7 +692,7 @@ export async function getStorageOverview(
     let trashCount = 0;
 
     for (const raw of entries) {
-      if (raw.kind !== "pdf") continue;
+      if (!isStoredRepoFile(raw)) continue;
       const entry = projectRepoEntry(raw);
       const campaign = entry.campaignId ? campaigns.get(entry.campaignId) ?? null : null;
       const expiresAt =
@@ -883,11 +918,11 @@ export async function runStorageCleanupWorker(now = Date.now()): Promise<{
     const settings = await getStorageSettings();
     const allRepo = (await read("creativeStudio/repository")) ?? {};
 
-    // 2. Policy-driven auto-purge of trashed PDFs (disabled by default; requires explicit confirmation)
+    // 2. Policy-driven auto-purge of trashed files (disabled by default; requires explicit confirmation)
     if (settings.autoPurgeEnabled && settings.policyConfirmedAt) {
       for (const [clientId, entries] of Object.entries(allRepo)) {
         for (const entry of values(entries)) {
-          if (entry.kind !== "pdf" || entry.status !== "trashed") continue;
+          if (!isStoredRepoFile(entry) || entry.status !== "trashed") continue;
           if (entry.retained === true) continue;
           if (typeof entry.scheduledPurgeAt !== "number" || entry.scheduledPurgeAt > now) continue;
           // Safety floor: never auto-purge anything trashed less than 7 days ago
@@ -902,13 +937,13 @@ export async function runStorageCleanupWorker(now = Date.now()): Promise<{
       }
     }
 
-    // 3. Policy-driven automatic expiry of archived-campaign PDFs (opt-in; skips retained/exempt files)
+    // 3. Policy-driven automatic expiry of archived-campaign files (opt-in; skips retained/exempt files)
     if (settings.autoExpireArchivedEnabled && settings.autoExpireConfirmedAt) {
       const allCampaigns = (await read("creativeStudio/campaigns")) ?? {};
       for (const [clientId, entries] of Object.entries(allRepo)) {
         const clientCampaigns = (allCampaigns as Record<string, RecordData>)[clientId] ?? {};
         for (const entry of values(entries)) {
-          if (entry.kind !== "pdf" || entry.status !== "active") continue;
+          if (!isStoredRepoFile(entry) || entry.status !== "active") continue;
           if (entry.retained === true) continue;
           if (!entry.campaignId) continue;
           const campaign = clientCampaigns[entry.campaignId];

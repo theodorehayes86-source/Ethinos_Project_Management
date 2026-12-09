@@ -2,8 +2,9 @@
 // Server projects external data. Duplicated in pmt-mobile; keep in sync.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, CalendarDays, LayoutList, ExternalLink, CheckCircle2, MessageSquare, Palette, RefreshCw } from 'lucide-react';
-import { createStudioApi, peekStudioLink, writeStudioLink, isHttps, fmtInstant, tzShort, relativeDay, ASSET_KINDS, fmtStamp, utcToLocal, monthKey } from './core.js';
+import { createStudioApi, peekStudioLink, writeStudioLink, isHttps, fmtInstant, tzShort, relativeDay, ASSET_KINDS, fmtStamp, utcToLocal, monthKey, formatBytes } from './core.js';
 import StudioCalendar from './StudioCalendar.jsx';
+import StudioCreativePreview from './StudioCreativePreview.jsx';
 import { isStudioLayout } from './calendar.js';
 
 const LAYOUT_KEY = 'flowpro_portal_studio_layout';
@@ -19,6 +20,7 @@ export const studioPreviewApi = (api, clients) => ({
   bootstrap: async () => ({ clients }),
   list: (clientId) => api.previewList(clientId),
   messages: (clientId, id, thread) => api.messages(clientId, id, thread),
+  fetchDeliverableAssetBlob: (clientId, id, assetId, opts) => api.fetchDeliverableAssetBlob(clientId, id, assetId, opts),
 });
 
 // readOnly: staff preview. Same rendering as the client; approvals/replies are suppressed.
@@ -158,6 +160,13 @@ function PortalDetail({ item, api, uid, readOnly, clientName, onBack, onChange, 
     } catch (e) { setError(e.message); if (e.status === 409) onReload(); } finally { setBusy(false); }
   };
   const snapshot = phase ? item.approvals[phase].snapshot : null;
+  const previewItem = useMemo(() => ({
+    ...item,
+    caption: snapshot?.caption ?? item.caption ?? '',
+    description: snapshot?.description ?? item.description ?? '',
+    hashtags: snapshot?.hashtags ?? item.hashtags ?? [],
+    assets: snapshot?.assets || item.assets || [],
+  }), [item, snapshot]);
   return (
     <div className="cs-root space-y-4 text-left text-slate-900">
       {readOnly && <PreviewNotice />}
@@ -172,20 +181,38 @@ function PortalDetail({ item, api, uid, readOnly, clientName, onBack, onChange, 
             <span className="text-xs text-slate-500">{(item.platforms || []).join(', ')}</span>
           </div>
         </div>
-        <div><p className="text-[10px] font-black uppercase tracking-[0.14em] text-slate-400 mb-1">Caption</p><p className="text-sm whitespace-pre-wrap break-words">{(snapshot?.caption ?? item.caption) || 'No caption.'}</p></div>
+        {previewItem.assets.length > 0 && (
+          <StudioCreativePreview item={previewItem} api={api} clientName={clientName} isClientView={true} />
+        )}
+        <div><p className="text-[10px] font-black uppercase tracking-[0.14em] text-slate-400 mb-1">Caption</p><p className="text-sm whitespace-pre-wrap break-words">{previewItem.caption || 'No caption.'}</p></div>
+        {previewItem.description && (
+          <div><p className="text-[10px] font-black uppercase tracking-[0.14em] text-slate-400 mb-1">Description</p><p className="text-sm text-slate-700 whitespace-pre-wrap break-words">{previewItem.description}</p></div>
+        )}
+        {previewItem.hashtags?.length > 0 && (
+          <div>
+            <p className="text-[10px] font-black uppercase tracking-[0.14em] text-slate-400 mb-1">Hashtags ({previewItem.hashtags.length})</p>
+            <div className="flex flex-wrap gap-1">
+              {previewItem.hashtags.map((tag, idx) => (
+                <span key={idx} className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[11px] font-semibold">{tag}</span>
+              ))}
+            </div>
+          </div>
+        )}
         <div>
           <p className="text-[10px] font-black uppercase tracking-[0.14em] text-slate-400 mb-1">{snapshot ? 'Submitted assets' : 'Assets'}</p>
           <ul className="space-y-1.5">
-            {(snapshot?.assets || item.assets || []).map((a, idx) => (
+            {previewItem.assets.map((a, idx) => (
               <li key={a.id || idx} className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
                 <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">{ASSET_KINDS.find(k => k.id === a.kind)?.label || a.kind}</span>
+                {typeof a.slideOrder === 'number' && <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700">#{a.slideOrder}</span>}
                 <span className="text-sm flex-1 truncate">{a.label}</span>
+                {a.source === 'upload' && a.sizeBytes && <span className="text-[10px] text-slate-400">{formatBytes(a.sizeBytes)}</span>}
                 {isHttps(a.url) && <a data-testid={`link-portal-asset-${a.id || idx}`} href={a.url} target="_blank" rel="noopener noreferrer" className="text-xs font-bold inline-flex items-center gap-1 underline">Open <ExternalLink size={11} /></a>}
               </li>
             ))}
-            {!(snapshot?.assets || item.assets || []).length && <li className="text-xs text-slate-400">No assets shared.</li>}
+            {!previewItem.assets.length && <li className="text-xs text-slate-400">No assets shared.</li>}
           </ul>
-          <p className="text-[11px] text-slate-400 mt-1">File access depends on the file's own sharing permissions.</p>
+          <p className="text-[11px] text-slate-400 mt-1">Uploaded creatives stream securely from private storage; external link access depends on the linked file's permissions.</p>
         </div>
 
         {phase && readOnly ? (

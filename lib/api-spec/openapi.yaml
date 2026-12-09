@@ -185,14 +185,129 @@ paths:
                   enum: [reference, final]
                 kind:
                   type: string
-                  enum: [thumbnail, main, video, copy, file]
+                  enum: [thumbnail, main, video, copy, file, image, slide, cover, profile_photo, document]
                 label:
                   type: string
                 url:
                   type: string
+                slideOrder:
+                  type: integer
+                  minimum: 1
+                  maximum: 20
+                altText:
+                  type: string
+                  maxLength: 1000
+                slideNote:
+                  type: string
+                  maxLength: 2000
+                width:
+                  type: integer
+                height:
+                  type: integer
       responses:
         "200":
           $ref: "#/components/responses/StudioItem"
+  /creative-studio/clients/{clientId}/deliverables/{id}/assets/upload:
+    parameters:
+      - $ref: "#/components/parameters/StudioClientId"
+      - $ref: "#/components/parameters/StudioItemId"
+    post:
+      operationId: uploadCreativeStudioDeliverableAsset
+      summary: Upload a multi-format creative file (PNG, JPG, MP4, WebM, PDF) directly onto a deliverable phase
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [revision, phase, file]
+              properties:
+                revision:
+                  type: integer
+                phase:
+                  type: string
+                  enum: [reference, final]
+                kind:
+                  type: string
+                  enum: [thumbnail, main, video, copy, file, image, slide, cover, profile_photo, document]
+                label:
+                  type: string
+                assetId:
+                  type: string
+                slideOrder:
+                  type: integer
+                  minimum: 1
+                  maximum: 20
+                altText:
+                  type: string
+                slideNote:
+                  type: string
+                file:
+                  type: string
+                  format: binary
+      responses:
+        "201":
+          $ref: "#/components/responses/StudioItem"
+  /creative-studio/clients/{clientId}/deliverables/{id}/assets/reorder:
+    parameters:
+      - $ref: "#/components/parameters/StudioClientId"
+      - $ref: "#/components/parameters/StudioItemId"
+    patch:
+      operationId: reorderCreativeStudioDeliverableAssets
+      summary: Reorder carousel slides and update per-slide alt text or internal slide notes
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision, phase, slides]
+              properties:
+                revision:
+                  type: integer
+                phase:
+                  type: string
+                  enum: [reference, final]
+                slides:
+                  type: array
+                  maxItems: 20
+                  items:
+                    type: object
+                    required: [assetId, slideOrder]
+                    properties:
+                      assetId:
+                        type: string
+                      slideOrder:
+                        type: integer
+                      altText:
+                        type: string
+                      slideNote:
+                        type: string
+                      label:
+                        type: string
+      responses:
+        "200":
+          $ref: "#/components/responses/StudioItem"
+  /creative-studio/clients/{clientId}/deliverables/{id}/assets/{assetId}/content:
+    parameters:
+      - $ref: "#/components/parameters/StudioClientId"
+      - $ref: "#/components/parameters/StudioItemId"
+      - name: assetId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      operationId: streamCreativeStudioDeliverableAsset
+      summary: Stream an uploaded deliverable creative file to authorized staff or assigned external clients
+      responses:
+        "200":
+          description: Authenticated creative file stream
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
   /creative-studio/clients/{clientId}/deliverables/{id}/messages/{thread}:
     parameters:
       - $ref: "#/components/parameters/StudioClientId"
@@ -1422,7 +1537,7 @@ components:
           maxLength: 240
         type:
           type: string
-          enum: [Post, Reel, Story]
+          enum: [Post, Carousel, Reel, Story, Video, Document]
         ownerId:
           type: string
         brief:
@@ -1431,11 +1546,25 @@ components:
         caption:
           type: string
           maxLength: 10000
+        description:
+          type: string
+          maxLength: 5000
+        hashtags:
+          type: array
+          maxItems: 30
+          items:
+            type: string
+        previewSpecId:
+          type: [string, "null"]
+        profileHandle:
+          type: [string, "null"]
+        profileName:
+          type: [string, "null"]
         platforms:
           type: array
           items:
             type: string
-            enum: [Instagram, Facebook, LinkedIn, YouTube Shorts]
+            enum: [Instagram, Facebook, YouTube, YouTube Shorts, LinkedIn, X, Pinterest, Snapchat, Threads, TikTok]
         productionDueDate:
           type: [string, "null"]
         plannedAt:
@@ -1478,7 +1607,7 @@ components:
           type: string
         kind:
           type: string
-          enum: [link, pdf]
+          enum: [link, pdf, image, video]
         title:
           type: string
         description:
@@ -1582,7 +1711,7 @@ components:
             additionalProperties: true
     StudioAsset:
       type: object
-      required: [id, phase, kind, label, url, revision]
+      required: [id, phase, kind, label, revision]
       properties:
         id:
           type: string
@@ -1591,11 +1720,30 @@ components:
           enum: [reference, final]
         kind:
           type: string
-          enum: [thumbnail, main, video, copy, file]
+          enum: [thumbnail, main, video, copy, file, image, slide, cover, profile_photo, document]
+        source:
+          type: string
+          enum: [link, upload]
         label:
           type: string
         url:
+          type: [string, "null"]
+        fileName:
+          type: [string, "null"]
+        mimeType:
+          type: [string, "null"]
+        mediaKind:
+          type: [string, "null"]
+          enum: [image, video, pdf, null]
+        sizeBytes:
+          type: [number, "null"]
+        slideOrder:
+          type: [integer, "null"]
+        altText:
           type: string
+        slideNote:
+          type: string
+          description: Internal staff-only note; stripped from external client projections and approval snapshots.
         revision:
           type: integer
         updatedAt:

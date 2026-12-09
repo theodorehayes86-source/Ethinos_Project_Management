@@ -4,8 +4,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   FolderOpen, Link2, FileText, Upload, Search, RefreshCw, ExternalLink, Download,
   Pencil, Trash2, RotateCcw, Plus, Tag, AlertTriangle, CheckCircle2, Archive, Shield, ShieldOff, Clock,
+  Eye, Film, Image as ImageIcon,
 } from 'lucide-react';
-import { formatBytes, fmtStamp, isHttps, MAX_PDF_BYTES, newKey } from './core.js';
+import { CREATIVE_ACCEPT, formatBytes, fmtStamp, isHttps, MAX_PDF_BYTES, newKey, validateCreativeFile } from './core.js';
 import CampaignPicker from './CampaignPicker.jsx';
 import { inputCls, btnPrimary, btnAccent, btnGhost, Field, Sheet, ErrorBanner, SkeletonList, EmptyState } from './StudioUI.jsx';
 
@@ -203,14 +204,14 @@ export default function StudioRepository({
               <Link2 size={13} /> Save link
             </button>
             <button data-testid="button-upload-repo-pdf" onClick={() => setDialog({ mode: 'pdf' })} className={btnPrimary}>
-              <Upload size={13} /> Upload PDF
+              <Upload size={13} /> Upload creative
             </button>
           </>
         )}
       </div>
 
       <p className="text-xs text-slate-500">
-        Staff-only reference decks, briefs and PDFs grouped by client campaign. Never shown to external clients or in client preview.
+        Staff-only reference decks, creatives (PNG, JPG, MP4, WebM, PDF) and briefs grouped by client campaign. Never shown to external clients or in client preview.
       </p>
 
       <div className="grid grid-cols-1 @3xl:flex @3xl:flex-wrap items-center gap-2">
@@ -290,6 +291,21 @@ export default function StudioRepository({
                 {group.entries.map(entry => {
                   const canEditEntry = editable.has(entry.clientId);
                   const isTrashed = entry.status === 'trashed';
+                  const isStoredFile = ['pdf', 'image', 'video'].includes(entry.kind);
+                  const kindLabel = entry.kind === 'pdf'
+                    ? `PDF · ${formatBytes(entry.sizeBytes)}`
+                    : entry.kind === 'image'
+                      ? `Image · ${formatBytes(entry.sizeBytes)}`
+                      : entry.kind === 'video'
+                        ? `Video · ${formatBytes(entry.sizeBytes)}`
+                        : 'HTTPS link';
+                  const iconBoxCls = entry.kind === 'pdf'
+                    ? 'bg-rose-50 text-rose-600'
+                    : entry.kind === 'image'
+                      ? 'bg-emerald-50 text-emerald-600'
+                      : entry.kind === 'video'
+                        ? 'bg-violet-50 text-violet-600'
+                        : 'bg-indigo-50 text-indigo-600';
                   return (
                     <div
                       key={entry.id}
@@ -298,14 +314,14 @@ export default function StudioRepository({
                     >
                       <div className="flex flex-col @3xl:flex-row @3xl:items-center gap-2.5">
                         <div className="flex items-start gap-2.5 flex-1 min-w-0">
-                          <span className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${entry.kind === 'pdf' ? 'bg-rose-50 text-rose-600' : 'bg-indigo-50 text-indigo-600'}`}>
-                            {entry.kind === 'pdf' ? <FileText size={15} /> : <Link2 size={15} />}
+                          <span className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${iconBoxCls}`}>
+                            {entry.kind === 'pdf' ? <FileText size={15} /> : entry.kind === 'image' ? <ImageIcon size={15} /> : entry.kind === 'video' ? <Film size={15} /> : <Link2 size={15} />}
                           </span>
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2 flex-wrap">
                               <p className="text-sm font-bold text-slate-900 break-words">{entry.title}</p>
                               <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
-                                {entry.kind === 'pdf' ? `PDF · ${formatBytes(entry.sizeBytes)}` : 'HTTPS link'}
+                                {kindLabel}
                               </span>
                               {isTrashed && (
                                 <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
@@ -336,7 +352,7 @@ export default function StudioRepository({
                               <p className="text-xs text-slate-600 mt-0.5 break-words">{entry.description}</p>
                             )}
                             <p className="text-[11px] text-slate-400 mt-1">
-                              {entry.kind === 'pdf' && entry.fileName ? `${entry.fileName} · ` : ''}
+                              {isStoredFile && entry.fileName ? `${entry.fileName} · ` : ''}
                               Updated {fmtStamp(entry.updatedAt)}
                             </p>
                           </div>
@@ -354,25 +370,35 @@ export default function StudioRepository({
                               <ExternalLink size={12} /> Open
                             </a>
                           )}
-                          {entry.kind === 'pdf' && (
-                            <button
-                              type="button"
-                              data-testid={`button-repo-download-${entry.id}`}
-                              disabled={downloadingId === entry.id}
-                              onClick={() => handleDownload(entry)}
-                              className={btnGhost}
-                            >
-                              <Download size={12} /> {downloadingId === entry.id ? 'Downloading...' : 'Download'}
-                            </button>
+                          {isStoredFile && (
+                            <>
+                              <button
+                                type="button"
+                                data-testid={`button-repo-preview-${entry.id}`}
+                                onClick={() => setDialog({ mode: 'preview', entry })}
+                                className={btnGhost}
+                              >
+                                <Eye size={12} /> Preview
+                              </button>
+                              <button
+                                type="button"
+                                data-testid={`button-repo-download-${entry.id}`}
+                                disabled={downloadingId === entry.id}
+                                onClick={() => handleDownload(entry)}
+                                className={btnGhost}
+                              >
+                                <Download size={12} /> {downloadingId === entry.id ? 'Downloading...' : 'Download'}
+                              </button>
+                            </>
                           )}
-                          {entry.kind === 'pdf' && !isTrashed && manageableSet.has(entry.clientId) && (entry.expiresAt || entry.retained) && (
+                          {isStoredFile && !isTrashed && manageableSet.has(entry.clientId) && (entry.expiresAt || entry.retained) && (
                             <button
                               type="button"
                               data-testid={`button-repo-retain-${entry.id}`}
                               disabled={retainingId === entry.id}
                               onClick={() => handleToggleRetain(entry)}
                               className={btnGhost}
-                              title={entry.retained ? 'Remove exemption from automatic deletion' : 'Authorize keeping this PDF (exempt from automatic expiry deletion)'}
+                              title={entry.retained ? 'Remove exemption from automatic deletion' : 'Authorize keeping this file (exempt from automatic expiry deletion)'}
                             >
                               {entry.retained ? <><ShieldOff size={12} /> Remove keep</> : <><Shield size={12} /> Authorize keep</>}
                             </button>
@@ -465,6 +491,15 @@ export default function StudioRepository({
             setDialog(null);
           }}
           onReload={load}
+        />
+      )}
+
+      {dialog?.mode === 'preview' && (
+        <RepoPreviewDialog
+          api={api}
+          entry={dialog.entry}
+          onClose={() => setDialog(null)}
+          onDownload={() => handleDownload(dialog.entry)}
         />
       )}
 
@@ -593,29 +628,20 @@ function RepoPdfDialog({ api, boot, clients, defaultClientId, onCampaignCreated,
     setRetryCount(0);
     retryKeyRef.current = newKey();
     if (!picked) { setFile(null); return; }
-    if (!picked.name.toLowerCase().endsWith('.pdf')) {
+    const check = validateCreativeFile(picked);
+    if (!check.ok) {
       setFile(null);
-      setError('Only PDF files (.pdf) can be uploaded. Use "Save link" for decks or media in other formats.');
-      return;
-    }
-    if (picked.size === 0) {
-      setFile(null);
-      setError('The selected PDF file is empty.');
-      return;
-    }
-    if (picked.size > MAX_PDF_BYTES) {
-      setFile(null);
-      setError(`PDF exceeds the 20 MB upload limit (${formatBytes(picked.size)} selected).`);
+      setError(check.error);
       return;
     }
     setFile(picked);
-    if (!title.trim()) setTitle(picked.name.replace(/\.pdf$/i, ''));
+    if (!title.trim()) setTitle(picked.name.replace(/\.[^.]+$/i, ''));
   };
 
   const doUpload = async (e) => {
     if (e) e.preventDefault();
-    if (!clientId) { setError('Choose a client for this PDF.'); return; }
-    if (!file) { setError('Choose a PDF file to upload.'); return; }
+    if (!clientId) { setError('Choose a client for this file.'); return; }
+    if (!file) { setError('Choose a creative file to upload.'); return; }
     if (!title.trim()) { setError('Enter a title.'); return; }
     setBusy(true);
     setError('');
@@ -647,7 +673,7 @@ function RepoPdfDialog({ api, boot, clients, defaultClientId, onCampaignCreated,
 
   return (
     <Sheet
-      title="Upload PDF to repository"
+      title="Upload creative to repository"
       testid="dialog-repo-pdf"
       onClose={busy ? undefined : onClose}
       footer={
@@ -664,7 +690,7 @@ function RepoPdfDialog({ api, boot, clients, defaultClientId, onCampaignCreated,
             </button>
           )}
           <button type="submit" form="repo-pdf-form" data-testid="button-submit-repo-pdf" disabled={busy || !file} className={btnPrimary}>
-            <Upload size={12} /> {busy ? `Uploading ${progress}%` : 'Upload PDF'}
+            <Upload size={12} /> {busy ? `Uploading ${progress}%` : 'Upload creative'}
           </button>
         </>
       }
@@ -682,11 +708,11 @@ function RepoPdfDialog({ api, boot, clients, defaultClientId, onCampaignCreated,
             {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         </Field>
-        <Field label="PDF file (max 20 MB)">
+        <Field label="Creative file (PNG/JPG/PDF max 20 MB · MP4/WebM max 100 MB)">
           <input
             data-testid="input-repo-pdf-file"
             type="file"
-            accept=".pdf,application/pdf"
+            accept={CREATIVE_ACCEPT}
             disabled={busy}
             onChange={onFilePick}
             className={`${inputCls} file:mr-3 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-700`}
@@ -825,28 +851,88 @@ function RepoRemoveDialog({ api, entry, onClose, onRemoved, onReload }) {
     }
   };
 
+  const isStoredFile = ['pdf', 'image', 'video'].includes(entry.kind);
   return (
     <Sheet
-      title={entry.kind === 'pdf' ? 'Move PDF to recoverable trash?' : 'Remove saved link?'}
+      title={isStoredFile ? 'Move creative file to recoverable trash?' : 'Remove saved link?'}
       testid="dialog-repo-remove"
       onClose={onClose}
       footer={
         <>
           <button type="button" onClick={onClose} className={btnGhost}>Cancel</button>
           <button type="button" data-testid="button-confirm-repo-remove" disabled={busy} onClick={confirm} className={btnAccent}>
-            {busy ? 'Removing...' : entry.kind === 'pdf' ? 'Move to trash' : 'Remove link'}
+            {busy ? 'Removing...' : isStoredFile ? 'Move to trash' : 'Remove link'}
           </button>
         </>
       }
     >
       <div className="space-y-2 text-sm text-slate-600">
         <p><b>{entry.title}</b></p>
-        {entry.kind === 'pdf' ? (
-          <p>This PDF will move to recoverable trash. You can restore it from the repository trash view or Control Centre. Trashed files still count toward the storage cap until purged.</p>
+        {isStoredFile ? (
+          <p>This file will move to recoverable trash. You can restore it from the repository trash view or Control Centre. Trashed files still count toward the storage cap until purged.</p>
         ) : (
           <p>This removes the saved HTTPS reference link from the repository. The external destination is unaffected.</p>
         )}
         {error && <ErrorBanner message={error} />}
+      </div>
+    </Sheet>
+  );
+}
+
+function RepoPreviewDialog({ api, entry, onClose, onDownload }) {
+  const [url, setUrl] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let alive = true;
+    let objUrl = null;
+    setLoading(true);
+    setError('');
+    api.downloadRepoPdf(entry.clientId, entry.id, entry.fileName || entry.title, { inline: true })
+      .then(({ blob }) => {
+        if (!alive) return;
+        objUrl = URL.createObjectURL(blob);
+        setUrl(objUrl);
+        setLoading(false);
+      })
+      .catch(err => {
+        if (!alive) return;
+        setError(err?.message || 'Could not load preview.');
+        setLoading(false);
+      });
+    return () => {
+      alive = false;
+      if (objUrl) URL.revokeObjectURL(objUrl);
+    };
+  }, [api, entry.clientId, entry.id, entry.fileName, entry.title]);
+
+  return (
+    <Sheet
+      wide
+      title={entry.title}
+      testid="dialog-repo-preview"
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" onClick={onDownload} className={btnGhost}><Download size={12} /> Download</button>
+          <button type="button" onClick={onClose} className={btnPrimary}>Close</button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        {loading && <p className="text-xs text-slate-500 py-8 text-center">Loading private creative…</p>}
+        {error && <ErrorBanner message={error} />}
+        {!loading && !error && url && (
+          <div className="rounded-xl border border-slate-200 bg-slate-950 overflow-hidden flex items-center justify-center min-h-[260px]">
+            {entry.kind === 'image' && <img src={url} alt={entry.title} className="max-h-[65vh] w-auto object-contain" />}
+            {entry.kind === 'video' && <video src={url} controls playsInline className="max-h-[65vh] w-full" />}
+            {entry.kind === 'pdf' && <iframe title={entry.title} src={url} className="w-full h-[65vh] bg-white border-0" />}
+          </div>
+        )}
+        <p className="text-[11px] text-slate-500">
+          {entry.fileName || entry.title} · {formatBytes(entry.sizeBytes)} · Streamed privately for authorized staff only.
+        </p>
       </div>
     </Sheet>
   );

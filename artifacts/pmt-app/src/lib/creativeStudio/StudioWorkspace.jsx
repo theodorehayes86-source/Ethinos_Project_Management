@@ -4,17 +4,19 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Plus, ChevronLeft, ChevronRight, CalendarDays, LayoutList, Eye, Users, Copy, Archive, ArchiveRestore,
   Pencil, Share2, EyeOff, CalendarCheck, Undo2, BellRing, ExternalLink, Link2, CheckCircle2,
-  AlertTriangle, Sparkles, X, Clock, RefreshCw, Lock, Settings2,
+  AlertTriangle, Sparkles, X, Clock, RefreshCw, Lock, Settings2, Upload, ArrowUp, ArrowDown, Film, FileText, Image as ImageIcon,
 } from 'lucide-react';
 import {
   createStudioApi, TYPES, PLATFORMS, ASSET_KINDS, TIMEZONES, stageLabel, isHttps, localToUtc, utcToLocal,
   dayKey, monthKey, urgency, relativeDay, fmtInstant, fmtStamp, tzShort, clientVisible, STAGES, peekStudioLink, writeStudioLink,
-  campaignFor,
+  campaignFor, CREATIVE_ACCEPT, MAX_CAROUSEL_SLIDES, MAX_HASHTAGS, validateCreativeFile, formatBytes,
 } from './core.js';
 import { STUDIO_CONFIG_CHANGED } from './access.js';
 import ClientSelect from './ClientSelect.jsx';
 import StudioCalendar, { StudioDeadlineLegend } from './StudioCalendar.jsx';
 import PortalStudio, { studioPreviewApi } from './PortalStudio.jsx';
+import StudioCreativePreview from './StudioCreativePreview.jsx';
+import { PREVIEW_PLATFORMS, specsForPlatform } from './previewSpecs.js';
 import { isStudioLayout, DEADLINE_TONES, mostUrgentStudioTone } from './calendar.js';
 import { isStudioCard, matchesStudioCard, studioCardCounts } from './summary.js';
 import StudioSummaryCards from './StudioSummaryCards.jsx';
@@ -534,8 +536,9 @@ function Detail({ item, api, boot, mode, editable, clientName, ownerName, campai
     } finally { setBusy(''); }
   };
 
-  const tabs = preview ? [['overview', 'Overview'], ['assets', 'Assets'], ['approvals', 'Approvals'], ['chat', 'Client chat']]
-    : [['overview', 'Overview'], ['assets', 'Assets'], ['approvals', 'Approvals'], ['chat', 'Chat'], ['history', 'History']];
+  const tabs = preview
+    ? [['overview', 'Overview'], ['preview', 'Preview'], ['assets', 'Assets'], ['approvals', 'Approvals'], ['chat', 'Client chat']]
+    : [['overview', 'Overview'], ['preview', 'Preview'], ['assets', 'Assets'], ['approvals', 'Approvals'], ['chat', 'Chat'], ['history', 'History']];
 
   return (
     <article data-testid="panel-deliverable-detail" className="cs-rise @4xl:rounded-2xl @4xl:border border-slate-200 bg-white @4xl:shadow-sm min-h-full @4xl:min-h-0">
@@ -594,6 +597,17 @@ function Detail({ item, api, boot, mode, editable, clientName, ownerName, campai
             </dl>
             {!preview && item.brief && <Block label="Internal brief" text={item.brief} />}
             <Block label="Client-facing caption" text={item.caption || 'No caption yet.'} />
+            {item.description && <Block label="Client-facing description" text={item.description} />}
+            {Array.isArray(item.hashtags) && item.hashtags.length > 0 && (
+              <div>
+                <p className="text-[10px] font-black uppercase tracking-[0.14em] text-slate-400 mb-1">Hashtags ({item.hashtags.length})</p>
+                <div className="flex flex-wrap gap-1">
+                  {item.hashtags.map((tag, idx) => (
+                    <span key={idx} className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[11px] font-semibold">{tag}</span>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="rounded-2xl border border-slate-200 p-3 bg-white/70">
               <p className="text-[10px] font-black uppercase tracking-[0.14em] text-slate-500 mb-2">Scheduling</p>
@@ -617,6 +631,8 @@ function Detail({ item, api, boot, mode, editable, clientName, ownerName, campai
             </div>
           </div>
         )}
+
+        {tab === 'preview' && <StudioCreativePreview item={item} api={api} clientName={clientName} isClientView={preview} />}
 
         {tab === 'assets' && <Assets item={item} api={api} canAct={canAct && !item.archived} onChange={onChange} onReload={onReload} ownerName={ownerName} preview={preview} />}
 
@@ -738,62 +754,220 @@ function RequestDialog({ phase, approvers, item, onClose, onSubmit, busy }) {
 
 function Assets({ item, api, canAct, onChange, onReload, ownerName, preview }) {
   const [form, setForm] = useState(null);
+  const [uploadForm, setUploadForm] = useState(null);
   const [open, setOpen] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const submit = async (e) => {
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadStatus, setUploadStatus] = useState('');
+
+  const submitLink = async (e) => {
     e.preventDefault();
     if (!form.label.trim() || !isHttps(form.url)) { setError('Label and an https:// link are required.'); return; }
     setBusy(true); setError('');
     try {
-      const d = await api.asset(item.clientId, item.id, { revision: item.revision, ...(form.assetId ? { assetId: form.assetId } : {}), phase: form.phase, kind: form.kind, label: form.label.trim(), url: form.url.trim() });
+      const payload = {
+        revision: item.revision,
+        ...(form.assetId ? { assetId: form.assetId } : {}),
+        phase: form.phase,
+        kind: form.kind,
+        label: form.label.trim(),
+        url: form.url.trim(),
+        ...(form.slideOrder ? { slideOrder: Number(form.slideOrder) } : {}),
+        ...(form.altText !== undefined ? { altText: form.altText } : {}),
+        ...(form.slideNote !== undefined ? { slideNote: form.slideNote } : {}),
+      };
+      const d = await api.asset(item.clientId, item.id, payload);
       onChange(d.deliverable); setForm(null);
     } catch (err) { setError(err.message); if (err.status === 409) onReload(); } finally { setBusy(false); }
   };
+
+  const submitUpload = async (e) => {
+    e.preventDefault();
+    const files = uploadForm?.files || [];
+    if (!files.length) { setError('Select at least one creative file (PNG, JPG, MP4, WebM, or PDF).'); return; }
+    for (const file of files) {
+      const check = validateCreativeFile(file);
+      if (!check.ok) { setError(`${file.name}: ${check.error}`); return; }
+    }
+    setBusy(true); setError(''); setUploadProgress(5);
+    let latestDeliverable = item;
+    try {
+      for (let idx = 0; idx < files.length; idx++) {
+        const file = files[idx];
+        const multi = files.length > 1;
+        const baseLabel = multi
+          ? `${uploadForm.label.trim() || file.name.replace(/\.[^.]+$/, '')} (${idx + 1})`
+          : (uploadForm.label.trim() || file.name.replace(/\.[^.]+$/, ''));
+        const slideOrder = uploadForm.kind === 'slide'
+          ? (uploadForm.slideOrder ? Number(uploadForm.slideOrder) + idx : undefined)
+          : undefined;
+        setUploadStatus(multi ? `Uploading ${idx + 1} of ${files.length}: ${file.name}` : `Uploading ${file.name}...`);
+        const res = await api.uploadDeliverableAsset(
+          latestDeliverable.clientId,
+          latestDeliverable.id,
+          {
+            file,
+            revision: latestDeliverable.revision,
+            phase: uploadForm.phase,
+            kind: uploadForm.kind,
+            label: baseLabel,
+            assetId: !multi ? uploadForm.assetId : undefined,
+            slideOrder,
+            altText: uploadForm.altText || '',
+            slideNote: uploadForm.slideNote || '',
+          },
+          (pct) => {
+            const overall = Math.round(((idx + pct / 100) / files.length) * 100);
+            setUploadProgress(Math.min(100, Math.max(5, overall)));
+          }
+        );
+        latestDeliverable = res.deliverable;
+        onChange(latestDeliverable);
+      }
+      setUploadForm(null);
+      setUploadProgress(0);
+      setUploadStatus('');
+    } catch (err) {
+      setError(err.message || 'Upload failed.');
+      if (err.status === 409) onReload();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const moveSlide = async (phase, slideList, index, delta) => {
+    const targetIdx = index + delta;
+    if (targetIdx < 0 || targetIdx >= slideList.length) return;
+    const reordered = [...slideList];
+    const [moved] = reordered.splice(index, 1);
+    reordered.splice(targetIdx, 0, moved);
+    setBusy(true); setError('');
+    try {
+      const res = await api.reorderAssets(item.clientId, item.id, {
+        revision: item.revision,
+        phase,
+        slides: reordered.map((s, idx) => ({ assetId: s.id, slideOrder: idx + 1 })),
+      });
+      onChange(res.deliverable);
+    } catch (err) {
+      setError(err.message);
+      if (err.status === 409) onReload();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const mediaIcon = (a) => {
+    if (a.source !== 'upload') return <Link2 size={12} className="text-indigo-600 shrink-0" />;
+    if (a.mediaKind === 'video') return <Film size={12} className="text-blue-600 shrink-0" />;
+    if (a.mediaKind === 'pdf') return <FileText size={12} className="text-red-600 shrink-0" />;
+    return <ImageIcon size={12} className="text-emerald-600 shrink-0" />;
+  };
+
   return (
     <div className="space-y-4">
-      <p className="text-[11px] text-slate-500 rounded-xl bg-slate-50 px-3 py-2 flex gap-2"><Link2 size={12} className="mt-0.5 shrink-0" /> Links only. SharePoint and file access is controlled by the underlying file permissions, not Flow Pro. Replacing an asset invalidates affected approvals.</p>
+      <p className="text-[11px] text-slate-500 rounded-xl bg-slate-50 px-3 py-2 flex gap-2">
+        <Upload size={12} className="mt-0.5 shrink-0" />
+        Upload PNG/JPG (up to 20 MB), MP4/WebM (up to 100 MB), PDF (up to 20 MB), or save HTTPS links. Carousels support up to {MAX_CAROUSEL_SLIDES} mixed image &amp; video slides. Replacing an asset invalidates affected approvals.
+      </p>
+      {error && !form && !uploadForm && <ErrorBanner message={error} />}
       {['reference', 'final'].map(phase => {
         const list = (item.assets || []).filter(a => a.phase === phase);
+        const slidesOnly = list.filter(a => a.kind === 'slide');
         return (
           <div key={phase}>
-            <div className="flex items-center justify-between mb-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
               <p className="cs-display text-lg capitalize">{phase} assets</p>
-              {canAct && <button data-testid={`button-add-asset-${phase}`} onClick={() => setForm({ phase, kind: 'main', label: '', url: '' })} className="text-[11px] font-bold text-indigo-600 inline-flex items-center gap-1"><Plus size={12} /> Add link</button>}
+              {canAct && (
+                <div className="flex items-center gap-2">
+                  <button
+                    data-testid={`button-upload-asset-${phase}`}
+                    onClick={() => { setError(''); setUploadForm({ phase, kind: item.type === 'Carousel' ? 'slide' : 'main', label: '', files: [], slideOrder: '', altText: '', slideNote: '' }); }}
+                    className="text-[11px] font-bold text-white bg-indigo-600 hover:bg-indigo-700 px-2.5 py-1 rounded-lg inline-flex items-center gap-1"
+                  >
+                    <Upload size={11} /> Upload creative
+                  </button>
+                  <button
+                    data-testid={`button-add-asset-${phase}`}
+                    onClick={() => { setError(''); setForm({ phase, kind: 'main', label: '', url: '', slideOrder: '', altText: '', slideNote: '' }); }}
+                    className="text-[11px] font-bold text-indigo-600 inline-flex items-center gap-1"
+                  >
+                    <Plus size={12} /> Add link
+                  </button>
+                </div>
+              )}
             </div>
             {list.length === 0 ? <p className="text-xs text-slate-400">No {phase} assets.</p> : (
               <ul className="space-y-1.5">
-                {list.map(a => (
-                  <li key={a.id} data-testid={`asset-${a.id}`} className="rounded-xl border border-slate-200 bg-white/80 px-3 py-2">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">{ASSET_KINDS.find(k => k.id === a.kind)?.label || a.kind}</span>
-                      <span className="text-sm font-semibold truncate flex-1">{a.label}</span>
-                      <span className="text-[10px] text-slate-400">r{a.revision}</span>
-                      {isHttps(a.url) && <a data-testid={`link-asset-${a.id}`} href={a.url} target="_blank" rel="noopener noreferrer" className="p-1 rounded hover:bg-slate-100" aria-label={`Open ${a.label}`}><ExternalLink size={13} /></a>}
-                    </div>
-                    {!preview && a.updatedAt && <p className="text-[10px] text-slate-400 mt-0.5">Updated {fmtStamp(a.updatedAt)}{a.updatedBy ? ` by ${ownerName(a.updatedBy)}` : ''}</p>}
-                    {!preview && (
-                      <div className="flex gap-3 mt-1">
-                        {canAct && <button data-testid={`button-replace-asset-${a.id}`} onClick={() => setForm({ assetId: a.id, phase: a.phase, kind: a.kind, label: a.label, url: '' })} className="text-[11px] font-bold text-slate-900 hover:underline">New revision</button>}
-                        {a.history?.length > 0 && <button data-testid={`button-asset-history-${a.id}`} onClick={() => setOpen(open === a.id ? null : a.id)} className="text-[11px] font-bold text-slate-500 hover:underline">{open === a.id ? 'Hide' : 'Show'} history ({a.history.length})</button>}
+                {list.map(a => {
+                  const slideIndex = slidesOnly.findIndex(s => s.id === a.id);
+                  return (
+                    <li key={a.id} data-testid={`asset-${a.id}`} className="rounded-xl border border-slate-200 bg-white/80 px-3 py-2">
+                      <div className="flex items-center gap-2">
+                        {mediaIcon(a)}
+                        <span className="text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">{ASSET_KINDS.find(k => k.id === a.kind)?.label || a.kind}</span>
+                        {typeof a.slideOrder === 'number' && (
+                          <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700">#{a.slideOrder}</span>
+                        )}
+                        <span className="text-sm font-semibold truncate flex-1">{a.label}</span>
+                        {a.source === 'upload' && a.sizeBytes && <span className="text-[10px] text-slate-400">{formatBytes(a.sizeBytes)}</span>}
+                        <span className="text-[10px] text-slate-400">r{a.revision}</span>
+                        {isHttps(a.url) && <a data-testid={`link-asset-${a.id}`} href={a.url} target="_blank" rel="noopener noreferrer" className="p-1 rounded hover:bg-slate-100" aria-label={`Open ${a.label}`}><ExternalLink size={13} /></a>}
                       </div>
-                    )}
-                    {open === a.id && (
-                      <ul className="mt-2 space-y-1 border-l-2 border-slate-200 pl-2">
-                        {a.history.map((h, idx) => <li key={idx} className="text-[11px] text-slate-500 break-all">r{h.revision ?? '?'} · {h.label || a.label} · {h.updatedAt ? fmtStamp(h.updatedAt) : ''} · {h.url}</li>)}
-                      </ul>
-                    )}
-                  </li>
-                ))}
+                      {a.altText && <p className="text-[11px] text-slate-600 mt-1"><span className="font-bold text-slate-400 uppercase text-[9px]">Alt:</span> {a.altText}</p>}
+                      {!preview && a.slideNote && (
+                        <p className="text-[11px] text-amber-800 bg-amber-50 rounded-lg px-2 py-1 mt-1 flex items-center gap-1">
+                          <Lock size={10} className="shrink-0" /> <span className="font-bold">Internal note:</span> {a.slideNote}
+                        </p>
+                      )}
+                      {!preview && a.updatedAt && <p className="text-[10px] text-slate-400 mt-0.5">{a.fileName ? `${a.fileName} · ` : ''}Updated {fmtStamp(a.updatedAt)}{a.updatedBy ? ` by ${ownerName(a.updatedBy)}` : ''}</p>}
+                      {!preview && (
+                        <div className="flex flex-wrap items-center gap-3 mt-1">
+                          {canAct && a.source === 'upload' && (
+                            <button
+                              data-testid={`button-replace-upload-${a.id}`}
+                              onClick={() => { setError(''); setUploadForm({ assetId: a.id, phase: a.phase, kind: a.kind, label: a.label, files: [], slideOrder: a.slideOrder ?? '', altText: a.altText || '', slideNote: a.slideNote || '' }); }}
+                              className="text-[11px] font-bold text-indigo-700 hover:underline"
+                            >
+                              Upload new revision
+                            </button>
+                          )}
+                          {canAct && a.source !== 'upload' && (
+                            <button
+                              data-testid={`button-replace-asset-${a.id}`}
+                              onClick={() => { setError(''); setForm({ assetId: a.id, phase: a.phase, kind: a.kind, label: a.label, url: '', slideOrder: a.slideOrder ?? '', altText: a.altText || '', slideNote: a.slideNote || '' }); }}
+                              className="text-[11px] font-bold text-slate-900 hover:underline"
+                            >
+                              New revision
+                            </button>
+                          )}
+                          {canAct && slideIndex >= 0 && slidesOnly.length > 1 && (
+                            <span className="inline-flex items-center gap-1">
+                              <button type="button" disabled={busy || slideIndex === 0} onClick={() => moveSlide(phase, slidesOnly, slideIndex, -1)} className="p-0.5 rounded hover:bg-slate-100 disabled:opacity-30" aria-label="Move slide up"><ArrowUp size={12} /></button>
+                              <button type="button" disabled={busy || slideIndex === slidesOnly.length - 1} onClick={() => moveSlide(phase, slidesOnly, slideIndex, 1)} className="p-0.5 rounded hover:bg-slate-100 disabled:opacity-30" aria-label="Move slide down"><ArrowDown size={12} /></button>
+                            </span>
+                          )}
+                          {a.history?.length > 0 && <button data-testid={`button-asset-history-${a.id}`} onClick={() => setOpen(open === a.id ? null : a.id)} className="text-[11px] font-bold text-slate-500 hover:underline">{open === a.id ? 'Hide' : 'Show'} history ({a.history.length})</button>}
+                        </div>
+                      )}
+                      {open === a.id && (
+                        <ul className="mt-2 space-y-1 border-l-2 border-slate-200 pl-2">
+                          {a.history.map((h, idx) => <li key={idx} className="text-[11px] text-slate-500 break-all">r{h.revision ?? '?'} · {h.label || a.label} · {h.updatedAt ? fmtStamp(h.updatedAt) : ''} · {h.url || h.fileName || 'uploaded file'}</li>)}
+                        </ul>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>
         );
       })}
       {form && (
-        <Sheet title={form.assetId ? 'New asset revision' : `Add ${form.phase} asset`} onClose={() => { setForm(null); setError(''); }}
+        <Sheet title={form.assetId ? 'New asset revision' : `Add ${form.phase} link`} onClose={() => { setForm(null); setError(''); }}
           footer={<><button onClick={() => setForm(null)} className={btnGhost}>Cancel</button><button data-testid="button-save-asset" form="asset-form" type="submit" disabled={busy} className={btnPrimary}>Save link</button></>}>
-          <form id="asset-form" onSubmit={submit} className="space-y-3">
+          <form id="asset-form" onSubmit={submitLink} className="space-y-3">
             {!form.assetId && (
               <Field label="Kind">
                 <select data-testid="select-asset-kind" value={form.kind} onChange={e => setForm({ ...form, kind: e.target.value })} className={inputCls}>
@@ -803,6 +977,77 @@ function Assets({ item, api, canAct, onChange, onReload, ownerName, preview }) {
             )}
             <Field label="Label"><input data-testid="input-asset-label" value={form.label} maxLength={120} onChange={e => setForm({ ...form, label: e.target.value })} className={inputCls} /></Field>
             <Field label="HTTPS link" error={form.url && !isHttps(form.url) ? 'Use an https:// link.' : ''}><input data-testid="input-asset-url" value={form.url} onChange={e => setForm({ ...form, url: e.target.value })} className={inputCls} placeholder="https://" /></Field>
+            {form.kind === 'slide' && (
+              <Field label={`Slide order (1–${MAX_CAROUSEL_SLIDES})`}><input type="number" min={1} max={MAX_CAROUSEL_SLIDES} value={form.slideOrder} onChange={e => setForm({ ...form, slideOrder: e.target.value })} className={inputCls} /></Field>
+            )}
+            <Field label="Alt text (optional, client-visible)"><input data-testid="input-asset-alt" value={form.altText || ''} maxLength={1000} onChange={e => setForm({ ...form, altText: e.target.value })} className={inputCls} placeholder="Describe visual content for accessibility" /></Field>
+            <Field label="Internal slide note (staff-only — hidden from clients)"><textarea data-testid="input-asset-note" rows={2} value={form.slideNote || ''} maxLength={2000} onChange={e => setForm({ ...form, slideNote: e.target.value })} className={inputCls} placeholder="Production or designer notes" /></Field>
+            {error && <ErrorBanner message={error} />}
+          </form>
+        </Sheet>
+      )}
+      {uploadForm && (
+        <Sheet
+          title={uploadForm.assetId ? 'Upload new creative revision' : `Upload ${uploadForm.phase} creative`}
+          testid="dialog-upload-asset"
+          onClose={busy ? undefined : () => { setUploadForm(null); setError(''); }}
+          footer={
+            <>
+              <button type="button" disabled={busy} onClick={() => setUploadForm(null)} className={btnGhost}>Cancel</button>
+              <button data-testid="button-submit-upload-asset" form="asset-upload-form" type="submit" disabled={busy || !uploadForm.files?.length} className={btnPrimary}>
+                <Upload size={12} /> {busy ? `Uploading ${uploadProgress}%` : `Upload${uploadForm.files?.length > 1 ? ` (${uploadForm.files.length} files)` : ''}`}
+              </button>
+            </>
+          }
+        >
+          <form id="asset-upload-form" onSubmit={submitUpload} className="space-y-3">
+            {!uploadForm.assetId && (
+              <Field label="Asset kind">
+                <select data-testid="select-upload-asset-kind" disabled={busy} value={uploadForm.kind} onChange={e => setUploadForm({ ...uploadForm, kind: e.target.value })} className={inputCls}>
+                  {ASSET_KINDS.filter(k => k.id !== 'copy').map(k => <option key={k.id} value={k.id}>{k.label}</option>)}
+                </select>
+              </Field>
+            )}
+            <Field label="Creative file(s)" hint="PNG/JPG (max 20 MB), MP4/WebM (max 100 MB), PDF (max 20 MB). Select multiple files for carousel slides.">
+              <input
+                data-testid="input-upload-asset-file"
+                type="file"
+                accept={CREATIVE_ACCEPT}
+                multiple={!uploadForm.assetId && uploadForm.kind === 'slide'}
+                disabled={busy}
+                onChange={e => {
+                  const picked = Array.from(e.target.files || []).slice(0, MAX_CAROUSEL_SLIDES);
+                  setError('');
+                  setUploadForm(p => ({
+                    ...p,
+                    files: picked,
+                    label: p.label || (picked.length === 1 ? picked[0].name.replace(/\.[^.]+$/, '') : ''),
+                  }));
+                }}
+                className={`${inputCls} file:mr-3 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-700`}
+              />
+              {uploadForm.files?.length > 0 && (
+                <p className="text-[11px] text-slate-500 mt-1">
+                  {uploadForm.files.length === 1
+                    ? `${uploadForm.files[0].name} (${formatBytes(uploadForm.files[0].size)})`
+                    : `${uploadForm.files.length} files selected (${formatBytes(uploadForm.files.reduce((sum, f) => sum + f.size, 0))} total)`}
+                </p>
+              )}
+            </Field>
+            <Field label="Label"><input data-testid="input-upload-asset-label" disabled={busy} value={uploadForm.label} maxLength={120} onChange={e => setUploadForm({ ...uploadForm, label: e.target.value })} className={inputCls} placeholder="e.g. Hero 4:5 creative or Slide" /></Field>
+            {uploadForm.kind === 'slide' && (
+              <Field label={`Starting slide order (1–${MAX_CAROUSEL_SLIDES}, optional)`}><input type="number" min={1} max={MAX_CAROUSEL_SLIDES} disabled={busy} value={uploadForm.slideOrder} onChange={e => setUploadForm({ ...uploadForm, slideOrder: e.target.value })} className={inputCls} /></Field>
+            )}
+            <Field label="Alt text (optional, client-visible)"><input data-testid="input-upload-asset-alt" disabled={busy} value={uploadForm.altText} maxLength={1000} onChange={e => setUploadForm({ ...uploadForm, altText: e.target.value })} className={inputCls} /></Field>
+            <Field label="Internal slide note (staff-only — hidden from clients)"><textarea data-testid="input-upload-asset-note" disabled={busy} rows={2} value={uploadForm.slideNote} maxLength={2000} onChange={e => setUploadForm({ ...uploadForm, slideNote: e.target.value })} className={inputCls} /></Field>
+            {busy && (
+              <div className="space-y-1">
+                <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                  <div className="h-full bg-indigo-600 transition-all" style={{ width: `${uploadProgress}%` }} />
+                </div>
+                <p className="text-[11px] text-slate-500">{uploadStatus || `Uploading... ${uploadProgress}%`}</p>
+              </div>
+            )}
             {error && <ErrorBanner message={error} />}
           </form>
         </Sheet>
@@ -843,7 +1088,12 @@ function Editor({ api, boot, item, clients, defaultClient, onCampaignCreated, on
     clientId: item?.clientId || defaultClient || clients[0]?.id || '',
     campaignId: item?.campaignId || '',
     title: item?.title || '', type: item?.type || 'Post', ownerId: item?.ownerId || '', brief: item?.brief || '',
-    caption: item?.caption || '', platforms: item?.platforms || [], productionDueDate: item?.productionDueDate || '',
+    caption: item?.caption || '', description: item?.description || '',
+    hashtagsText: Array.isArray(item?.hashtags) ? item.hashtags.join(' ') : '',
+    previewSpecId: item?.previewSpecId || '',
+    profileHandle: item?.profileHandle || '',
+    profileName: item?.profileName || '',
+    platforms: item?.platforms || [], productionDueDate: item?.productionDueDate || '',
     productionDueTime: item?.productionDueTime || '',
     date: local.date, time: local.time || '09:00', timezone: tz0,
   });
@@ -853,6 +1103,10 @@ function Editor({ api, boot, item, clients, defaultClient, onCampaignCreated, on
   const owners = (boot.owners || []).filter(o => o.clientIds.includes(f.clientId));
   const set = (k, v) => setF(p => ({ ...p, [k]: v }));
   const togglePlat = (p) => set('platforms', f.platforms.includes(p) ? f.platforms.filter(x => x !== p) : [...f.platforms, p]);
+  const parsedHashtags = useMemo(
+    () => String(f.hashtagsText || '').split(/[\s,]+/).map(s => s.trim()).filter(Boolean).map(s => (s.startsWith('#') ? s : `#${s}`)),
+    [f.hashtagsText]
+  );
 
   const save = async (e) => {
     e.preventDefault();
@@ -862,10 +1116,15 @@ function Editor({ api, boot, item, clients, defaultClient, onCampaignCreated, on
     if (!f.ownerId) er.ownerId = 'Choose an internal owner.';
     if (!f.brief.trim()) er.brief = 'Brief is required.';
     if (f.productionDueTime && !f.productionDueDate) er.productionDueDate = 'Choose a deadline date before setting its time.';
+    if (parsedHashtags.length > MAX_HASHTAGS) er.hashtags = `Use at most ${MAX_HASHTAGS} hashtags.`;
     setErrors(er);
     if (Object.keys(er).length) return;
     const body = {
       title: f.title.trim(), type: f.type, ownerId: f.ownerId, brief: f.brief.trim(), caption: f.caption,
+      description: f.description, hashtags: parsedHashtags,
+      previewSpecId: f.previewSpecId || null,
+      profileHandle: f.profileHandle.trim() || null,
+      profileName: f.profileName.trim() || null,
       platforms: f.platforms, productionDueDate: f.productionDueDate || null, productionDueTime: f.productionDueDate && f.productionDueTime ? f.productionDueTime : null,
       plannedAt: f.date ? localToUtc(f.date, f.time, f.timezone) : null, timezone: f.timezone,
       campaignId: f.campaignId || null,
@@ -899,7 +1158,7 @@ function Editor({ api, boot, item, clients, defaultClient, onCampaignCreated, on
           />
         </Field>
         <Field label="Type">
-          <div className="flex gap-1">{TYPES.map(t => <button type="button" key={t} data-testid={`button-type-${t}`} onClick={() => set('type', t)} className={`flex-1 py-2 rounded-xl text-xs font-bold border ${f.type === t ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'bg-white border-slate-200'}`}>{t}</button>)}</div>
+          <div className="flex flex-wrap gap-1">{TYPES.map(t => <button type="button" key={t} data-testid={`button-type-${t}`} onClick={() => set('type', t)} className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border ${f.type === t ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'bg-white border-slate-200'}`}>{t}</button>)}</div>
         </Field>
         <Field label="Internal owner" error={errors.ownerId}>
           <select data-testid="select-owner" value={f.ownerId} onChange={e => set('ownerId', e.target.value)} className={inputCls}>
@@ -910,7 +1169,28 @@ function Editor({ api, boot, item, clients, defaultClient, onCampaignCreated, on
         <Field label="Production due" error={errors.productionDueDate} hint="Separate from posting date."><input data-testid="input-due" type="date" value={f.productionDueDate} onChange={e => set('productionDueDate', e.target.value)} className={inputCls} /></Field>
         <Field label="Deadline time" hint={`Uses ${f.timezone}. Included in reminder emails.`}><input data-testid="input-due-time" type="time" value={f.productionDueTime} onChange={e => set('productionDueTime', e.target.value)} className={inputCls} /></Field>
         <div className="@xl:col-span-2"><Field label="Internal brief" error={errors.brief}><textarea data-testid="input-brief" rows={3} value={f.brief} onChange={e => set('brief', e.target.value)} className={inputCls} /></Field></div>
-        <div className="@xl:col-span-2"><Field label="Client-facing caption"><textarea data-testid="input-caption" rows={3} value={f.caption} onChange={e => set('caption', e.target.value)} className={inputCls} /></Field></div>
+        <div className="@xl:col-span-2"><Field label="Client-facing caption" hint="Supports English, Hindi, emoji, and up to 2,200 characters for Meta feeds."><textarea data-testid="input-caption" rows={3} value={f.caption} onChange={e => set('caption', e.target.value)} className={inputCls} /></Field></div>
+        <div className="@xl:col-span-2"><Field label="Client-facing description (optional)"><textarea data-testid="input-description" rows={2} value={f.description} onChange={e => set('description', e.target.value)} className={inputCls} placeholder="Additional context shown to the client alongside the preview" /></Field></div>
+        <div className="@xl:col-span-2">
+          <Field label={`Hashtags (${parsedHashtags.length} / ${MAX_HASHTAGS})`} error={errors.hashtags} hint="Space or comma separated (e.g. #BrandLaunch #Diwali2026).">
+            <input data-testid="input-hashtags" value={f.hashtagsText} onChange={e => set('hashtagsText', e.target.value)} className={inputCls} placeholder="#brand #campaign #launch" />
+          </Field>
+        </div>
+        <Field label="Default preview format">
+          <select data-testid="select-preview-spec-editor" value={f.previewSpecId} onChange={e => set('previewSpecId', e.target.value)} className={inputCls}>
+            <option value="">Auto-detect from platform &amp; type</option>
+            {PREVIEW_PLATFORMS.map(p => (
+              <optgroup key={p.id} label={`${p.label}${p.phase === 'meta' ? ' (Meta)' : ''}`}>
+                {specsForPlatform(p.id).map(s => (
+                  <option key={s.id} value={s.id}>{s.label} ({s.w}×{s.h})</option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+        </Field>
+        <Field label="Preview handle (optional)" hint="Shown in Instagram/Facebook preview chrome.">
+          <input data-testid="input-profile-handle" value={f.profileHandle} maxLength={64} onChange={e => set('profileHandle', e.target.value)} className={inputCls} placeholder="@brand.handle" />
+        </Field>
         <div className="@xl:col-span-2">
           <Field label="Platforms">
             <div className="flex flex-wrap gap-1.5">

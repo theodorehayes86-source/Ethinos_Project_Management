@@ -31,9 +31,9 @@ describe('staff client preview reuses the real portal components', () => {
     await pa.getTaskCollaboration('c1', 't9');
     expect(String(fetchImpl.mock.calls[1][0])).toContain('/client-portal/clients/c1/tasks/t9/collaboration');
     expect(String(fetchImpl.mock.calls[0][0])).toContain('/client-portal/clients/c1/tasks?preview=client');
-    const studio = { previewList: vi.fn(async () => ({ deliverables: [] })), messages: vi.fn(), action: vi.fn(), list: vi.fn() };
+    const studio = { previewList: vi.fn(async () => ({ deliverables: [] })), messages: vi.fn(), fetchDeliverableAssetBlob: vi.fn(), action: vi.fn(), list: vi.fn() };
     const sa = studioPreviewApi(studio, [{ id: 'c1', name: 'One' }]);
-    expect(Object.keys(sa).sort()).toEqual(['bootstrap', 'list', 'messages']);
+    expect(Object.keys(sa).sort()).toEqual(['bootstrap', 'fetchDeliverableAssetBlob', 'list', 'messages']);
     expect(await sa.bootstrap()).toEqual({ clients: [{ id: 'c1', name: 'One' }] });
     await sa.list('c1');
     expect(studio.previewList).toHaveBeenCalledWith('c1');

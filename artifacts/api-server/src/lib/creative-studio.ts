@@ -7,12 +7,92 @@ export class StudioError extends Error {
 }
 export const fail = (status: number, message: string, code?: string): never => { throw new StudioError(status, message, code); };
 export const MAX_PDF_BYTES = 20 * 1024 * 1024; // 20 MB
+export const MAX_IMAGE_BYTES = 20 * 1024 * 1024; // 20 MB
+export const MAX_VIDEO_BYTES = 100 * 1024 * 1024; // 100 MB
+export const MAX_CREATIVE_UPLOAD_BYTES = MAX_VIDEO_BYTES;
+export const MAX_CAROUSEL_SLIDES = 20;
+export const MAX_HASHTAGS = 30;
 export const PDF_MAGIC = Buffer.from("%PDF-", "ascii");
+export const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+export const JPEG_MAGIC = Buffer.from([0xff, 0xd8, 0xff]);
+export const WEBM_MAGIC = Buffer.from([0x1a, 0x45, 0xdf, 0xa3]);
+export const MP4_FTYP = Buffer.from("ftyp", "ascii");
+
+export type CreativeMediaKind = "pdf" | "image" | "video";
+export type CreativeFormatKey = "pdf" | "png" | "jpeg" | "mp4" | "webm";
+export type CreativeFormatSpec = {
+  formatKey: CreativeFormatKey;
+  mediaKind: CreativeMediaKind;
+  ext: string;
+  mimeType: string;
+  maxBytes: number;
+  minHeaderBytes: number;
+};
+
+export const CREATIVE_FORMATS: Record<CreativeFormatKey, CreativeFormatSpec> = {
+  pdf: { formatKey: "pdf", mediaKind: "pdf", ext: "pdf", mimeType: "application/pdf", maxBytes: MAX_PDF_BYTES, minHeaderBytes: 5 },
+  png: { formatKey: "png", mediaKind: "image", ext: "png", mimeType: "image/png", maxBytes: MAX_IMAGE_BYTES, minHeaderBytes: 8 },
+  jpeg: { formatKey: "jpeg", mediaKind: "image", ext: "jpg", mimeType: "image/jpeg", maxBytes: MAX_IMAGE_BYTES, minHeaderBytes: 3 },
+  mp4: { formatKey: "mp4", mediaKind: "video", ext: "mp4", mimeType: "video/mp4", maxBytes: MAX_VIDEO_BYTES, minHeaderBytes: 12 },
+  webm: { formatKey: "webm", mediaKind: "video", ext: "webm", mimeType: "video/webm", maxBytes: MAX_VIDEO_BYTES, minHeaderBytes: 4 },
+};
+
+export const SUPPORTED_PLATFORMS = [
+  "Instagram", "Facebook", "YouTube", "YouTube Shorts", "LinkedIn",
+  "X", "Pinterest", "Snapchat", "Threads", "TikTok",
+] as const;
+
+export const SUPPORTED_TYPES = ["Post", "Carousel", "Reel", "Story", "Video", "Document"] as const;
+
+export const SUPPORTED_ASSET_KINDS = [
+  "thumbnail", "main", "video", "copy", "file", "image", "slide", "cover", "profile_photo", "document",
+] as const;
+
+export function detectCreativeUploadFormat(rawFileName: string, rawMime: string): CreativeFormatSpec | null {
+  const lowerName = String(rawFileName || "").trim().toLowerCase();
+  const mime = String(rawMime || "").trim().toLowerCase().split(";")[0].trim();
+  if (lowerName.endsWith(".pdf") && mime === "application/pdf") return CREATIVE_FORMATS.pdf;
+  if (lowerName.endsWith(".png") && mime === "image/png") return CREATIVE_FORMATS.png;
+  if ((lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg")) && (mime === "image/jpeg" || mime === "image/jpg")) return CREATIVE_FORMATS.jpeg;
+  if (lowerName.endsWith(".mp4") && mime === "video/mp4") return CREATIVE_FORMATS.mp4;
+  if (lowerName.endsWith(".webm") && mime === "video/webm") return CREATIVE_FORMATS.webm;
+  return null;
+}
+
+export function validateCreativeMagic(header: Buffer, format: CreativeFormatSpec): boolean {
+  if (header.length < format.minHeaderBytes) return false;
+  switch (format.formatKey) {
+    case "pdf":
+      return header.subarray(0, PDF_MAGIC.length).equals(PDF_MAGIC);
+    case "png":
+      return header.subarray(0, PNG_MAGIC.length).equals(PNG_MAGIC);
+    case "jpeg":
+      return header.subarray(0, JPEG_MAGIC.length).equals(JPEG_MAGIC);
+    case "webm":
+      return header.subarray(0, WEBM_MAGIC.length).equals(WEBM_MAGIC);
+    case "mp4":
+      return header.subarray(4, 8).equals(MP4_FTYP);
+    default:
+      return false;
+  }
+}
+
+export function isStoredRepoFile(entry: RecordData | null | undefined): boolean {
+  if (!entry || typeof entry !== "object") return false;
+  return ["pdf", "image", "video"].includes(String(entry.kind)) && Boolean(entry.objectPath);
+}
+
 export const normalizeCampaignName = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
+export function sanitizeCreativeFileName(raw: string, ext = "pdf"): string {
+  const safeExt = ext.replace(/[^a-z0-9]/gi, "").toLowerCase() || "bin";
+  const base = String(raw || `creative.${safeExt}`).replace(/[\r\n\0/\\:*?"<>|]/g, "_").trim();
+  const clean = base.replace(/^_+/, "").slice(0, 180) || `creative.${safeExt}`;
+  const lower = clean.toLowerCase();
+  if (safeExt === "jpg" && (lower.endsWith(".jpg") || lower.endsWith(".jpeg"))) return clean;
+  return lower.endsWith(`.${safeExt}`) ? clean : `${clean}.${safeExt}`;
+}
 export function sanitizePdfFileName(raw: string): string {
-  const base = String(raw || "document.pdf").replace(/[\r\n\0/\\:*?"<>|]/g, "_").trim();
-  const clean = base.replace(/^_+/, "").slice(0, 180) || "document.pdf";
-  return clean.toLowerCase().endsWith(".pdf") ? clean : `${clean}.pdf`;
+  return sanitizeCreativeFileName(raw || "document.pdf", "pdf");
 }
 export function projectCampaign(raw: RecordData): RecordData {
   return {
@@ -29,17 +109,21 @@ export function projectCampaign(raw: RecordData): RecordData {
   };
 }
 export function projectRepoEntry(raw: RecordData): RecordData {
+  const kind = ["pdf", "image", "video"].includes(String(raw.kind)) ? String(raw.kind) : "link";
+  const isFile = kind !== "link";
   return {
     id: String(raw.id),
     clientId: String(raw.clientId),
-    kind: raw.kind === "pdf" ? "pdf" : "link",
+    kind,
     title: String(raw.title ?? ""),
     description: String(raw.description ?? ""),
     campaignId: raw.campaignId ? String(raw.campaignId) : null,
-    url: raw.kind === "link" ? (raw.url ? String(raw.url) : null) : null,
-    fileName: raw.kind === "pdf" ? (raw.fileName ? String(raw.fileName) : null) : null,
-    mimeType: raw.kind === "pdf" ? (raw.mimeType ? String(raw.mimeType) : "application/pdf") : null,
-    sizeBytes: raw.kind === "pdf" && typeof raw.sizeBytes === "number" ? raw.sizeBytes : null,
+    url: kind === "link" ? (raw.url ? String(raw.url) : null) : null,
+    fileName: isFile ? (raw.fileName ? String(raw.fileName) : null) : null,
+    mimeType: isFile ? (raw.mimeType ? String(raw.mimeType) : (kind === "pdf" ? "application/pdf" : null)) : null,
+    sizeBytes: isFile && typeof raw.sizeBytes === "number" ? raw.sizeBytes : null,
+    width: isFile && typeof raw.width === "number" ? raw.width : null,
+    height: isFile && typeof raw.height === "number" ? raw.height : null,
     status: raw.status === "trashed" ? "trashed" : "active",
     trashedAt: typeof raw.trashedAt === "number" ? raw.trashedAt : null,
     scheduledPurgeAt: typeof raw.scheduledPurgeAt === "number" ? raw.scheduledPurgeAt : null,
@@ -112,17 +196,53 @@ export function automation(body: any) {
   }
   return { enabled: body.enabled, sendTime: body.sendTime, timezone: timezone(body.timezone), cadenceDays: body.cadenceDays, ...phases };
 }
-export const fields = ["title", "type", "ownerId", "brief", "caption", "platforms", "productionDueDate", "productionDueTime", "plannedAt", "timezone", "campaignId"];
+export const fields = [
+  "title", "type", "ownerId", "brief", "caption", "description", "hashtags",
+  "platforms", "previewSpecId", "profileHandle", "profileName",
+  "productionDueDate", "productionDueTime", "plannedAt", "timezone", "campaignId",
+];
 export function editable(body: any, creating = false): RecordData {
   strict(body, [...fields, ...(creating ? [] : ["revision"])]);
-  const out: RecordData = creating ? { caption: "", platforms: [], productionDueDate: null, productionDueTime: null, plannedAt: null, timezone: "Asia/Kolkata", campaignId: null } : {};
+  const out: RecordData = creating ? {
+    caption: "", description: "", hashtags: [], platforms: [],
+    previewSpecId: null, profileHandle: null, profileName: null,
+    productionDueDate: null, productionDueTime: null, plannedAt: null, timezone: "Asia/Kolkata", campaignId: null,
+  } : {};
   if (body.productionDueTime && !body.productionDueDate) fail(400, "Provide a production date with its deadline time.");
   if (creating && ["title", "type", "ownerId", "brief"].some(k => body[k] === undefined)) fail(400, "Title, type, owner and brief are required.");
   for (const k of fields) {
     if (body[k] === undefined) continue;
     const v = body[k];
-    if (["title", "brief", "caption"].includes(k)) out[k] = text(v, k === "title" ? 240 : 10000, k === "title");
-    else if (k === "type") { if (!["Post", "Reel", "Story"].includes(v)) fail(400, "Invalid content type."); out[k] = v; }
+    if (["title", "brief", "caption", "description"].includes(k)) {
+      const maxLen = k === "title" ? 240 : k === "description" ? 5000 : 10000;
+      out[k] = text(v, maxLen, k === "title");
+    }
+    else if (k === "hashtags") {
+      if (!Array.isArray(v) || v.length > MAX_HASHTAGS) fail(400, `Provide up to ${MAX_HASHTAGS} hashtags.`);
+      const cleaned: string[] = [];
+      for (const rawTag of v) {
+        if (typeof rawTag !== "string") fail(400, "Hashtags must be text.");
+        const trimmed = rawTag.trim();
+        if (!trimmed) continue;
+        if (trimmed.length > 100) fail(400, "Each hashtag must be 100 characters or fewer.");
+        cleaned.push(trimmed.startsWith("#") ? trimmed : `#${trimmed}`);
+      }
+      out[k] = [...new Set(cleaned)];
+    }
+    else if (k === "previewSpecId") {
+      if (v !== null && (typeof v !== "string" || !/^[a-z0-9_-]{1,64}$/i.test(v))) fail(400, "Invalid preview format.");
+      out[k] = v;
+    }
+    else if (k === "profileHandle") {
+      if (v !== null && v !== "") {
+        const handle = text(v, 64, false);
+        out[k] = handle ? (handle.startsWith("@") ? handle : `@${handle}`) : null;
+      } else out[k] = null;
+    }
+    else if (k === "profileName") {
+      out[k] = v !== null && v !== "" ? text(v, 100, false) || null : null;
+    }
+    else if (k === "type") { if (!SUPPORTED_TYPES.includes(v)) fail(400, "Invalid content type."); out[k] = v; }
     else if (k === "ownerId") { if (!safeKey(v)) fail(400, "Invalid owner."); out[k] = v; }
     else if (k === "campaignId") {
       if (v !== null && !safeKey(v)) fail(400, "Invalid campaign.");
@@ -130,7 +250,7 @@ export function editable(body: any, creating = false): RecordData {
     }
     else if (k === "timezone") out[k] = timezone(v);
     else if (k === "platforms") {
-      if (!Array.isArray(v) || v.length > 4 || v.some(p => !["Instagram", "Facebook", "LinkedIn", "YouTube Shorts"].includes(p))) fail(400, "Invalid platforms.");
+      if (!Array.isArray(v) || v.length > SUPPORTED_PLATFORMS.length || v.some(p => !SUPPORTED_PLATFORMS.includes(p))) fail(400, "Invalid platforms.");
       out[k] = [...new Set(v)];
     } else if (k === "productionDueTime") {
       if (v !== null && (typeof v !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(v))) fail(400, "Invalid production deadline time.");
@@ -156,17 +276,79 @@ export function permissions(user: RecordData, client: RecordData, config: Record
     (hasStudioDepartmentAccess(user) || [...ids(config.editorIds), ...ids(config.ownerIds)].includes(String(user.id))));
   return { manager, editor, admin };
 }
+export function projectAsset(raw: RecordData, external: boolean): RecordData {
+  const out: RecordData = {
+    id: String(raw.id),
+    phase: raw.phase,
+    kind: raw.kind,
+    source: raw.source === "upload" ? "upload" : "link",
+    label: String(raw.label ?? ""),
+    url: raw.url ?? null,
+    revision: Number(raw.revision ?? 1),
+  };
+  if (raw.fileName !== undefined) out.fileName = raw.fileName;
+  if (raw.mimeType !== undefined) out.mimeType = raw.mimeType;
+  if (raw.mediaKind !== undefined) out.mediaKind = raw.mediaKind;
+  if (raw.sizeBytes !== undefined) out.sizeBytes = raw.sizeBytes;
+  if (typeof raw.slideOrder === "number") out.slideOrder = raw.slideOrder;
+  if (typeof raw.altText === "string" && raw.altText) out.altText = raw.altText;
+  if (typeof raw.width === "number") out.width = raw.width;
+  if (typeof raw.height === "number") out.height = raw.height;
+  if (!external) {
+    if (typeof raw.slideNote === "string" && raw.slideNote) out.slideNote = raw.slideNote;
+    if (raw.updatedAt !== undefined) out.updatedAt = raw.updatedAt;
+    if (raw.updatedBy !== undefined) out.updatedBy = raw.updatedBy;
+    if (raw.history !== undefined) {
+      out.history = values(raw.history).map(h => {
+        const { objectPath: _op, ...safeHistory } = h;
+        return safeHistory;
+      });
+    }
+  }
+  return out;
+}
+function sortProjectedAssets(list: RecordData[]): RecordData[] {
+  return list.sort((a, b) => {
+    const ao = typeof a.slideOrder === "number" ? a.slideOrder : Number.MAX_SAFE_INTEGER;
+    const bo = typeof b.slideOrder === "number" ? b.slideOrder : Number.MAX_SAFE_INTEGER;
+    if (ao !== bo) return ao - bo;
+    return Number(a.updatedAt ?? 0) - Number(b.updatedAt ?? 0);
+  });
+}
 export function project(item: RecordData, external: boolean): RecordData {
-  const common = ["id", "clientId", "title", "type", "caption", "platforms", "plannedAt", "timezone", "revision", "stage", "shared", "archived", "scheduled", "createdAt", "updatedAt"];
+  const common = [
+    "id", "clientId", "title", "type", "caption", "description", "hashtags",
+    "platforms", "previewSpecId", "profileHandle", "profileName",
+    "plannedAt", "timezone", "revision", "stage", "shared", "archived", "scheduled", "createdAt", "updatedAt",
+  ];
   const result = Object.fromEntries([...common, ...(!external ? ["ownerId", "brief", "productionDueDate", "productionDueTime", "campaignId"] : [])].map(k => [k, item[k] ?? null]));
   result.platforms = item.platforms ?? [];
-  // A client sees submitted snapshots, never unpublished asset replacements.
-  result.assets = external
-    ? Object.entries(item.approvals ?? {}).flatMap(([phase, approval]) => values((approval as RecordData).snapshot?.assets).map(a => ({ ...a, phase })))
-    : values(item.assets).map(a => ({ ...a, history: values(a.history) }));
+  result.hashtags = Array.isArray(item.hashtags) ? item.hashtags : [];
+  result.description = typeof item.description === "string" ? item.description : "";
+  // A client sees submitted snapshots, never unpublished asset replacements or internal slide notes.
+  result.assets = sortProjectedAssets(
+    external
+      ? Object.entries(item.approvals ?? {}).flatMap(([phase, approval]) =>
+          values((approval as RecordData).snapshot?.assets).map(a => projectAsset({ ...a, phase }, true))
+        )
+      : values(item.assets).map(a => projectAsset(a, false))
+  );
   result.approvals = Object.fromEntries(Object.entries(item.approvals ?? {}).map(([phase, a]) => {
     const approval = a as RecordData;
-    return [phase, external ? Object.fromEntries(["revision", "approverUid", "status", "feedback", "decidedAt", "requestedAt", "snapshot"].filter(k => approval[k] !== undefined).map(k => [k, approval[k]])) : approval];
+    const safeSnapshot = approval.snapshot
+      ? {
+          ...approval.snapshot,
+          assets: values(approval.snapshot.assets).map(sa => projectAsset({ ...sa, phase }, external)),
+        }
+      : undefined;
+    if (external) {
+      const projectedApproval = Object.fromEntries(
+        ["revision", "approverUid", "status", "feedback", "decidedAt", "requestedAt"].filter(k => approval[k] !== undefined).map(k => [k, approval[k]])
+      );
+      if (safeSnapshot) projectedApproval.snapshot = safeSnapshot;
+      return [phase, projectedApproval];
+    }
+    return [phase, safeSnapshot ? { ...approval, snapshot: safeSnapshot } : approval];
   }));
   return result;
 }

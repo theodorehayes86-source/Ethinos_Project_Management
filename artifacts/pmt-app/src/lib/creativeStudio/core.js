@@ -6,6 +6,33 @@ export class StudioApiError extends Error {
 }
 
 export const MAX_PDF_BYTES = 20 * 1024 * 1024;
+export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+export const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
+export const MAX_CAROUSEL_SLIDES = 20;
+export const MAX_HASHTAGS = 30;
+export const CREATIVE_ACCEPT = '.png,.jpg,.jpeg,.mp4,.webm,.pdf,image/png,image/jpeg,video/mp4,video/webm,application/pdf';
+
+export function validateCreativeFile(file) {
+  if (!file) return { ok: false, error: 'Choose a file to upload.' };
+  const name = String(file.name || '').toLowerCase();
+  const mime = String(file.type || '').toLowerCase();
+  let mediaKind = null;
+  let maxBytes = MAX_IMAGE_BYTES;
+  if (name.endsWith('.pdf') || mime === 'application/pdf') {
+    mediaKind = 'pdf'; maxBytes = MAX_PDF_BYTES;
+  } else if (name.endsWith('.png') || mime === 'image/png' || name.endsWith('.jpg') || name.endsWith('.jpeg') || mime === 'image/jpeg') {
+    mediaKind = 'image'; maxBytes = MAX_IMAGE_BYTES;
+  } else if (name.endsWith('.mp4') || mime === 'video/mp4' || name.endsWith('.webm') || mime === 'video/webm') {
+    mediaKind = 'video'; maxBytes = MAX_VIDEO_BYTES;
+  } else {
+    return { ok: false, error: 'Unsupported format. Upload PNG, JPG, MP4, WebM, or PDF files.' };
+  }
+  if (file.size === 0) return { ok: false, error: 'The selected file is empty.' };
+  if (file.size > maxBytes) {
+    return { ok: false, error: `File exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB limit (${formatBytes(file.size)} selected).` };
+  }
+  return { ok: true, mediaKind, maxBytes };
+}
 
 export function formatBytes(bytes) {
   if (bytes === null || bytes === undefined || !Number.isFinite(Number(bytes))) return 'Unknown';
@@ -62,6 +89,65 @@ export function createStudioApi({ base, getToken }) {
     update: (clientId, id, body) => call(item(clientId, id), { method: 'PATCH', body }),
     action: (clientId, id, body) => call(`${item(clientId, id)}/actions`, { method: 'POST', body }),
     asset: (clientId, id, body) => call(`${item(clientId, id)}/assets`, { method: 'POST', body }),
+    reorderAssets: (clientId, id, body) => call(`${item(clientId, id)}/assets/reorder`, { method: 'PATCH', body }),
+    uploadDeliverableAsset: async (clientId, id, { file, revision, phase, kind, label, assetId, slideOrder, altText, slideNote, width, height }, onProgress) => {
+      const token = await getToken();
+      if (!token) throw new StudioApiError('Your session has ended. Sign in again.', 401);
+      const fd = new FormData();
+      fd.append('revision', String(revision));
+      fd.append('phase', phase);
+      if (kind) fd.append('kind', kind);
+      if (label) fd.append('label', label);
+      if (assetId) fd.append('assetId', assetId);
+      if (slideOrder !== undefined && slideOrder !== null && slideOrder !== '') fd.append('slideOrder', String(slideOrder));
+      if (altText !== undefined && altText !== null) fd.append('altText', String(altText));
+      if (slideNote !== undefined && slideNote !== null) fd.append('slideNote', String(slideNote));
+      if (width) fd.append('width', String(width));
+      if (height) fd.append('height', String(height));
+      fd.append('file', file, file.name);
+      return await new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', `${root}${item(clientId, id)}/assets/upload`);
+        xhr.withCredentials = true;
+        xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+        xhr.upload.onprogress = (ev) => {
+          if (ev.lengthComputable && typeof onProgress === 'function') {
+            onProgress(Math.min(100, Math.round((ev.loaded / ev.total) * 100)));
+          }
+        };
+        xhr.onerror = () => reject(new StudioApiError('Upload failed due to a network error. You can retry safely.', 0));
+        xhr.onabort = () => reject(new StudioApiError('Upload was cancelled.', 0));
+        xhr.onload = () => {
+          let data = {};
+          try { data = JSON.parse(xhr.responseText || '{}'); } catch { /* ignore */ }
+          if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+          else reject(new StudioApiError(data?.error || `Upload failed (${xhr.status})`, xhr.status, data?.code || null));
+        };
+        xhr.send(fd);
+      });
+    },
+    fetchDeliverableAssetBlob: async (clientId, id, assetId, { download = false } = {}) => {
+      const token = await getToken();
+      if (!token) throw new StudioApiError('Your session has ended. Sign in again.', 401);
+      let resp;
+      try {
+        resp = await fetch(`${root}${item(clientId, id)}/assets/${enc(assetId)}/content${download ? '?download=1' : ''}`, {
+          method: 'GET',
+          credentials: 'include',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+      } catch {
+        throw new StudioApiError('Connection lost while loading creative media.', 0);
+      }
+      if (!resp.ok) {
+        const data = await resp.json().catch(() => ({}));
+        throw new StudioApiError(data?.error || `Failed to load creative (${resp.status})`, resp.status, data?.code || null);
+      }
+      const blob = await resp.blob();
+      const cd = resp.headers.get('content-disposition') || '';
+      const match = cd.match(/filename="([^"]+)"/i);
+      return { blob, mimeType: resp.headers.get('content-type') || blob.type || '', fileName: match?.[1] || 'creative' };
+    },
     messages: (clientId, id, thread) => call(`${item(clientId, id)}/messages/${thread}`),
     send: (clientId, id, thread, body) => call(`${item(clientId, id)}/messages/${thread}`, { method: 'POST', body }),
     activity: (clientId, id) => call(`${item(clientId, id)}/activity`),
@@ -106,18 +192,18 @@ export function createStudioApi({ base, getToken }) {
     removeRepoEntry: (clientId, id, revision) => call(`/clients/${enc(clientId)}/repository/${enc(id)}?revision=${enc(revision)}`, { method: 'DELETE' }),
     restoreRepoEntry: (clientId, id, revision) => call(`/clients/${enc(clientId)}/repository/${enc(id)}/restore`, { method: 'POST', body: { revision } }),
     purgeRepoEntry: (clientId, id, revision) => call(`/clients/${enc(clientId)}/repository/${enc(id)}/purge`, { method: 'POST', body: { revision, confirmed: true } }),
-    downloadRepoPdf: async (clientId, id, fallbackName = 'document.pdf') => {
+    downloadRepoPdf: async (clientId, id, fallbackName = 'document.pdf', { inline = false } = {}) => {
       const token = await getToken();
       if (!token) throw new StudioApiError('Your session has ended. Sign in again.', 401);
       let resp;
       try {
-        resp = await fetch(`${root}/clients/${enc(clientId)}/repository/${enc(id)}/download`, {
+        resp = await fetch(`${root}/clients/${enc(clientId)}/repository/${enc(id)}/download${inline ? '?inline=1' : ''}`, {
           method: 'GET',
           credentials: 'include',
           headers: { Authorization: `Bearer ${token}` },
         });
       } catch {
-        throw new StudioApiError('Connection lost while downloading PDF.', 0);
+        throw new StudioApiError('Connection lost while downloading file.', 0);
       }
       if (!resp.ok) {
         const data = await resp.json().catch(() => ({}));
@@ -127,7 +213,7 @@ export function createStudioApi({ base, getToken }) {
       const cd = resp.headers.get('content-disposition') || '';
       const match = cd.match(/filename="([^"]+)"/i);
       const fileName = match?.[1] || fallbackName;
-      return { blob, fileName };
+      return { blob, fileName, mimeType: resp.headers.get('content-type') || blob.type || '' };
     },
     // Storage controls (settings managers / admins)
     storageOverview: () => call('/storage/overview'),
@@ -137,11 +223,22 @@ export function createStudioApi({ base, getToken }) {
   };
 }
 
-export const TYPES = ['Post', 'Reel', 'Story'];
-export const PLATFORMS = ['Instagram', 'Facebook', 'LinkedIn', 'YouTube Shorts'];
+export const TYPES = ['Post', 'Carousel', 'Reel', 'Story', 'Video', 'Document'];
+export const PLATFORMS = [
+  'Instagram', 'Facebook', 'YouTube', 'YouTube Shorts', 'LinkedIn',
+  'X', 'Pinterest', 'Snapchat', 'Threads', 'TikTok',
+];
 export const ASSET_KINDS = [
-  { id: 'thumbnail', label: 'Thumbnail' }, { id: 'main', label: 'Main post' }, { id: 'video', label: 'Video' },
-  { id: 'copy', label: 'Copy' }, { id: 'file', label: 'File' },
+  { id: 'main', label: 'Main post' },
+  { id: 'slide', label: 'Carousel slide' },
+  { id: 'cover', label: 'Reel cover' },
+  { id: 'video', label: 'Video' },
+  { id: 'image', label: 'Image' },
+  { id: 'document', label: 'PDF document' },
+  { id: 'profile_photo', label: 'Profile photo' },
+  { id: 'thumbnail', label: 'Thumbnail' },
+  { id: 'copy', label: 'Copy' },
+  { id: 'file', label: 'File' },
 ];
 export const TIMEZONES = [
   'Asia/Kolkata', 'Asia/Dubai', 'Asia/Singapore', 'Asia/Tokyo', 'Australia/Sydney',

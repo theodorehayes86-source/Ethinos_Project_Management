@@ -4,14 +4,14 @@ import Busboy from "busboy";
 import { getAdminAuth, getAdminDatabase } from "../lib/firebase-admin";
 import { isStaffEmail, membershipAllows, normalizeMembership, safeKey } from "../lib/client-portal";
 import {
-  audit, automation, automationSettings, editable, fail, hasStudioDepartmentAccess, https, ids, invalidate,
-  MAX_PDF_BYTES, normalizeCampaignName, PDF_MAGIC, permissions, project, projectCampaign, projectRepoEntry,
-  sanitizePdfFileName, strict, StudioError, text, timezone, values, type RecordData,
+  audit, automation, automationSettings, detectCreativeUploadFormat, editable, fail, hasStudioDepartmentAccess, https, ids, invalidate,
+  isStoredRepoFile, MAX_CAROUSEL_SLIDES, MAX_CREATIVE_UPLOAD_BYTES, normalizeCampaignName, permissions, project, projectAsset, projectCampaign, projectRepoEntry,
+  sanitizeCreativeFileName, strict, StudioError, SUPPORTED_ASSET_KINDS, text, timezone, validateCreativeMagic, values, type CreativeFormatSpec, type RecordData,
 } from "../lib/creative-studio";
 import { deliveryEnabled, queueStudioEmail, renderStudioEmail, studioDeliveries } from "../lib/creative-studio-email";
 import {
   adjustStorageCounters, checkStorageHealth, classifyStorageError, commitUploadReservation, computeArchivedExpiryAt,
-  DAY_MS, getRepositoryBucket, getStorageOverview, getStorageSettings, purgeSingleTrashedPdf, reconcileStorage,
+  DAY_MS, DELIVERABLE_OBJECT_PREFIX, getRepositoryBucket, getStorageOverview, getStorageSettings, purgeSingleTrashedPdf, reconcileStorage,
   releaseUploadReservation, REPO_OBJECT_PREFIX, reserveUploadCapacity, saveStorageSettings,
 } from "../lib/creative-studio-storage";
 
@@ -231,29 +231,483 @@ router.patch("/clients/:clientId/deliverables/:id", route(async (req, res) => {
   }
   const item = await mutate(req, i => {
     if (i.archived) fail(409, "Restore before editing.");
-    const material = ["title", "type", "brief", "caption", "platforms"].some(k => k in data && JSON.stringify(i[k]) !== JSON.stringify(data[k]));
+    const material = ["title", "type", "brief", "caption", "description", "hashtags", "platforms"].some(k => k in data && JSON.stringify(i[k]) !== JSON.stringify(data[k]));
     Object.assign(i, data);
     if (material) invalidate(i);
     if (["plannedAt", "timezone"].some(k => k in data)) i.scheduled = null;
   }, "edited");
   res.json({ deliverable: project(item, false) });
 }));
+const parseOptionalInt = (v: unknown, min: number, max: number, label: string): number | undefined => {
+  if (v === undefined || v === null || v === "") return undefined;
+  const n = typeof v === "number" ? v : Number(v);
+  if (!Number.isInteger(n) || n < min || n > max) fail(400, `${label} must be an integer between ${min} and ${max}.`);
+  return n;
+};
+
+async function streamCreativeUpload(
+  req: Request,
+  opts: {
+    clientId: string;
+    entryId: string;
+    buildObjectPath: (format: CreativeFormatSpec) => string;
+    uid: string;
+  }
+) {
+  const ct = String(req.headers["content-type"] ?? "").toLowerCase();
+  if (!ct.includes("multipart/form-data")) fail(400, "Upload creative files using multipart/form-data.");
+
+  const health = await checkStorageHealth();
+  if (health.status !== "healthy") {
+    fail(
+      503,
+      health.reason ?? "Private creative storage is currently unavailable. Saved HTTPS links remain available.",
+      health.providerErrorCode === "PROVIDER_QUOTA_EXCEEDED" ? "PROVIDER_QUOTA_EXCEEDED" : "STORAGE_UNAVAILABLE"
+    );
+  }
+
+  const { bucket } = getRepositoryBucket();
+  const contentLength = Number(req.headers["content-length"] ?? 0);
+  const reserveEstimate = contentLength > 0 ? Math.min(contentLength, MAX_CREATIVE_UPLOAD_BYTES) : MAX_CREATIVE_UPLOAD_BYTES;
+  let objectPath = "";
+  let uploadedToStorage = false;
+
+  const { reservationId } = await reserveUploadCapacity({
+    clientId: opts.clientId,
+    entryId: opts.entryId,
+    objectPath: "",
+    bytes: reserveEstimate,
+    uid: opts.uid,
+  });
+
+  try {
+    const parsed = await new Promise<{
+      fields: Record<string, string>;
+      fileName: string;
+      sizeBytes: number;
+      format: CreativeFormatSpec;
+      objectPath: string;
+    }>((resolve, reject) => {
+      const formFields: Record<string, string> = {};
+      let fileSeen = false;
+      let fileName = "";
+      let detectedFormat: CreativeFormatSpec | null = null;
+      let bytesWritten = 0;
+      let writeStreamDone: Promise<void> | null = null;
+      let aborted = false;
+
+      const abortWith = (err: Error) => {
+        if (aborted) return;
+        aborted = true;
+        reject(err);
+      };
+
+      const bb = Busboy({
+        headers: req.headers,
+        limits: { files: 1, fileSize: MAX_CREATIVE_UPLOAD_BYTES, fields: 20, fieldSize: 8192 },
+      });
+
+      bb.on("field", (name, val) => {
+        formFields[name] = val;
+      });
+
+      bb.on("file", (_fieldName, fileStream, info) => {
+        if (fileSeen) {
+          fileStream.resume();
+          return;
+        }
+        fileSeen = true;
+        const rawName = info.filename || "";
+        const mime = String(info.mimeType || "").toLowerCase();
+        const format = detectCreativeUploadFormat(rawName, mime);
+        if (!format) {
+          fileStream.resume();
+          abortWith(new StudioError(400, "Unsupported file type. Upload PNG, JPG, MP4, WebM, or PDF files."));
+          return;
+        }
+        detectedFormat = format;
+        fileName = sanitizeCreativeFileName(rawName, format.ext);
+        objectPath = opts.buildObjectPath(format);
+
+        let headerBuf = Buffer.alloc(0);
+        let signatureChecked = false;
+        let gcsWrite: NodeJS.WritableStream | null = null;
+        let gcsDoneResolve: (() => void) | null = null;
+        let gcsDoneReject: ((e: Error) => void) | null = null;
+
+        writeStreamDone = new Promise<void>((resDone, rejDone) => {
+          gcsDoneResolve = resDone;
+          gcsDoneReject = rejDone;
+        });
+        writeStreamDone.catch(() => {});
+
+        const startGcsStream = () => {
+          const gcsFile = bucket.file(objectPath);
+          uploadedToStorage = true;
+          gcsWrite = gcsFile.createWriteStream({
+            resumable: false,
+            contentType: format.mimeType,
+            metadata: {
+              contentType: format.mimeType,
+              metadata: { clientId: opts.clientId, entryId: opts.entryId, uploadedBy: opts.uid },
+            },
+          });
+          gcsWrite.on("error", (err: any) => {
+            const classified = classifyStorageError(err);
+            gcsDoneReject?.(classified);
+            abortWith(classified);
+          });
+          gcsWrite.on("finish", () => {
+            gcsDoneResolve?.();
+          });
+        };
+
+        fileStream.on("data", (chunk: Buffer) => {
+          if (aborted) return;
+          bytesWritten += chunk.length;
+          if (bytesWritten > format.maxBytes) {
+            if (gcsWrite && "destroy" in gcsWrite) (gcsWrite as any).destroy();
+            fileStream.resume();
+            const limitMb = Math.round(format.maxBytes / (1024 * 1024));
+            abortWith(new StudioError(413, `File exceeds the ${limitMb} MB size limit for ${format.ext.toUpperCase()} files.`));
+            return;
+          }
+          if (!signatureChecked) {
+            headerBuf = Buffer.concat([headerBuf, chunk]);
+            if (headerBuf.length >= format.minHeaderBytes) {
+              signatureChecked = true;
+              if (!validateCreativeMagic(headerBuf, format)) {
+                fileStream.resume();
+                abortWith(new StudioError(400, `Invalid ${format.ext.toUpperCase()} file signature. The uploaded file does not match its declared format.`));
+                return;
+              }
+              startGcsStream();
+              gcsWrite!.write(headerBuf);
+              headerBuf = Buffer.alloc(0);
+            }
+          } else if (gcsWrite) {
+            gcsWrite.write(chunk);
+          }
+        });
+
+        fileStream.on("limit", () => {
+          if (gcsWrite && "destroy" in gcsWrite) (gcsWrite as any).destroy();
+          const limitMb = Math.round((detectedFormat?.maxBytes ?? MAX_CREATIVE_UPLOAD_BYTES) / (1024 * 1024));
+          abortWith(new StudioError(413, `File exceeds the ${limitMb} MB file size limit.`));
+        });
+
+        fileStream.on("error", (err: Error) => {
+          if (gcsWrite && "destroy" in gcsWrite) (gcsWrite as any).destroy();
+          abortWith(new StudioError(400, `Upload interrupted: ${err.message}`));
+        });
+
+        fileStream.on("end", () => {
+          if (aborted) return;
+          if (bytesWritten === 0) {
+            abortWith(new StudioError(400, "Uploaded file is empty."));
+            return;
+          }
+          if (!signatureChecked) {
+            abortWith(new StudioError(400, `Invalid ${format.ext.toUpperCase()} file signature. File is too short to be valid.`));
+            return;
+          }
+          gcsWrite?.end();
+        });
+      });
+
+      bb.on("error", (err: Error) => abortWith(new StudioError(400, `Upload error: ${err.message}`)));
+      req.on("aborted", () => abortWith(new StudioError(499, "Upload was cancelled before completion.")));
+
+      bb.on("finish", async () => {
+        if (aborted) return;
+        if (!fileSeen || !detectedFormat) {
+          abortWith(new StudioError(400, "A creative file is required."));
+          return;
+        }
+        try {
+          if (writeStreamDone) await writeStreamDone;
+          resolve({ fields: formFields, fileName, sizeBytes: bytesWritten, format: detectedFormat, objectPath });
+        } catch (err: any) {
+          abortWith(err instanceof Error ? err : new Error(String(err)));
+        }
+      });
+
+      req.pipe(bb);
+    });
+
+    return {
+      ...parsed,
+      reservationId,
+      cleanup: async () => {
+        if (uploadedToStorage && objectPath) {
+          try { await bucket.file(objectPath).delete({ ignoreNotFound: true }); } catch { /* reconcile will clean up */ }
+        }
+        await releaseUploadReservation(reservationId);
+      },
+    };
+  } catch (err) {
+    if (uploadedToStorage && objectPath) {
+      try { await bucket.file(objectPath).delete({ ignoreNotFound: true }); } catch { /* reconcile will clean up */ }
+    }
+    await releaseUploadReservation(reservationId);
+    throw err;
+  }
+}
+
 router.post("/clients/:clientId/deliverables/:id/assets", route(async (req, res) => {
-  staff(req); strict(req.body, ["revision", "assetId", "phase", "kind", "label", "url"]);
+  staff(req); strict(req.body, ["revision", "assetId", "phase", "kind", "label", "url", "slideOrder", "altText", "slideNote", "width", "height"]);
   const b = req.body;
-  if (!["reference", "final"].includes(b.phase) || !["thumbnail", "main", "video", "copy", "file"].includes(b.kind) || (b.assetId !== undefined && !safeKey(b.assetId))) fail(400, "Invalid asset.");
+  if (!["reference", "final"].includes(b.phase) || !SUPPORTED_ASSET_KINDS.includes(b.kind) || (b.assetId !== undefined && !safeKey(b.assetId))) fail(400, "Invalid asset.");
   const label = text(b.label, 200, true), url = https(b.url), id = b.assetId ?? randomUUID(), now = Date.now();
+  const slideOrder = parseOptionalInt(b.slideOrder, 1, MAX_CAROUSEL_SLIDES, "Slide order");
+  const width = parseOptionalInt(b.width, 1, 20000, "Width");
+  const height = parseOptionalInt(b.height, 1, 20000, "Height");
+  const altText = b.altText !== undefined ? text(b.altText, 1000, false) : undefined;
+  const slideNote = b.slideNote !== undefined ? text(b.slideNote, 2000, false) : undefined;
   const item = await mutate(req, i => {
     if (i.archived) fail(409, "Restore before editing.");
     i.assets ??= {};
     const previous = i.assets[id];
     if (b.assetId && (!previous || previous.phase !== b.phase)) fail(400, "Asset does not exist in this phase.");
+    if (!previous && b.kind === "slide") {
+      const existingSlides = values(i.assets).filter(a => a.phase === b.phase && a.kind === "slide").length;
+      if (existingSlides >= MAX_CAROUSEL_SLIDES) fail(400, `A carousel can have at most ${MAX_CAROUSEL_SLIDES} slides per phase.`);
+    }
     const history = previous?.history ?? {};
     if (previous) { const { history: _history, ...version } = previous; history[String(previous.revision)] = version; }
-    i.assets[id] = { id, phase: b.phase, kind: b.kind, label, url, revision: (previous?.revision ?? 0) + 1, updatedAt: now, updatedBy: ctx(req).uid, history };
+    i.assets[id] = {
+      id, phase: b.phase, kind: b.kind, source: "link", label, url,
+      ...(slideOrder !== undefined ? { slideOrder } : previous?.slideOrder !== undefined ? { slideOrder: previous.slideOrder } : {}),
+      ...(altText !== undefined ? { altText } : previous?.altText ? { altText: previous.altText } : {}),
+      ...(slideNote !== undefined ? { slideNote } : previous?.slideNote ? { slideNote: previous.slideNote } : {}),
+      ...(width !== undefined ? { width } : previous?.width !== undefined ? { width: previous.width } : {}),
+      ...(height !== undefined ? { height } : previous?.height !== undefined ? { height: previous.height } : {}),
+      revision: (previous?.revision ?? 0) + 1, updatedAt: now, updatedBy: ctx(req).uid, history,
+    };
     invalidate(i, b.phase);
   }, "asset_revision");
   res.json({ deliverable: project(item, false) });
+}));
+
+router.post("/clients/:clientId/deliverables/:id/assets/upload", route(async (req, res) => {
+  const { clientId } = await staffScope(req, false, false);
+  const deliverableId = String(req.params.id);
+  if (!safeKey(deliverableId)) fail(400, "Invalid deliverable.");
+  const uid = ctx(req).uid;
+  const uploadId = randomUUID();
+
+  const uploaded = await streamCreativeUpload(req, {
+    clientId,
+    entryId: uploadId,
+    buildObjectPath: (format) => `${DELIVERABLE_OBJECT_PREFIX}${clientId}/${deliverableId}/${uploadId}.${format.ext}`,
+    uid,
+  });
+
+  let committed = false;
+  try {
+    const f = uploaded.fields;
+    const rev = Number(f.revision);
+    if (!Number.isInteger(rev) || rev < 1) fail(400, "Current revision required.");
+    const phase = String(f.phase || "");
+    if (!["reference", "final"].includes(phase)) fail(400, "Invalid asset phase.");
+    const kind = String(f.kind || (uploaded.format.mediaKind === "video" ? "video" : uploaded.format.mediaKind === "pdf" ? "document" : "main"));
+    if (!SUPPORTED_ASSET_KINDS.includes(kind as any)) fail(400, "Invalid asset kind.");
+    const assetId = f.assetId?.trim() ? f.assetId.trim() : uploadId;
+    if (!safeKey(assetId)) fail(400, "Invalid asset id.");
+    const label = text(f.label || uploaded.fileName.replace(/\.[^.]+$/, ""), 200, true);
+    const slideOrder = parseOptionalInt(f.slideOrder, 1, MAX_CAROUSEL_SLIDES, "Slide order");
+    const width = parseOptionalInt(f.width, 1, 20000, "Width");
+    const height = parseOptionalInt(f.height, 1, 20000, "Height");
+    const altText = f.altText !== undefined ? text(f.altText, 1000, false) : undefined;
+    const slideNote = f.slideNote !== undefined ? text(f.slideNote, 2000, false) : undefined;
+
+    // Live re-authorization before mutating deliverable
+    await staffScope(req, false, false);
+
+    req.body = { revision: rev };
+    const now = Date.now();
+    const item = await mutate(req, i => {
+      if (i.archived) fail(409, "Restore before editing.");
+      i.assets ??= {};
+      const previous = i.assets[assetId];
+      if (f.assetId?.trim() && (!previous || previous.phase !== phase)) fail(400, "Asset does not exist in this phase.");
+      if (!previous && kind === "slide") {
+        const existingSlides = values(i.assets).filter(a => a.phase === phase && a.kind === "slide").length;
+        if (existingSlides >= MAX_CAROUSEL_SLIDES) fail(400, `A carousel can have at most ${MAX_CAROUSEL_SLIDES} slides per phase.`);
+      }
+      const nextSlideOrder = slideOrder !== undefined
+        ? slideOrder
+        : previous?.slideOrder !== undefined
+          ? previous.slideOrder
+          : kind === "slide"
+            ? values(i.assets).filter(a => a.phase === phase && a.kind === "slide").length + 1
+            : undefined;
+      const history = previous?.history ?? {};
+      if (previous) { const { history: _history, ...version } = previous; history[String(previous.revision)] = version; }
+      i.assets[assetId] = {
+        id: assetId,
+        phase,
+        kind,
+        source: "upload",
+        label,
+        url: null,
+        fileName: uploaded.fileName,
+        mimeType: uploaded.format.mimeType,
+        mediaKind: uploaded.format.mediaKind,
+        sizeBytes: uploaded.sizeBytes,
+        objectPath: uploaded.objectPath,
+        ...(nextSlideOrder !== undefined ? { slideOrder: nextSlideOrder } : {}),
+        ...(altText !== undefined ? { altText } : previous?.altText ? { altText: previous.altText } : {}),
+        ...(slideNote !== undefined ? { slideNote } : previous?.slideNote ? { slideNote: previous.slideNote } : {}),
+        ...(width !== undefined ? { width } : {}),
+        ...(height !== undefined ? { height } : {}),
+        revision: (previous?.revision ?? 0) + 1,
+        updatedAt: now,
+        updatedBy: uid,
+        history,
+      };
+      invalidate(i, phase as "reference" | "final");
+    }, "asset_upload");
+
+    await commitUploadReservation(uploaded.reservationId, uploaded.sizeBytes);
+    committed = true;
+    res.status(201).json({ deliverable: project(item, false), asset: projectAsset(item.assets[assetId], false) });
+  } catch (err) {
+    if (!committed) await uploaded.cleanup();
+    throw err;
+  }
+}));
+
+router.patch("/clients/:clientId/deliverables/:id/assets/reorder", route(async (req, res) => {
+  staff(req);
+  strict(req.body, ["revision", "phase", "slides"]);
+  const b = req.body;
+  if (!["reference", "final"].includes(b.phase)) fail(400, "Invalid phase.");
+  if (!Array.isArray(b.slides) || b.slides.length === 0 || b.slides.length > MAX_CAROUSEL_SLIDES) {
+    fail(400, `Provide between 1 and ${MAX_CAROUSEL_SLIDES} slides.`);
+  }
+  const updates = b.slides.map((s: any, idx: number) => {
+    strict(s, ["assetId", "slideOrder", "altText", "slideNote", "label"]);
+    if (!safeKey(s.assetId)) fail(400, "Invalid assetId.");
+    const slideOrder = parseOptionalInt(s.slideOrder ?? idx + 1, 1, MAX_CAROUSEL_SLIDES, "Slide order")!;
+    return {
+      assetId: String(s.assetId),
+      slideOrder,
+      altText: s.altText !== undefined ? text(s.altText, 1000, false) : undefined,
+      slideNote: s.slideNote !== undefined ? text(s.slideNote, 2000, false) : undefined,
+      label: s.label !== undefined ? text(s.label, 200, true) : undefined,
+    };
+  });
+  const now = Date.now(), uid = ctx(req).uid;
+  const item = await mutate(req, i => {
+    if (i.archived) fail(409, "Restore before editing.");
+    i.assets ??= {};
+    let materialChange = false;
+    for (const u of updates) {
+      const existing = i.assets[u.assetId];
+      if (!existing || existing.phase !== b.phase) fail(400, "Asset does not exist in this phase.");
+      if (existing.slideOrder !== u.slideOrder || (u.altText !== undefined && existing.altText !== u.altText) || (u.label !== undefined && existing.label !== u.label)) {
+        materialChange = true;
+      }
+      existing.slideOrder = u.slideOrder;
+      if (u.altText !== undefined) existing.altText = u.altText;
+      if (u.slideNote !== undefined) existing.slideNote = u.slideNote;
+      if (u.label !== undefined) existing.label = u.label;
+      existing.updatedAt = now;
+      existing.updatedBy = uid;
+    }
+    if (materialChange) invalidate(i, b.phase);
+  }, "asset_reordered");
+  res.json({ deliverable: project(item, false) });
+}));
+
+router.get("/clients/:clientId/deliverables/:id/assets/:assetId/content", route(async (req, res) => {
+  const c = ctx(req);
+  const item = await itemFor(req);
+  const clientId = String(req.params.clientId);
+  const assetId = String(req.params.assetId);
+  if (!safeKey(assetId)) fail(400, "Invalid asset.");
+
+  let target: RecordData | null = null;
+  if (c.external) {
+    if (!item.shared || item.archived) fail(404, "Asset not found.");
+    // External clients may ONLY access uploaded assets included in a submitted approval snapshot.
+    for (const approval of Object.values(item.approvals ?? {})) {
+      const found = values((approval as RecordData)?.snapshot?.assets).find(a => a.id === assetId);
+      if (found && found.objectPath) {
+        target = found;
+        break;
+      }
+    }
+  } else {
+    const active = item.assets?.[assetId];
+    if (active && active.objectPath) {
+      target = active;
+    } else {
+      for (const approval of Object.values(item.approvals ?? {})) {
+        const found = values((approval as RecordData)?.snapshot?.assets).find(a => a.id === assetId);
+        if (found && found.objectPath) {
+          target = found;
+          break;
+        }
+      }
+    }
+  }
+
+  if (!target || !target.objectPath) return fail(404, "Uploaded creative file not found.");
+  const resolvedTarget = target;
+  const expectedPrefix = `${DELIVERABLE_OBJECT_PREFIX}${clientId}/`;
+  if (!String(resolvedTarget.objectPath).startsWith(expectedPrefix)) fail(403, "Access denied.");
+
+  const { bucket } = getRepositoryBucket();
+  const file = bucket.file(resolvedTarget.objectPath);
+  let exists = false;
+  try {
+    [exists] = await file.exists();
+  } catch (err: any) {
+    throw classifyStorageError(err);
+  }
+  if (!exists) fail(404, "Stored creative file could not be found in private storage.");
+
+  // Live re-check right before streaming bytes
+  await scope(req);
+
+  const mimeType = String(resolvedTarget.mimeType || "application/octet-stream");
+  const safeName = sanitizeCreativeFileName(resolvedTarget.fileName || resolvedTarget.label || "creative", mimeType.split("/")[1] || "bin");
+  const disposition = req.query.download === "1" ? "attachment" : "inline";
+  res.setHeader("Content-Type", mimeType);
+  res.setHeader("Content-Disposition", `${disposition}; filename="${safeName.replace(/"/g, "")}"`);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Cache-Control", "private, no-store");
+  res.setHeader("Accept-Ranges", "bytes");
+
+  const totalSize = typeof resolvedTarget.sizeBytes === "number" && resolvedTarget.sizeBytes > 0 ? resolvedTarget.sizeBytes : null;
+  const rangeHeader = req.headers.range;
+  if (rangeHeader && totalSize && /^bytes=\d*-\d*$/.test(rangeHeader)) {
+    const [startStr, endStr] = rangeHeader.replace(/^bytes=/, "").split("-");
+    const start = startStr ? Number(startStr) : 0;
+    const end = endStr ? Math.min(Number(endStr), totalSize - 1) : totalSize - 1;
+    if (start >= 0 && end >= start && start < totalSize) {
+      res.status(206);
+      res.setHeader("Content-Range", `bytes ${start}-${end}/${totalSize}`);
+      res.setHeader("Content-Length", String(end - start + 1));
+      await new Promise<void>((resolve, reject) => {
+        const stream = file.createReadStream({ start, end });
+        stream.on("error", (err: any) => reject(classifyStorageError(err)));
+        res.on("finish", resolve);
+        stream.pipe(res);
+      });
+      return;
+    }
+  }
+
+  if (totalSize) res.setHeader("Content-Length", String(totalSize));
+  await new Promise<void>((resolve, reject) => {
+    const stream = file.createReadStream();
+    stream.on("error", (err: any) => reject(classifyStorageError(err)));
+    res.on("finish", resolve);
+    stream.pipe(res);
+  });
 }));
 router.post("/clients/:clientId/deliverables/:id/actions", route(async (req, res) => {
   strict(req.body, ["revision", "action", "phase", "approverUid", "decision", "feedback", "link"]);
@@ -275,7 +729,14 @@ router.post("/clients/:clientId/deliverables/:id/actions", route(async (req, res
       if (camp && camp.archived !== true) duplicatedCampaignId = original.campaignId;
     }
     const id = randomUUID(), now = Date.now();
-    const copy: RecordData = { ...Object.fromEntries(["title", "type", "ownerId", "brief", "caption", "platforms", "productionDueDate", "productionDueTime", "plannedAt", "timezone"].map(k => [k, original[k] ?? null])), campaignId: duplicatedCampaignId, id, clientId: original.clientId, title: `${original.title} (copy)`, revision: 1, stage: "internal_draft", shared: false, archived: false, scheduled: null, approvals: {}, assets: {}, createdAt: now, updatedAt: now };
+    const copy: RecordData = {
+      ...Object.fromEntries([
+        "title", "type", "ownerId", "brief", "caption", "description", "hashtags",
+        "platforms", "previewSpecId", "profileHandle", "profileName",
+        "productionDueDate", "productionDueTime", "plannedAt", "timezone",
+      ].map(k => [k, original[k] ?? null])),
+      campaignId: duplicatedCampaignId, id, clientId: original.clientId, title: `${original.title} (copy)`, revision: 1, stage: "internal_draft", shared: false, archived: false, scheduled: null, approvals: {}, assets: {}, createdAt: now, updatedAt: now,
+    };
     for (const asset of values(original.assets)) { const aid = randomUUID(); copy.assets[aid] = { ...asset, id: aid, history: {}, revision: 1, updatedAt: now, updatedBy: c.uid }; }
     audit(copy, c.uid, "duplicated", now);
     await db().ref(`creativeStudio/items/${original.clientId}/${id}`).set(copy);
@@ -293,7 +754,35 @@ router.post("/clients/:clientId/deliverables/:id/actions", route(async (req, res
       if (!assets.length) fail(400, "Add an asset for this approval phase.");
       if (b.phase === "reference") invalidate(i);
       i.shared = true; i.scheduled = null; i.approvals ??= {};
-      i.approvals[b.phase] = { revision: i.revision + 1, approverUid: b.approverUid, status: "pending", requestedAt: Date.now(), snapshot: { caption: i.caption ?? "", assets: assets.map(a => ({ id: a.id, revision: a.revision, label: a.label, url: a.url, kind: a.kind })) } };
+      i.approvals[b.phase] = {
+        revision: i.revision + 1,
+        approverUid: b.approverUid,
+        status: "pending",
+        requestedAt: Date.now(),
+        snapshot: {
+          caption: i.caption ?? "",
+          description: i.description ?? "",
+          hashtags: Array.isArray(i.hashtags) ? i.hashtags : [],
+          // Preserve submitted media metadata & internal objectPath for streaming; NEVER include internal slideNote.
+          assets: assets.map(a => ({
+            id: a.id,
+            revision: a.revision,
+            label: a.label,
+            url: a.url ?? null,
+            kind: a.kind,
+            source: a.source === "upload" ? "upload" : "link",
+            ...(a.fileName ? { fileName: a.fileName } : {}),
+            ...(a.mimeType ? { mimeType: a.mimeType } : {}),
+            ...(a.mediaKind ? { mediaKind: a.mediaKind } : {}),
+            ...(typeof a.sizeBytes === "number" ? { sizeBytes: a.sizeBytes } : {}),
+            ...(a.objectPath ? { objectPath: a.objectPath } : {}),
+            ...(typeof a.slideOrder === "number" ? { slideOrder: a.slideOrder } : {}),
+            ...(a.altText ? { altText: a.altText } : {}),
+            ...(typeof a.width === "number" ? { width: a.width } : {}),
+            ...(typeof a.height === "number" ? { height: a.height } : {}),
+          })),
+        },
+      };
       i.stage = b.phase === "reference" ? "awaiting_reference" : "awaiting_final";
     }
     if (b.action === "decide") {
@@ -472,7 +961,7 @@ router.get("/clients/:clientId/repository", route(async (req, res) => {
       const entry = projectRepoEntry(raw);
       const campaign = entry.campaignId ? campaignsMap.get(entry.campaignId) ?? null : null;
       const expiresAt =
-        entry.kind === "pdf" && entry.status !== "trashed" && campaign?.archived === true
+        isStoredRepoFile(raw) && entry.status !== "trashed" && campaign?.archived === true
           ? computeArchivedExpiryAt(campaign.archivedAt, storageSettings)
           : null;
       const autoExpireActive =
@@ -503,228 +992,59 @@ router.post("/clients/:clientId/repository/links", route(async (req, res) => {
 
 router.post("/clients/:clientId/repository/files", route(async (req, res) => {
   const { clientId } = await staffScope(req, false, false);
-  const ct = String(req.headers["content-type"] ?? "").toLowerCase();
-  if (!ct.includes("multipart/form-data")) fail(400, "Upload PDFs using multipart/form-data.");
-
-  // Check storage availability before reading bytes
-  const health = await checkStorageHealth();
-  if (health.status !== "healthy") {
-    fail(
-      503,
-      health.reason ?? "Private PDF storage is currently unavailable. Saved HTTPS links remain available.",
-      health.providerErrorCode === "PROVIDER_QUOTA_EXCEEDED" ? "PROVIDER_QUOTA_EXCEEDED" : "STORAGE_UNAVAILABLE"
-    );
-  }
-
   const uid = ctx(req).uid;
   const entryId = randomUUID();
-  const objectPath = `${REPO_OBJECT_PREFIX}${clientId}/${entryId}.pdf`;
-  const { bucket } = getRepositoryBucket();
 
-  // Reserve capacity atomically up front (bounded by Content-Length or 20 MB max)
-  const contentLength = Number(req.headers["content-length"] ?? 0);
-  const reserveEstimate = contentLength > 0 ? Math.min(contentLength, MAX_PDF_BYTES) : MAX_PDF_BYTES;
-  const { reservationId } = await reserveUploadCapacity({
+  const uploaded = await streamCreativeUpload(req, {
     clientId,
     entryId,
-    objectPath,
-    bytes: reserveEstimate,
+    buildObjectPath: (format) => `${REPO_OBJECT_PREFIX}${clientId}/${entryId}.${format.ext}`,
     uid,
   });
 
-  let uploadedToStorage = false;
   let committed = false;
-
   try {
-    const parsed = await new Promise<{
-      fields: Record<string, string>;
-      fileName: string;
-      sizeBytes: number;
-    }>((resolve, reject) => {
-      const formFields: Record<string, string> = {};
-      let fileSeen = false;
-      let fileName = "document.pdf";
-      let bytesWritten = 0;
-      let writeStreamDone: Promise<void> | null = null;
-      let aborted = false;
-
-      const abortWith = (err: Error) => {
-        if (aborted) return;
-        aborted = true;
-        reject(err);
-      };
-
-      const bb = Busboy({
-        headers: req.headers,
-        limits: { files: 1, fileSize: MAX_PDF_BYTES, fields: 10, fieldSize: 4096 },
-      });
-
-      bb.on("field", (name, val) => {
-        formFields[name] = val;
-      });
-
-      bb.on("file", (_fieldName, fileStream, info) => {
-        if (fileSeen) {
-          fileStream.resume();
-          return;
-        }
-        fileSeen = true;
-        const rawName = info.filename || "";
-        const mime = String(info.mimeType || "").toLowerCase();
-
-        if (!rawName.toLowerCase().endsWith(".pdf")) {
-          fileStream.resume();
-          abortWith(new StudioError(400, "Only PDF files (.pdf) can be uploaded. Use a saved HTTPS link for other formats."));
-          return;
-        }
-        if (mime !== "application/pdf") {
-          fileStream.resume();
-          abortWith(new StudioError(400, "Invalid file type. Only application/pdf files are accepted."));
-          return;
-        }
-        fileName = sanitizePdfFileName(rawName);
-
-        let headerBuf = Buffer.alloc(0);
-        let signatureChecked = false;
-        let gcsWrite: NodeJS.WritableStream | null = null;
-        let gcsDoneResolve: (() => void) | null = null;
-        let gcsDoneReject: ((e: Error) => void) | null = null;
-
-        writeStreamDone = new Promise<void>((resDone, rejDone) => {
-          gcsDoneResolve = resDone;
-          gcsDoneReject = rejDone;
-        });
-        writeStreamDone.catch(() => {});
-
-        const startGcsStream = () => {
-          const gcsFile = bucket.file(objectPath);
-          uploadedToStorage = true;
-          gcsWrite = gcsFile.createWriteStream({
-            resumable: false,
-            contentType: "application/pdf",
-            metadata: {
-              contentType: "application/pdf",
-              metadata: { clientId, entryId, uploadedBy: uid },
-            },
-          });
-          gcsWrite.on("error", (err: any) => {
-            const classified = classifyStorageError(err);
-            gcsDoneReject?.(classified);
-            abortWith(classified);
-          });
-          gcsWrite.on("finish", () => {
-            gcsDoneResolve?.();
-          });
-        };
-
-        fileStream.on("data", (chunk: Buffer) => {
-          if (aborted) return;
-          bytesWritten += chunk.length;
-          if (!signatureChecked) {
-            headerBuf = Buffer.concat([headerBuf, chunk]);
-            if (headerBuf.length >= PDF_MAGIC.length) {
-              signatureChecked = true;
-              if (!headerBuf.subarray(0, PDF_MAGIC.length).equals(PDF_MAGIC)) {
-                fileStream.resume();
-                abortWith(new StudioError(400, "Invalid PDF file signature. The uploaded file does not appear to be a valid PDF."));
-                return;
-              }
-              startGcsStream();
-              gcsWrite!.write(headerBuf);
-              headerBuf = Buffer.alloc(0);
-            }
-          } else if (gcsWrite) {
-            gcsWrite.write(chunk);
-          }
-        });
-
-        fileStream.on("limit", () => {
-          if (gcsWrite && "destroy" in gcsWrite) (gcsWrite as any).destroy();
-          abortWith(new StudioError(413, "PDF exceeds the 20 MB file size limit."));
-        });
-
-        fileStream.on("error", (err: Error) => {
-          if (gcsWrite && "destroy" in gcsWrite) (gcsWrite as any).destroy();
-          abortWith(new StudioError(400, `Upload interrupted: ${err.message}`));
-        });
-
-        fileStream.on("end", () => {
-          if (aborted) return;
-          if (bytesWritten === 0) {
-            abortWith(new StudioError(400, "Uploaded PDF file is empty."));
-            return;
-          }
-          if (!signatureChecked) {
-            abortWith(new StudioError(400, "Invalid PDF file signature. File is too short to be a valid PDF."));
-            return;
-          }
-          gcsWrite?.end();
-        });
-      });
-
-      bb.on("error", (err: Error) => abortWith(new StudioError(400, `Upload error: ${err.message}`)));
-      req.on("aborted", () => abortWith(new StudioError(499, "Upload was cancelled before completion.")));
-
-      bb.on("finish", async () => {
-        if (aborted) return;
-        if (!fileSeen) {
-          abortWith(new StudioError(400, "A PDF file is required."));
-          return;
-        }
-        try {
-          if (writeStreamDone) await writeStreamDone;
-          resolve({ fields: formFields, fileName, sizeBytes: bytesWritten });
-        } catch (err: any) {
-          abortWith(err instanceof Error ? err : new Error(String(err)));
-        }
-      });
-
-      req.pipe(bb);
-    });
-
     // Check optional idempotency key for bounded retry safety
-    const idempotencyKey = parsed.fields.idempotencyKey?.trim() || "";
+    const idempotencyKey = uploaded.fields.idempotencyKey?.trim() || "";
     if (idempotencyKey && !safeKey(idempotencyKey)) fail(400, "Invalid retry key.");
     if (idempotencyKey) {
       const existingEntries = values(await read(`creativeStudio/repository/${clientId}`));
       const existing = existingEntries.find(e => e.idempotencyKey === `${uid}_${idempotencyKey}`);
       if (existing) {
-        // Delete duplicate newly uploaded object and release reservation; return existing entry
-        try { await bucket.file(objectPath).delete({ ignoreNotFound: true }); } catch { /* best effort */ }
-        await releaseUploadReservation(reservationId);
+        await uploaded.cleanup();
         committed = true;
         res.status(200).json({ entry: projectRepoEntry(existing) });
         return;
       }
     }
 
-    const title = text(parsed.fields.title || parsed.fileName.replace(/\.pdf$/i, ""), 200, true);
-    const description = parsed.fields.description ? text(parsed.fields.description, 2000, false) : "";
-    const campaignId = await validateCampaignRef(clientId, parsed.fields.campaignId || null, null);
+    const title = text(uploaded.fields.title || uploaded.fileName.replace(/\.[^.]+$/i, ""), 200, true);
+    const description = uploaded.fields.description ? text(uploaded.fields.description, 2000, false) : "";
+    const width = parseOptionalInt(uploaded.fields.width, 1, 20000, "Width");
+    const height = parseOptionalInt(uploaded.fields.height, 1, 20000, "Height");
+    const campaignId = await validateCampaignRef(clientId, uploaded.fields.campaignId || null, null);
 
     // Live re-authorization before committing metadata
     await staffScope(req, false, false);
 
     const now = Date.now();
     const entry = {
-      id: entryId, clientId, kind: "pdf", title, description, campaignId, url: null,
-      fileName: parsed.fileName, mimeType: "application/pdf", sizeBytes: parsed.sizeBytes, objectPath,
+      id: entryId, clientId, kind: uploaded.format.mediaKind, title, description, campaignId, url: null,
+      fileName: uploaded.fileName, mimeType: uploaded.format.mimeType, sizeBytes: uploaded.sizeBytes,
+      objectPath: uploaded.objectPath,
+      ...(width !== undefined ? { width } : {}),
+      ...(height !== undefined ? { height } : {}),
       ...(idempotencyKey ? { idempotencyKey: `${uid}_${idempotencyKey}` } : {}),
       status: "active", trashedAt: null, trashedBy: null, scheduledPurgeAt: null, retained: false,
       revision: 1, createdAt: now, createdBy: uid, updatedAt: now, updatedBy: uid,
     };
 
     await db().ref(`creativeStudio/repository/${clientId}/${entryId}`).set(entry);
-    await commitUploadReservation(reservationId, parsed.sizeBytes);
+    await commitUploadReservation(uploaded.reservationId, uploaded.sizeBytes);
     committed = true;
     res.status(201).json({ entry: projectRepoEntry(entry) });
   } catch (err) {
-    if (!committed) {
-      if (uploadedToStorage) {
-        try { await bucket.file(objectPath).delete({ ignoreNotFound: true }); } catch { /* reconcile will clean up */ }
-      }
-      await releaseUploadReservation(reservationId);
-    }
+    if (!committed) await uploaded.cleanup();
     throw err;
   }
 }));
@@ -797,7 +1117,7 @@ router.get("/clients/:clientId/repository/:id/download", route(async (req, res) 
   const id = String(req.params.id);
   if (!safeKey(id)) fail(400, "Invalid repository entry.");
   const entry = await read(`creativeStudio/repository/${clientId}/${id}`);
-  if (!entry || entry.kind !== "pdf" || !entry.objectPath) fail(404, "PDF file not found.");
+  if (!entry || !isStoredRepoFile(entry)) fail(404, "Stored creative file not found.");
   // Defense-in-depth: ensure objectPath strictly belongs to this client's prefix
   if (!String(entry.objectPath).startsWith(`${REPO_OBJECT_PREFIX}${clientId}/`)) {
     fail(403, "Access denied.");
@@ -811,14 +1131,17 @@ router.get("/clients/:clientId/repository/:id/download", route(async (req, res) 
   } catch (err: any) {
     throw classifyStorageError(err);
   }
-  if (!exists) fail(404, "Stored PDF file could not be found in private storage.");
+  if (!exists) fail(404, "Stored creative file could not be found in private storage.");
 
   // Live re-check right before streaming bytes
   await staffScope(req, false, true);
 
-  const safeFile = sanitizePdfFileName(entry.fileName || `${entry.title}.pdf`);
-  res.setHeader("Content-Type", "application/pdf");
-  res.setHeader("Content-Disposition", `attachment; filename="${safeFile.replace(/"/g, "")}"`);
+  const mimeType = String(entry.mimeType || (entry.kind === "pdf" ? "application/pdf" : "application/octet-stream"));
+  const ext = String(entry.objectPath).split(".").pop() || "bin";
+  const safeFile = sanitizeCreativeFileName(entry.fileName || `${entry.title}.${ext}`, ext);
+  const disposition = req.query.inline === "1" ? "inline" : "attachment";
+  res.setHeader("Content-Type", mimeType);
+  res.setHeader("Content-Disposition", `${disposition}; filename="${safeFile.replace(/"/g, "")}"`);
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Cache-Control", "no-store");
   if (typeof entry.sizeBytes === "number" && entry.sizeBytes > 0) {
@@ -1013,7 +1336,7 @@ router.post("/storage/cleanup", route(async (req, res) => {
       }
       const ref = db().ref(`creativeStudio/repository/${clientId}/${id}`);
       const existing = (await ref.once("value")).val();
-      if (!existing || existing.kind !== "pdf") throw new StudioError(404, "File not found.");
+      if (!existing || !isStoredRepoFile(existing)) throw new StudioError(404, "File not found.");
       if (existing.revision !== rev) throw new StudioError(409, "Revision conflict.");
 
       if (action === "trash") {
