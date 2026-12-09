@@ -43,6 +43,38 @@ export function formatBytes(bytes) {
   return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
+/** Measure natural pixel dimensions of an image or video File in the browser. Returns { width, height } or null. */
+export async function measureMediaFile(file) {
+  if (!file || typeof window === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return null;
+  const name = String(file.name || '').toLowerCase();
+  const mime = String(file.type || '').toLowerCase();
+  const isImg = mime.startsWith('image/') || name.endsWith('.png') || name.endsWith('.jpg') || name.endsWith('.jpeg');
+  const isVid = mime.startsWith('video/') || name.endsWith('.mp4') || name.endsWith('.webm');
+  if (!isImg && !isVid) return null;
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    return await new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(null), 3000);
+      const done = (val) => { clearTimeout(timer); resolve(val); };
+      if (isImg) {
+        const img = new Image();
+        img.onload = () => done(img.naturalWidth > 0 && img.naturalHeight > 0 ? { width: img.naturalWidth, height: img.naturalHeight } : null);
+        img.onerror = () => done(null);
+        img.src = objectUrl;
+      } else {
+        const vid = document.createElement('video');
+        vid.preload = 'metadata';
+        vid.onloadedmetadata = () => done(vid.videoWidth > 0 && vid.videoHeight > 0 ? { width: vid.videoWidth, height: vid.videoHeight } : null);
+        vid.onerror = () => done(null);
+        vid.src = objectUrl;
+      }
+    });
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
 export const ALWAYS_ON_CAMPAIGN_ID = '__always_on__';
 export const ALWAYS_ON_CAMPAIGN_LABEL = 'Always-on / Brand-wide';
 

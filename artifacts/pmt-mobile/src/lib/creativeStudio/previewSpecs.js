@@ -700,6 +700,98 @@ export function formatDisplayDomain(displayUrl, destinationUrl) {
   return '';
 }
 
+/** Check whether measured/stored pixel dimensions fit a single placement spec. */
+export function evaluateAssetDimensions(placement, dims, assetKind = 'main') {
+  const warnings = [];
+  const w = Number(dims?.width || 0);
+  const h = Number(dims?.height || 0);
+  if (!(w > 0 && h > 0)) return warnings;
+  if (assetKind === 'copy' || assetKind === 'document') return warnings;
+
+  if (assetKind === 'profile_photo') {
+    const ratio = w / h;
+    if (Math.abs(ratio - 1) > 0.1) {
+      warnings.push({
+        id: 'profile_aspect',
+        severity: 'warn',
+        message: `Profile photo (${w}×${h}) is not square (1:1); circular cropping may clip edges.`,
+      });
+    }
+    if (w < 320 || h < 320) {
+      warnings.push({
+        id: 'profile_low_res',
+        severity: 'warn',
+        message: `Profile photo (${w}×${h}) is smaller than recommended 320×320 and may look blurry.`,
+      });
+    }
+    return warnings;
+  }
+
+  if (!placement || !(placement.w > 0 && placement.h > 0)) return warnings;
+
+  if (placement.banner) {
+    const exact = w === placement.w && h === placement.h;
+    const retina2x = w === placement.w * 2 && h === placement.h * 2;
+    if (!exact && !retina2x) {
+      warnings.push({
+        id: 'banner_exact_size',
+        severity: 'warn',
+        message: `Wrong size for ${placement.shortLabel || placement.label}: uploaded ${w}×${h}, expected ${placement.w}×${placement.h} (or 2× retina ${placement.w * 2}×${placement.h * 2}).`,
+      });
+    }
+    return warnings;
+  }
+
+  const label = placement.shortLabel || placement.label || 'post type';
+  const assetRatio = w / h;
+  const targetRatio = placement.w / placement.h;
+  const targetVertical = targetRatio < 0.9;
+  const targetLandscape = targetRatio > 1.15;
+  const assetVertical = assetRatio < 0.95;
+  const assetLandscape = assetRatio > 1.05;
+  const diffPct = Math.abs(assetRatio - targetRatio) / targetRatio;
+
+  if (targetVertical && assetLandscape) {
+    warnings.push({
+      id: 'orientation_mismatch',
+      severity: 'warn',
+      message: `Wrong orientation for ${label} (${placement.ratio}): uploaded ${w}×${h} (landscape) instead of vertical ${placement.w}×${placement.h}.`,
+    });
+  } else if (targetLandscape && assetVertical) {
+    warnings.push({
+      id: 'orientation_mismatch',
+      severity: 'warn',
+      message: `Wrong orientation for ${label} (${placement.ratio}): uploaded ${w}×${h} (portrait) instead of landscape ${placement.w}×${placement.h}.`,
+    });
+  } else if (diffPct > 0.15) {
+    warnings.push({
+      id: 'aspect_mismatch',
+      severity: 'warn',
+      message: `Media aspect ratio (${w}×${h}) differs from ${label} target (${placement.ratio}, ${placement.w}×${placement.h}); cropping may occur.`,
+    });
+  }
+
+  const minW = Math.round(placement.w * 0.5);
+  const minH = Math.round(placement.h * 0.5);
+  if (w < minW || h < minH) {
+    warnings.push({
+      id: 'low_resolution',
+      severity: 'warn',
+      message: `Low resolution for ${label}: ${w}×${h} is smaller than recommended ${placement.w}×${placement.h} and may look blurry.`,
+    });
+  }
+
+  return warnings;
+}
+
+/** Evaluate whether an asset's dimensions fit a deliverable's post type / target placement. */
+export function evaluateAssetSizingForDeliverable(item, dims, assetKind = 'main') {
+  const placements = resolveDeliverablePlacements(item);
+  const target = placements[0] || inferDefaultSpec(item);
+  const warnings = evaluateAssetDimensions(target, dims, assetKind);
+  return { ok: warnings.length === 0, target, warnings };
+}
+
 /** Evaluate spec-backed copy limits and aspect-ratio warnings for the active placement & media. */
 export function evaluatePlacementWarnings(placement, item, activeAsset, measuredDims = null) {
   const warnings = [];
@@ -759,17 +851,8 @@ export function evaluatePlacementWarnings(placement, item, activeAsset, measured
 
   const w = measuredDims?.width || activeAsset?.width;
   const h = measuredDims?.height || activeAsset?.height;
-  if (w > 0 && h > 0 && placement.w > 0 && placement.h > 0) {
-    const assetRatio = w / h;
-    const targetRatio = placement.w / placement.h;
-    const diffPct = Math.abs(assetRatio - targetRatio) / targetRatio;
-    if (diffPct > 0.18) {
-      warnings.push({
-        id: 'aspect_mismatch',
-        severity: 'warn',
-        message: `Media aspect ratio (${w}×${h}) differs from ${placement.shortLabel} target (${placement.ratio}, ${placement.w}×${placement.h}); cropping may occur.`,
-      });
-    }
+  if (w > 0 && h > 0) {
+    warnings.push(...evaluateAssetDimensions(placement, { width: w, height: h }, activeAsset?.kind || 'main'));
   }
 
   return warnings;

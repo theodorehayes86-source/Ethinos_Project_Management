@@ -9,7 +9,7 @@ import {
 import {
   createStudioApi, TYPES, PLATFORMS, ASSET_KINDS, TIMEZONES, stageLabel, isHttps, localToUtc, utcToLocal,
   dayKey, monthKey, urgency, relativeDay, fmtInstant, fmtStamp, tzShort, clientVisible, STAGES, peekStudioLink, writeStudioLink,
-  campaignFor, CREATIVE_ACCEPT, MAX_CAROUSEL_SLIDES, MAX_HASHTAGS, validateCreativeFile, formatBytes,
+  campaignFor, CREATIVE_ACCEPT, MAX_CAROUSEL_SLIDES, MAX_HASHTAGS, validateCreativeFile, formatBytes, measureMediaFile,
   ALWAYS_ON_CAMPAIGN_ID, ALWAYS_ON_CAMPAIGN_LABEL, applyCampaignDefaultsToForm, groupDeliverablesByCampaign,
 } from './core.js';
 import { STUDIO_CONFIG_CHANGED } from './access.js';
@@ -17,7 +17,7 @@ import ClientSelect from './ClientSelect.jsx';
 import StudioCalendar, { StudioDeadlineLegend } from './StudioCalendar.jsx';
 import PortalStudio, { studioPreviewApi } from './PortalStudio.jsx';
 import StudioCreativePreview from './StudioCreativePreview.jsx';
-import { CTA_LABELS, CTA_OPTIONS, PLACEMENT_BY_ID, PLACEMENT_GROUPS, PREVIEW_PLATFORMS, placementsForGroup, specsForPlatform } from './previewSpecs.js';
+import { CTA_LABELS, CTA_OPTIONS, PLACEMENT_BY_ID, PLACEMENT_GROUPS, PREVIEW_PLATFORMS, placementsForGroup, specsForPlatform, evaluateAssetSizingForDeliverable } from './previewSpecs.js';
 import { isStudioLayout, DEADLINE_TONES, mostUrgentStudioTone } from './calendar.js';
 import { isStudioCard, matchesStudioCard, studioCardCounts } from './summary.js';
 import StudioSummaryCards from './StudioSummaryCards.jsx';
@@ -1010,6 +1010,7 @@ function Assets({ item, api, canAct, onChange, onReload, ownerName, preview }) {
     try {
       for (let idx = 0; idx < files.length; idx++) {
         const file = files[idx];
+        const dims = uploadForm.fileDims?.[idx] ?? await measureMediaFile(file);
         const multi = files.length > 1;
         const baseLabel = multi
           ? `${uploadForm.label.trim() || file.name.replace(/\.[^.]+$/, '')} (${idx + 1})`
@@ -1031,6 +1032,8 @@ function Assets({ item, api, canAct, onChange, onReload, ownerName, preview }) {
             slideOrder,
             altText: uploadForm.altText || '',
             slideNote: uploadForm.slideNote || '',
+            width: dims?.width,
+            height: dims?.height,
           },
           (pct) => {
             const overall = Math.round(((idx + pct / 100) / files.length) * 100);
@@ -1117,8 +1120,11 @@ function Assets({ item, api, canAct, onChange, onReload, ownerName, preview }) {
               <ul className="space-y-1.5">
                 {list.map(a => {
                   const slideIndex = orderable.findIndex(s => s.id === a.id);
+                  const sizing = a.width > 0 && a.height > 0
+                    ? evaluateAssetSizingForDeliverable(item, { width: a.width, height: a.height }, a.kind)
+                    : { ok: true, warnings: [] };
                   return (
-                    <li key={a.id} data-testid={`asset-${a.id}`} className="rounded-xl border border-slate-200 bg-white/80 px-3 py-2">
+                    <li key={a.id} data-testid={`asset-${a.id}`} className={`rounded-xl border px-3 py-2 bg-white/80 ${sizing.ok ? 'border-slate-200' : 'border-amber-300'}`}>
                       <div className="flex items-center gap-2">
                         {mediaIcon(a)}
                         <span className="text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">{ASSET_KINDS.find(k => k.id === a.kind)?.label || a.kind}</span>
@@ -1126,10 +1132,21 @@ function Assets({ item, api, canAct, onChange, onReload, ownerName, preview }) {
                           <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700">#{a.slideOrder}</span>
                         )}
                         <span className="text-sm font-semibold truncate flex-1">{a.label}</span>
+                        {a.width > 0 && a.height > 0 && <span className="text-[10px] text-slate-500">{a.width}×{a.height}</span>}
                         {a.source === 'upload' && a.sizeBytes && <span className="text-[10px] text-slate-400">{formatBytes(a.sizeBytes)}</span>}
                         <span className="text-[10px] text-slate-400">r{a.revision}</span>
                         {isHttps(a.url) && <a data-testid={`link-asset-${a.id}`} href={a.url} target="_blank" rel="noopener noreferrer" className="p-1 rounded hover:bg-slate-100" aria-label={`Open ${a.label}`}><ExternalLink size={13} /></a>}
                       </div>
+                      {!sizing.ok && (
+                        <div data-testid={`warning-asset-sizing-${a.id}`} className="mt-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1 space-y-0.5">
+                          {sizing.warnings.map(w => (
+                            <p key={w.id} className="text-[11px] font-semibold text-amber-800 flex items-start gap-1">
+                              <AlertTriangle size={11} className="mt-0.5 shrink-0" />
+                              <span>{w.message}</span>
+                            </p>
+                          ))}
+                        </div>
+                      )}
                       {a.altText && <p className="text-[11px] text-slate-600 mt-1"><span className="font-bold text-slate-400 uppercase text-[9px]">Alt:</span> {a.altText}</p>}
                       {!preview && a.slideNote && (
                         <p className="text-[11px] text-amber-800 bg-amber-50 rounded-lg px-2 py-1 mt-1 flex items-center gap-1">
@@ -1231,24 +1248,50 @@ function Assets({ item, api, canAct, onChange, onReload, ownerName, preview }) {
                 accept={CREATIVE_ACCEPT}
                 multiple={!uploadForm.assetId && uploadForm.kind === 'slide'}
                 disabled={busy}
-                onChange={e => {
+                onChange={async e => {
                   const picked = Array.from(e.target.files || []).slice(0, MAX_CAROUSEL_SLIDES);
                   setError('');
                   setUploadForm(p => ({
                     ...p,
                     files: picked,
+                    fileDims: [],
                     label: p.label || (picked.length === 1 ? picked[0].name.replace(/\.[^.]+$/, '') : ''),
                   }));
+                  if (picked.length) {
+                    const dimsList = await Promise.all(picked.map(f => measureMediaFile(f)));
+                    setUploadForm(p => (p && p.files === picked ? { ...p, fileDims: dimsList } : p));
+                  }
                 }}
                 className={`${inputCls} file:mr-3 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-700`}
               />
               {uploadForm.files?.length > 0 && (
                 <p className="text-[11px] text-slate-500 mt-1">
                   {uploadForm.files.length === 1
-                    ? `${uploadForm.files[0].name} (${formatBytes(uploadForm.files[0].size)})`
+                    ? `${uploadForm.files[0].name} (${formatBytes(uploadForm.files[0].size)}${uploadForm.fileDims?.[0] ? ` · ${uploadForm.fileDims[0].width}×${uploadForm.fileDims[0].height}` : ''})`
                     : `${uploadForm.files.length} files selected (${formatBytes(uploadForm.files.reduce((sum, f) => sum + f.size, 0))} total)`}
                 </p>
               )}
+              {(() => {
+                const sizingIssues = (uploadForm.files || []).flatMap((f, idx) => {
+                  const d = uploadForm.fileDims?.[idx];
+                  if (!d) return [];
+                  const res = evaluateAssetSizingForDeliverable(item, d, uploadForm.kind);
+                  return res.warnings.map(w => ({ key: `${idx}-${w.id}`, fileName: f.name, message: w.message }));
+                });
+                if (!sizingIssues.length) return null;
+                return (
+                  <div data-testid="status-upload-sizing-warning" className="mt-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 space-y-1">
+                    <p className="text-[11px] font-bold text-amber-900 flex items-center gap-1.5">
+                      <AlertTriangle size={12} className="shrink-0" /> Asset sizing warning for {item.type || 'this post'}
+                    </p>
+                    {sizingIssues.map(issue => (
+                      <p key={issue.key} className="text-[11px] text-amber-800">
+                        {uploadForm.files.length > 1 ? <span className="font-semibold">{issue.fileName}: </span> : null}{issue.message}
+                      </p>
+                    ))}
+                  </div>
+                );
+              })()}
             </Field>
             <Field label="Label"><input data-testid="input-upload-asset-label" disabled={busy} value={uploadForm.label} maxLength={120} onChange={e => setUploadForm({ ...uploadForm, label: e.target.value })} className={inputCls} placeholder="e.g. Hero 4:5 creative or Slide" /></Field>
             {uploadForm.kind === 'slide' && (
