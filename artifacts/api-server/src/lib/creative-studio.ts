@@ -443,13 +443,20 @@ export function project(item: RecordData, external: boolean): RecordData {
       : undefined;
     if (external) {
       const projectedApproval = Object.fromEntries(
-        ["revision", "approverUid", "status", "feedback", "decidedAt", "requestedAt"].filter(k => approval[k] !== undefined).map(k => [k, approval[k]])
+        ["revision", "approverUid", "status", "reviewAction", "minorChanges", "requiresReReview", "rework", "feedback", "decidedAt", "requestedAt"].filter(k => approval[k] !== undefined).map(k => [k, approval[k]])
       );
       if (safeSnapshot) projectedApproval.snapshot = safeSnapshot;
       return [phase, projectedApproval];
     }
     return [phase, safeSnapshot ? { ...approval, snapshot: safeSnapshot } : approval];
   }));
+  result.feedbackRounds = values(item.feedbackRounds)
+    .map((r: RecordData) => ({
+      ...r,
+      items: Array.isArray(r.items) ? r.items : values(r.items),
+      elementsToRetain: Array.isArray(r.elementsToRetain) ? r.elementsToRetain : [],
+    }))
+    .sort((a: RecordData, b: RecordData) => Number(b.submittedAt ?? 0) - Number(a.submittedAt ?? 0));
   return result;
 }
 export function invalidate(item: RecordData, phase = "reference") {

@@ -5,6 +5,8 @@ import { ChevronLeft, ChevronRight, CalendarDays, LayoutList, ExternalLink, Chec
 import { createStudioApi, peekStudioLink, writeStudioLink, isHttps, fmtInstant, tzShort, relativeDay, ASSET_KINDS, fmtStamp, utcToLocal, monthKey, formatBytes } from './core.js';
 import StudioCalendar from './StudioCalendar.jsx';
 import StudioCreativePreview from './StudioCreativePreview.jsx';
+import StudioReviewPanel from './StudioReviewPanel.jsx';
+import StudioFeedbackList from './StudioFeedbackList.jsx';
 import { CTA_LABELS } from './previewSpecs.js';
 import { isStudioLayout } from './calendar.js';
 
@@ -275,7 +277,6 @@ function PreviewNotice() {
 }
 
 function PortalDetail({ item, api, uid, readOnly, clientName, onBack, onMinimise, onChange, onReload }) {
-  const [feedback, setFeedback] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
@@ -283,15 +284,34 @@ function PortalDetail({ item, api, uid, readOnly, clientName, onBack, onMinimise
   const [selectedAssetId, setSelectedAssetId] = useState(null);
   const decisionRef = useRef(null);
   const phase = pendingActionPhase(item, uid, readOnly);
-  const decide = async (decision) => {
+  const submitReview = async ({ decision, feedback, structuredReview, idempotencyKey }) => {
     if (readOnly) return;
-    if (decision === 'changes_requested' && !feedback.trim()) { setError('Describe the changes you need.'); return; }
     setBusy(true); setError('');
     try {
-      const d = await api.action(item.clientId, item.id, { revision: item.revision, action: 'decide', phase, decision, ...(feedback.trim() ? { feedback: feedback.trim() } : {}) });
-      onChange(d.deliverable); setFeedback('');
-      setDone(`${decision === 'approved' ? 'Approved. Thank you.' : 'Change request sent.'}${d.emailError ? ' Your decision was saved; the team notification could not be queued.' : ''}`);
-    } catch (e) { setError(e.message); if (e.status === 409) onReload(); } finally { setBusy(false); }
+      const d = await api.action(item.clientId, item.id, {
+        revision: item.revision,
+        action: 'decide',
+        phase,
+        decision,
+        ...(feedback ? { feedback } : {}),
+        ...(structuredReview ? { structuredReview } : {}),
+        ...(idempotencyKey ? { idempotencyKey } : {}),
+      });
+      onChange(d.deliverable);
+      const label = decision === 'approved'
+        ? 'Approved. Thank you.'
+        : decision === 'approved_with_minor_changes'
+          ? 'Approved with minor changes noted.'
+          : decision === 'rework_requested'
+            ? 'Creative rework request sent.'
+            : 'Structured feedback sent.';
+      setDone(`${label}${d.emailError ? ' Your decision was saved; the team notification could not be queued.' : ''}`);
+      return true;
+    } catch (e) {
+      setError(e.message);
+      if (e.status === 409) onReload();
+      return false;
+    } finally { setBusy(false); }
   };
   const snapshot = phase ? item.approvals[phase].snapshot : null;
   // Submitted approval snapshots are immutable: missing fields in older snapshots stay empty
@@ -460,21 +480,10 @@ function PortalDetail({ item, api, uid, readOnly, clientName, onBack, onMinimise
         {phase && readOnly ? (
           <div data-testid="panel-portal-decision-preview" className="rounded-2xl bg-slate-50 border border-slate-200 p-4 space-y-1">
             <p className="cs-display text-xl">{phase === 'reference' ? 'Reference approval' : 'Final post approval'}</p>
-            <p className="text-xs text-slate-500">Requested {fmtStamp(item.approvals[phase].requestedAt)}. Awaiting the assigned client approver; approve and request-changes controls are shown only to them.</p>
+            <p className="text-xs text-slate-500">Requested {fmtStamp(item.approvals[phase].requestedAt)}. Awaiting the assigned client approver; structured review and approval controls are shown only to them.</p>
           </div>
         ) : phase ? (
-          <div data-testid="panel-portal-decision" className="rounded-2xl bg-white border border-slate-200 text-slate-800 p-4 space-y-3">
-            <p className="cs-display text-xl">{phase === 'reference' ? 'Reference approval' : 'Final post approval'}</p>
-            <p className="text-xs text-slate-500">Requested {fmtStamp(item.approvals[phase].requestedAt)}. Your decision applies to this exact revision.</p>
-            <Field label={<span className="text-slate-500">Feedback (required for changes)</span>}>
-              <textarea data-testid="input-portal-feedback" rows={3} value={feedback} onChange={e => setFeedback(e.target.value)} className={inputCls} />
-            </Field>
-            {error && <ErrorBanner message={error} />}
-            <div className="flex flex-wrap gap-2">
-              <button data-testid="button-portal-approve" disabled={busy} onClick={() => decide('approved')} className={`${btnAccent} !bg-emerald-600 hover:!bg-emerald-700`}><CheckCircle2 size={13} /> Approve</button>
-              <button data-testid="button-portal-request-changes" disabled={busy} onClick={() => decide('changes_requested')} className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-xl bg-red-50 text-red-700 border border-red-200 text-xs font-bold hover:bg-red-100 disabled:opacity-50">Request changes</button>
-            </div>
-          </div>
+          <StudioReviewPanel item={item} phase={phase} busy={busy} error={error} onSubmit={submitReview} />
         ) : (
           <>
             {done && <p data-testid="status-portal-decision" className="text-sm font-bold text-emerald-700">{done}</p>}
@@ -482,6 +491,9 @@ function PortalDetail({ item, api, uid, readOnly, clientName, onBack, onMinimise
           </>
         )}
         </div>
+
+        {/* Previous structured feedback & agency resolution notes */}
+        <StudioFeedbackList item={item} api={api} canEdit={false} />
       </div>
       <div>
         <p className="cs-display text-xl mb-2 flex items-center gap-2"><MessageSquare size={16} /> Conversation</p>

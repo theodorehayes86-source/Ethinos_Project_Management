@@ -4,7 +4,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-const FILES = ['core.js', 'StudioUI.jsx', 'StudioWorkspace.jsx', 'StudioControlPanel.jsx', 'PortalStudio.jsx', 'StudioReminderLog.jsx'];
+const FILES = ['core.js', 'StudioUI.jsx', 'StudioWorkspace.jsx', 'StudioControlPanel.jsx', 'PortalStudio.jsx', 'StudioReminderLog.jsx', 'feedbackTaxonomy.js', 'StudioReviewPanel.jsx', 'StudioFeedbackList.jsx'];
 const desktop = (f) => readFileSync(resolve(__dirname, '../lib/creativeStudio', f), 'utf8');
 const mobile = (f) => readFileSync(resolve(__dirname, '../../../pmt-mobile/src/lib/creativeStudio', f), 'utf8');
 const all = FILES.map(desktop).join('\n');
@@ -33,8 +33,8 @@ describe('Creative Studio palette', () => {
     expect(all).not.toMatch(/bg-(?:emerald|amber|red|blue)-50\/\d+/);
   });
   it('portal decision panel is light with semantic actions', () => {
-    const p = desktop('PortalStudio.jsx');
-    const panel = p.slice(p.indexOf('"panel-portal-decision"'), p.indexOf('"panel-portal-decision"') + 1500);
+    const p = desktop('StudioReviewPanel.jsx');
+    const panel = p.slice(p.indexOf('"panel-portal-decision"'), p.indexOf('"panel-portal-decision"') + 3600);
     expect(panel).toMatch(/bg-white border border-slate-200/);
     expect(panel).toMatch(/bg-emerald-600/);
     expect(panel).toMatch(/bg-red-50 text-red-700/);

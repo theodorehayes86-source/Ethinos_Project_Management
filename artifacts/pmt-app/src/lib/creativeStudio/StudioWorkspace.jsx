@@ -18,6 +18,7 @@ import ClientSelect from './ClientSelect.jsx';
 import StudioCalendar, { StudioDeadlineLegend } from './StudioCalendar.jsx';
 import PortalStudio, { studioPreviewApi } from './PortalStudio.jsx';
 import StudioCreativePreview from './StudioCreativePreview.jsx';
+import StudioFeedbackList from './StudioFeedbackList.jsx';
 import { CTA_LABELS, CTA_OPTIONS, PLACEMENT_BY_ID, PLACEMENT_GROUPS, PREVIEW_PLATFORMS, placementsForGroup, specsForPlatform, evaluateAssetSizingForDeliverable } from './previewSpecs.js';
 import { isStudioLayout, DEADLINE_TONES, mostUrgentStudioTone } from './calendar.js';
 import { isStudioCard, matchesStudioCard, studioCardCounts } from './summary.js';
@@ -989,6 +990,14 @@ function Detail({ item, api, boot, mode, editable, clientName, ownerName, campai
                 </div>
               );
             })}
+            <StudioFeedbackList
+              item={item}
+              api={api}
+              canEdit={canAct && !item.archived}
+              owners={boot.owners || []}
+              onChange={onChange}
+              onReload={onReload}
+            />
             <p className="text-[11px] text-slate-400 flex items-center gap-1.5"><Clock size={11} /> Automatic reminders follow Control Center settings (default daily 9:00 AM IST). Only the assigned approver can decide.</p>
           </div>
         )}

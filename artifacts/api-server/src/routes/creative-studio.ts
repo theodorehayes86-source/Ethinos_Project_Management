@@ -10,6 +10,13 @@ import {
 } from "../lib/creative-studio";
 import { deliveryEnabled, queueStudioEmail, renderStudioEmail, studioDeliveries } from "../lib/creative-studio-email";
 import {
+  normalizeStructuredReview,
+  RESOLUTION_STATUSES,
+  REVIEW_ACTIONS,
+  type ResolutionStatus,
+  type StructuredReviewRound,
+} from "../lib/creative-studio-feedback";
+import {
   adjustStorageCounters, checkStorageHealth, classifyStorageError, commitUploadReservation, computeArchivedExpiryAt,
   DAY_MS, DELIVERABLE_OBJECT_PREFIX, getRepositoryBucket, getStorageOverview, getStorageSettings, purgeSingleTrashedPdf, reconcileStorage,
   releaseUploadReservation, REPO_OBJECT_PREFIX, reserveUploadCapacity, saveStorageSettings,
@@ -725,15 +732,22 @@ router.get("/clients/:clientId/deliverables/:id/assets/:assetId/content", route(
   });
 }));
 router.post("/clients/:clientId/deliverables/:id/actions", route(async (req, res) => {
-  strict(req.body, ["revision", "action", "phase", "approverUid", "decision", "feedback", "link"]);
+  strict(req.body, ["revision", "action", "phase", "approverUid", "decision", "feedback", "link", "structuredReview", "idempotencyKey"]);
   const b = req.body, c = ctx(req);
   if (!["share", "unshare", "archive", "restore", "duplicate", "request_approval", "decide", "schedule", "unschedule", "remind"].includes(b.action)) fail(400, "Unknown action.");
   if (b.action !== "decide") staff(req);
   if (["request_approval", "decide"].includes(b.action) && !["reference", "final"].includes(b.phase)) fail(400, "Invalid approval phase.");
   if (b.action === "request_approval") await checkApprover(String(req.params.clientId), b.approverUid);
-  if (b.action === "decide" && (!c.external || !["approved", "changes_requested"].includes(b.decision))) fail(403, "Assigned client approver required.");
+  if (b.action === "decide" && (!c.external || !REVIEW_ACTIONS.includes(b.decision))) fail(403, "Assigned client approver required.");
   const feedback = b.feedback === undefined ? "" : text(b.feedback, 5000);
-  if (b.decision === "changes_requested" && !feedback) fail(400, "Feedback is required.");
+  if (b.action === "decide" && b.decision === "changes_requested" && !feedback && !b.structuredReview) fail(400, "Feedback is required.");
+  let reviewerName = "Client";
+  if (b.action === "decide") {
+    try { reviewerName = clientChatName((await getAdminAuth().getUser(c.uid)).displayName); }
+    catch { /* keep fallback */ }
+  }
+  let savedReviewRound: StructuredReviewRound | null = null;
+  let savedReviewSummary = "";
   const link = b.link ? https(b.link) : null;
   if (b.action === "duplicate") {
     const original = await itemFor(req);
@@ -816,8 +830,42 @@ router.post("/clients/:clientId/deliverables/:id/actions", route(async (req, res
     if (b.action === "decide") {
       const a = i.approvals?.[b.phase];
       if (!a || a.status !== "pending" || a.approverUid !== c.uid || i.stage !== `awaiting_${b.phase}`) fail(403, "No pending approval assigned to you.");
-      Object.assign(a, { status: b.decision, feedback, decidedAt: Date.now(), actor: c.uid });
-      i.stage = b.decision === "changes_requested" ? `${b.phase}_changes` : b.phase === "reference" ? "in_production" : "final_approved";
+      const now = Date.now();
+      const useStructured = Boolean(b.structuredReview) || b.decision === "approved_with_minor_changes" || b.decision === "rework_requested";
+      if (useStructured) {
+        const parsed = normalizeStructuredReview({
+          rawReview: b.structuredReview,
+          decision: b.decision,
+          feedbackText: feedback,
+          phase: b.phase,
+          revision: i.revision,
+          uid: c.uid,
+          reviewerName,
+          now,
+        });
+        if (!parsed.ok) { fail(400, parsed.error); return; }
+        const { round, summaryText } = parsed;
+        i.feedbackRounds ??= {};
+        i.feedbackRounds[round.id] = round;
+        savedReviewRound = round;
+        savedReviewSummary = summaryText;
+        const approvesStage = round.reviewAction === "approved" || (round.reviewAction === "approved_with_minor_changes" && !round.requiresReReview);
+        Object.assign(a, {
+          status: approvesStage ? "approved" : "changes_requested",
+          reviewAction: round.reviewAction,
+          minorChanges: round.reviewAction === "approved_with_minor_changes",
+          requiresReReview: round.requiresReReview,
+          rework: round.reviewAction === "rework_requested",
+          reviewRoundId: round.id,
+          feedback: summaryText,
+          decidedAt: now,
+          actor: c.uid,
+        });
+        i.stage = approvesStage ? (b.phase === "reference" ? "in_production" : "final_approved") : `${b.phase}_changes`;
+      } else {
+        Object.assign(a, { status: b.decision, reviewAction: b.decision, feedback, decidedAt: now, actor: c.uid });
+        i.stage = b.decision === "changes_requested" ? `${b.phase}_changes` : b.phase === "reference" ? "in_production" : "final_approved";
+      }
     }
     if (b.action === "schedule") {
       if (i.stage !== "final_approved" || i.approvals?.final?.status !== "approved" || !i.plannedAt || !i.platforms?.length) fail(409, "Current final approval, posting time and platforms required.");
@@ -827,11 +875,58 @@ router.post("/clients/:clientId/deliverables/:id/actions", route(async (req, res
     if (b.action === "remind" && !["awaiting_reference", "awaiting_final"].includes(i.stage)) fail(409, "No pending approval.");
   }, b.action);
   let emailError: string | undefined;
+  if (b.action === "decide" && savedReviewRound && savedReviewSummary) {
+    try {
+      const roundObj: StructuredReviewRound = savedReviewRound;
+      const msgKey = b.idempotencyKey && safeKey(b.idempotencyKey) ? `review_${c.uid}_${b.idempotencyKey}` : `review_${roundObj.id}`;
+      const chatEntry = {
+        id: msgKey,
+        text: savedReviewSummary,
+        author: roundObj.submittedByName,
+        authorUid: c.uid,
+        at: roundObj.submittedAt,
+        systemReview: true,
+        reviewRoundId: roundObj.id,
+        reviewAction: roundObj.reviewAction,
+      };
+      await db().ref(`creativeStudio/clientMessages/${item.clientId}/${item.id}/${msgKey}`).transaction(cur => cur ?? chatEntry);
+    } catch { /* Non-fatal: structured review & approval decision are already persisted. */ }
+  }
   if (["request_approval", "remind", "decide"].includes(b.action)) {
     try { await queueStudioEmail(item, b.action === "decide" ? "decision" : b.action === "request_approval" ? "request" : "reminder"); }
     catch { emailError = "The deliverable was saved, but its notification could not be queued."; }
   }
   res.json({ deliverable: project(item, c.external), ...(emailError ? { emailError } : {}) });
+}));
+router.patch("/clients/:clientId/deliverables/:id/feedback/:roundId/items/:itemId", route(async (req, res) => {
+  staff(req);
+  strict(req.body, ["revision", "resolutionStatus", "implementationNote", "assigneeUid"]);
+  const b = req.body, c = ctx(req);
+  const roundId = String(req.params.roundId), feedbackItemId = String(req.params.itemId);
+  if (b.resolutionStatus !== undefined && !RESOLUTION_STATUSES.includes(b.resolutionStatus as ResolutionStatus)) {
+    fail(400, "Invalid resolution status.");
+  }
+  const note = b.implementationNote === undefined ? undefined : text(b.implementationNote, 1500);
+  const assigneeUid = b.assigneeUid === undefined ? undefined : (b.assigneeUid ? String(b.assigneeUid).trim().slice(0, 100) : null);
+  const item = await mutate(req, i => {
+    const round = i.feedbackRounds?.[roundId];
+    if (!round) fail(404, "Feedback round not found.");
+    const list: RecordData[] = Array.isArray(round.items) ? round.items : values(round.items);
+    const target = list.find(entry => entry.id === feedbackItemId);
+    if (!target) { fail(404, "Feedback item not found."); return; }
+    const nextStatus = (b.resolutionStatus ?? target.resolutionStatus ?? "open") as ResolutionStatus;
+    const nextNote = note !== undefined ? note : String(target.implementationNote ?? "");
+    if (nextStatus === "not_implemented" && !nextNote.trim()) {
+      fail(400, "A reason is required when marking feedback as Not Implemented.");
+    }
+    target.resolutionStatus = nextStatus;
+    target.implementationNote = nextNote;
+    if (assigneeUid !== undefined) target.assigneeUid = assigneeUid;
+    target.updatedAt = Date.now();
+    target.updatedBy = c.uid;
+    round.items = list;
+  }, "feedback_item_updated");
+  res.json({ deliverable: project(item, false) });
 }));
 router.get("/clients/:clientId/deliverables/:id/activity", route(async (req, res) => { staff(req); const item = await itemFor(req); res.json({ activity: values(item.activity).sort((a, b) => a.at - b.at) }); }));
 router.get("/clients/:clientId/deliverables/:id/messages/:thread", route(async (req, res) => {

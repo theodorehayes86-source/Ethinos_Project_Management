@@ -189,6 +189,7 @@ export function createStudioApi({ base, getToken }) {
     create: (clientId, body) => call(`/clients/${enc(clientId)}/deliverables`, { method: 'POST', body }),
     update: (clientId, id, body) => call(item(clientId, id), { method: 'PATCH', body }),
     action: (clientId, id, body) => call(`${item(clientId, id)}/actions`, { method: 'POST', body }),
+    updateFeedbackItem: (clientId, id, roundId, itemId, body) => call(`${item(clientId, id)}/feedback/${enc(roundId)}/items/${enc(itemId)}`, { method: 'PATCH', body }),
     asset: (clientId, id, body) => call(`${item(clientId, id)}/assets`, { method: 'POST', body }),
     reorderAssets: (clientId, id, body) => call(`${item(clientId, id)}/assets/reorder`, { method: 'PATCH', body }),
     uploadDeliverableAsset: async (clientId, id, { file, revision, phase, kind, label, assetId, slideOrder, altText, slideNote, width, height }, onProgress) => {
