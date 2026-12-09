@@ -11,6 +11,9 @@ export type StudioEditableType =
 
 export const StudioEditableType = {
   Post: "Post",
+  Carousel: "Carousel",
   Reel: "Reel",
   Story: "Story",
+  Video: "Video",
+  Document: "Document",
 } as const;

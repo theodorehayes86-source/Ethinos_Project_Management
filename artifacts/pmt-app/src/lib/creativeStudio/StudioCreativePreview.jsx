@@ -1,153 +1,32 @@
-// Meta-first & multi-platform creative previewer for Creative Studio (team + client portal).
-// Renders uploaded PNG/JPG/MP4/WebM/PDF and direct HTTPS media against platform crop & safe-zone rules.
+// Shared Creative Studio Asset Viewer & In-Platform Previewer (Team Studio + Client Portal + Staff Client Preview).
+// Renders platform-faithful mockups for Meta (Instagram & Facebook), Google Display & YouTube, and LinkedIn,
+// backed by official platform creative specs, with Mobile/Desktop device switching, safe zones, and source fallbacks.
 // Duplicated in pmt-mobile; keep in sync.
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ChevronLeft, ChevronRight, Download, ExternalLink, Eye, FileText, Film,
-  Grid3X3, Image as ImageIcon, Layers, Lock, Monitor, ShieldAlert, Smartphone, Sparkles,
+  AlertTriangle, Bookmark, ChevronLeft, ChevronRight, Eye, Film, Globe, Grid3X3, Heart,
+  Images, Info, Layers, Lock, MessageCircle, Monitor, MoreHorizontal, Play, Repeat2,
+  Send, Share2, ShieldAlert, Smartphone, Sparkles, ThumbsDown, ThumbsUp, Volume2,
 } from 'lucide-react';
 import {
-  PREVIEW_PLATFORMS, SPEC_BY_ID, computeCropRect, computeSafeZoneInsets,
-  formatCaptionPreview, inferDefaultSpec, isDirectImageUrl, isDirectVideoUrl,
-  organizeDeliverableMedia, specsForPlatform,
+  CTA_LABELS, PLACEMENT_BY_ID, PLACEMENT_GROUPS, computeCropRect, computeSafeZoneInsets,
+  evaluatePlacementWarnings, formatCaptionPreview, formatDisplayDomain, organizeDeliverableMedia,
+  placementsForGroup, resolveDeliverablePlacements, resolveDeviceForPlacement,
 } from './previewSpecs.js';
-import { formatBytes, isHttps } from './core.js';
-
-function useAssetMediaUrl(api, clientId, deliverableId, asset) {
-  const [state, setState] = useState({ url: null, loading: false, error: '' });
-
-  useEffect(() => {
-    if (!asset) {
-      setState({ url: null, loading: false, error: '' });
-      return;
-    }
-    if (asset.source !== 'upload') {
-      setState({ url: asset.url || null, loading: false, error: '' });
-      return;
-    }
-    if (!api?.fetchDeliverableAssetBlob) {
-      setState({ url: null, loading: false, error: 'Media preview unavailable.' });
-      return;
-    }
-    let alive = true;
-    let objectUrl = null;
-    setState({ url: null, loading: true, error: '' });
-    api.fetchDeliverableAssetBlob(clientId, deliverableId, asset.id)
-      .then(({ blob }) => {
-        if (!alive) return;
-        objectUrl = URL.createObjectURL(blob);
-        setState({ url: objectUrl, loading: false, error: '' });
-      })
-      .catch((err) => {
-        if (!alive) return;
-        setState({ url: null, loading: false, error: err?.message || 'Could not load creative preview.' });
-      });
-    return () => {
-      alive = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [api, clientId, deliverableId, asset?.id, asset?.revision, asset?.source, asset?.url]);
-
-  return state;
-}
-
-function MediaSurface({ asset, mediaState, spec, alt, className = 'w-full h-full object-cover', controls = true }) {
-  if (!asset) {
-    return (
-      <div className="w-full h-full flex flex-col items-center justify-center bg-slate-900/90 text-slate-300 p-4 text-center">
-        <ImageIcon size={24} className="text-slate-500 mb-2" />
-        <p className="text-xs font-semibold">No creative uploaded for this phase yet</p>
-        <p className="text-[11px] text-slate-400 mt-0.5">{spec.w} × {spec.h} ({spec.ratio})</p>
-      </div>
-    );
-  }
-  if (mediaState.loading) {
-    return (
-      <div className="w-full h-full flex items-center justify-center bg-slate-100 text-slate-500 text-xs font-semibold">
-        Loading creative…
-      </div>
-    );
-  }
-  if (mediaState.error) {
-    return (
-      <div className="w-full h-full flex flex-col items-center justify-center bg-slate-900 text-slate-300 p-4 text-center">
-        <ShieldAlert size={20} className="text-amber-400 mb-1.5" />
-        <p className="text-xs font-semibold">{mediaState.error}</p>
-      </div>
-    );
-  }
-
-  const isPdf = asset.mediaKind === 'pdf' || asset.kind === 'document' || /\.pdf(\?|$)/i.test(asset.fileName || asset.url || '');
-  const isVideo = asset.mediaKind === 'video' || (asset.source !== 'upload' && isDirectVideoUrl(asset.url));
-  const isImage = asset.mediaKind === 'image' || (asset.source !== 'upload' && isDirectImageUrl(asset.url));
-
-  if (isPdf && mediaState.url) {
-    return (
-      <div className="w-full h-full flex flex-col bg-slate-100">
-        <iframe
-          title={asset.label || 'PDF Document Carousel'}
-          src={mediaState.url}
-          className="w-full flex-1 border-0 bg-white"
-        />
-        <div className="px-3 py-1.5 bg-slate-900 text-white text-[11px] flex items-center justify-between gap-2">
-          <span className="truncate flex items-center gap-1.5"><FileText size={12} /> {asset.fileName || asset.label}</span>
-          <a href={mediaState.url} download={asset.fileName || 'document.pdf'} className="inline-flex items-center gap-1 font-bold text-indigo-300 hover:text-white shrink-0">
-            <Download size={11} /> PDF
-          </a>
-        </div>
-      </div>
-    );
-  }
-
-  if (isVideo && mediaState.url) {
-    return (
-      <video
-        src={mediaState.url}
-        controls={controls}
-        playsInline
-        muted
-        loop
-        className={className}
-        aria-label={alt || asset.altText || asset.label}
-      />
-    );
-  }
-
-  if (isImage && mediaState.url) {
-    return (
-      <img
-        src={mediaState.url}
-        alt={alt || asset.altText || asset.label}
-        className={className}
-      />
-    );
-  }
-
-  return (
-    <div className="w-full h-full flex flex-col items-center justify-center bg-slate-50 text-slate-700 p-4 text-center gap-2">
-      <ExternalLink size={20} className="text-indigo-600" />
-      <p className="text-xs font-bold break-words max-w-[240px]">{asset.label}</p>
-      <p className="text-[11px] text-slate-500">External HTTPS link (not directly embeddable)</p>
-      {isHttps(asset.url) && (
-        <a href={asset.url} target="_blank" rel="noopener noreferrer" className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-[11px] font-bold inline-flex items-center gap-1">
-          Open link <ExternalLink size={11} />
-        </a>
-      )}
-    </div>
-  );
-}
+import StudioAssetViewer, { MediaSurface, useAssetMediaUrl } from './StudioAssetViewer.jsx';
+import { formatBytes } from './core.js';
 
 function SafeZoneOverlay({ spec }) {
   const z = computeSafeZoneInsets(spec);
   if (!z.topPct && !z.bottomPct && !z.leftPct && !z.rightPct) return null;
   return (
-    <div data-testid="overlay-safe-zone" className="pointer-events-none absolute inset-0 z-20">
+    <div data-testid="overlay-safe-zone" className="pointer-events-none absolute inset-0 z-30">
       {z.topPct > 0 && (
         <div
           style={{ height: `${z.topPct}%` }}
           className="absolute top-0 left-0 right-0 bg-amber-400/20 border-b border-dashed border-amber-300 flex items-end justify-center pb-0.5"
         >
-          <span className="text-[9px] font-black uppercase tracking-wider text-amber-100 bg-black/50 px-1.5 rounded">UI top {z.topPct}%</span>
+          <span className="text-[9px] font-black uppercase tracking-wider text-amber-100 bg-black/60 px-1.5 rounded">UI top {z.topPct}%</span>
         </div>
       )}
       {z.bottomPct > 0 && (
@@ -155,7 +34,7 @@ function SafeZoneOverlay({ spec }) {
           style={{ height: `${z.bottomPct}%` }}
           className="absolute bottom-0 left-0 right-0 bg-amber-400/20 border-t border-dashed border-amber-300 flex items-start justify-center pt-0.5"
         >
-          <span className="text-[9px] font-black uppercase tracking-wider text-amber-100 bg-black/50 px-1.5 rounded">UI bottom {z.bottomPct}%</span>
+          <span className="text-[9px] font-black uppercase tracking-wider text-amber-100 bg-black/60 px-1.5 rounded">UI bottom {z.bottomPct}%</span>
         </div>
       )}
       {z.leftPct > 0 && (
@@ -169,7 +48,7 @@ function SafeZoneOverlay({ spec }) {
           style={{ width: `${z.rightPct}%`, top: `${z.topPct}%`, bottom: `${z.bottomPct}%` }}
           className="absolute right-0 bg-amber-400/15 border-l border-dashed border-amber-300/80 flex items-center justify-center"
         >
-          <span className="text-[8px] font-black uppercase text-amber-100 bg-black/50 px-1 rounded -rotate-90 whitespace-nowrap">Rail {z.rightPct}%</span>
+          <span className="text-[8px] font-black uppercase text-amber-100 bg-black/60 px-1 rounded -rotate-90 whitespace-nowrap">Rail {z.rightPct}%</span>
         </div>
       )}
     </div>
@@ -181,13 +60,13 @@ function CropGuidesOverlay({ spec }) {
   const feed4x5 = spec.crops.includes('feed4x5') ? computeCropRect(spec.w, spec.h, 4 / 5) : null;
   const grid3x4 = spec.crops.includes('grid3x4') ? computeCropRect(spec.w, spec.h, 3 / 4) : null;
   return (
-    <div data-testid="overlay-crop-guides" className="pointer-events-none absolute inset-0 z-10">
+    <div data-testid="overlay-crop-guides" className="pointer-events-none absolute inset-0 z-20">
       {feed4x5?.cropped && (
         <div
           style={{ left: `${feed4x5.xPct}%`, top: `${feed4x5.yPct}%`, width: `${feed4x5.wPct}%`, height: `${feed4x5.hPct}%` }}
           className="absolute border-2 border-dashed border-cyan-300/90"
         >
-          <span className="absolute top-1 left-1 text-[9px] font-black uppercase text-cyan-100 bg-slate-950/70 px-1.5 py-0.5 rounded">Feed 4:5</span>
+          <span className="absolute top-1 left-1 text-[9px] font-black uppercase text-cyan-100 bg-slate-950/75 px-1.5 py-0.5 rounded">Feed 4:5</span>
         </div>
       )}
       {grid3x4?.cropped && (
@@ -195,10 +74,65 @@ function CropGuidesOverlay({ spec }) {
           style={{ left: `${grid3x4.xPct}%`, top: `${grid3x4.yPct}%`, width: `${grid3x4.wPct}%`, height: `${grid3x4.hPct}%` }}
           className="absolute border-2 border-dashed border-indigo-300/90"
         >
-          <span className="absolute bottom-1 right-1 text-[9px] font-black uppercase text-indigo-100 bg-slate-950/70 px-1.5 py-0.5 rounded">Grid 3:4</span>
+          <span className="absolute bottom-1 right-1 text-[9px] font-black uppercase text-indigo-100 bg-slate-950/75 px-1.5 py-0.5 rounded">Grid 3:4</span>
         </div>
       )}
     </div>
+  );
+}
+
+function AvatarCircle({ url, name, size = 'w-8 h-8', square = false, ring = false }) {
+  const inner = (
+    <div className={`${size} ${square ? 'rounded-md' : 'rounded-full'} overflow-hidden bg-slate-900 text-white text-[10px] font-black flex items-center justify-center shrink-0`}>
+      {url ? <img src={url} alt={name} className="w-full h-full object-cover" /> : String(name || 'B').slice(0, 2).toUpperCase()}
+    </div>
+  );
+  if (!ring) return inner;
+  return (
+    <div className="p-[2px] rounded-full bg-gradient-to-tr from-amber-400 via-pink-500 to-purple-600 shrink-0">
+      <div className="p-[1.5px] rounded-full bg-white">{inner}</div>
+    </div>
+  );
+}
+
+function CarouselControls({ count, index, onPrev, onNext, onSelect, showDots = true }) {
+  if (count <= 1) return null;
+  return (
+    <>
+      <button
+        type="button"
+        data-testid="button-carousel-prev"
+        disabled={index === 0}
+        onClick={onPrev}
+        aria-label="Previous slide"
+        className="absolute left-2 top-1/2 -translate-y-1/2 z-30 w-7 h-7 rounded-full bg-black/65 text-white flex items-center justify-center disabled:opacity-30 hover:bg-black/85"
+      >
+        <ChevronLeft size={15} />
+      </button>
+      <button
+        type="button"
+        data-testid="button-carousel-next"
+        disabled={index >= count - 1}
+        onClick={onNext}
+        aria-label="Next slide"
+        className="absolute right-2 top-1/2 -translate-y-1/2 z-30 w-7 h-7 rounded-full bg-black/65 text-white flex items-center justify-center disabled:opacity-30 hover:bg-black/85"
+      >
+        <ChevronRight size={15} />
+      </button>
+      {showDots && (
+        <div className="absolute bottom-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 bg-black/45 px-2 py-1 rounded-full">
+          {Array.from({ length: count }).map((_, i) => (
+            <button
+              key={i}
+              type="button"
+              onClick={() => onSelect(i)}
+              aria-label={`Slide ${i + 1}`}
+              className={`h-1.5 rounded-full transition-all ${i === index ? 'bg-white w-3' : 'bg-white/50 w-1.5'}`}
+            />
+          ))}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -207,30 +141,36 @@ export default function StudioCreativePreview({
   api,
   clientName = 'Brand',
   isClientView = false,
-  phaseFilter = 'all',
+  isSubmittedSnapshot = false,
+  snapshotPhase = null,
 }) {
-  const initialSpec = useMemo(() => inferDefaultSpec(item), [item?.id, item?.previewSpecId]);
-  const [platformId, setPlatformId] = useState(initialSpec.platform);
-  const [specId, setSpecId] = useState(initialSpec.id);
-  const [placement, setPlacement] = useState('primary'); // 'primary' | 'grid' | 'cover_mobile'
+  const deliverablePlacements = useMemo(() => resolveDeliverablePlacements(item), [item]);
+  const [viewMode, setViewMode] = useState('platform'); // 'platform' | 'assets'
+  const [placementId, setPlacementId] = useState(() => deliverablePlacements[0]?.id || 'meta_ig_feed_portrait');
+  const [requestedDevice, setRequestedDevice] = useState('mobile');
+  const [igGridMode, setIgGridMode] = useState(false);
   const [showSafeZone, setShowSafeZone] = useState(true);
   const [showCropGuides, setShowCropGuides] = useState(false);
   const [slideIdx, setSlideIdx] = useState(0);
   const [captionExpanded, setCaptionExpanded] = useState(false);
-  const [selectedPhase, setSelectedPhase] = useState(phaseFilter);
+  const [measuredDims, setMeasuredDims] = useState(null);
+  const touchStartX = useRef(null);
+
+  const hasFinalAssets = useMemo(() => (item?.assets || []).some(a => a.phase === 'final'), [item?.assets]);
+  const [selectedPhase, setSelectedPhase] = useState(() => (isClientView ? 'all' : (hasFinalAssets ? 'final' : 'all')));
 
   useEffect(() => {
-    const next = inferDefaultSpec(item);
-    setPlatformId(next.platform);
-    setSpecId(next.id);
+    setPlacementId(deliverablePlacements[0]?.id || 'meta_ig_feed_portrait');
     setSlideIdx(0);
-    setPlacement('primary');
-  }, [item?.id, item?.previewSpecId]);
+    setIgGridMode(false);
+    setCaptionExpanded(false);
+    setMeasuredDims(null);
+  }, [item?.id, item?.previewSpecId, deliverablePlacements[0]?.id]);
 
-  const spec = SPEC_BY_ID[specId] || initialSpec;
-  const platformSpecs = useMemo(() => specsForPlatform(platformId), [platformId]);
+  const placement = PLACEMENT_BY_ID[placementId] || deliverablePlacements[0] || PLACEMENT_BY_ID.meta_ig_feed_portrait;
+  const deviceInfo = useMemo(() => resolveDeviceForPlacement(placement, requestedDevice), [placement, requestedDevice]);
+  const device = deviceInfo.device;
 
-  // Filter assets by phase when staff switches between final/reference
   const visibleAssets = useMemo(() => {
     const all = Array.isArray(item?.assets) ? item.assets : [];
     if (isClientView || selectedPhase === 'all') return all;
@@ -240,385 +180,845 @@ export default function StudioCreativePreview({
 
   const { slides, reelCover, profilePhoto } = useMemo(() => organizeDeliverableMedia(visibleAssets), [visibleAssets]);
   const clampedIdx = slides.length ? Math.min(slideIdx, slides.length - 1) : 0;
-  const activeAsset = (spec.id === 'ig_reel-cover' && reelCover)
-    ? reelCover
-    : (spec.mode === 'profile' && profilePhoto)
-      ? profilePhoto
-      : (slides[clampedIdx] || reelCover || profilePhoto || null);
+  const activeAsset = slides[clampedIdx] || reelCover || profilePhoto || null;
 
-  const primaryMedia = useAssetMediaUrl(api, item.clientId, item.id, activeAsset);
-  const coverMedia = useAssetMediaUrl(api, item.clientId, item.id, reelCover);
-  const avatarMedia = useAssetMediaUrl(api, item.clientId, item.id, profilePhoto);
+  const primaryMedia = useAssetMediaUrl(api, item?.clientId, item?.id, activeAsset);
+  const coverMedia = useAssetMediaUrl(api, item?.clientId, item?.id, reelCover);
+  const avatarMedia = useAssetMediaUrl(api, item?.clientId, item?.id, profilePhoto);
 
-  const handle = item.profileHandle || `@${String(clientName || 'brand').toLowerCase().replace(/[^a-z0-9]+/g, '.')}`;
-  const displayName = item.profileName || clientName || 'Brand';
+  useEffect(() => {
+    setMeasuredDims(null);
+  }, [activeAsset?.id, activeAsset?.revision]);
+
+  const handle = item?.profileHandle || `@${String(clientName || 'brand').toLowerCase().replace(/[^a-z0-9]+/g, '.')}`;
+  const displayName = item?.profileName || clientName || 'Brand';
+  const ctaLabel = item?.adCta ? (CTA_LABELS[item.adCta] || item.adCta) : (placement.sponsored ? 'Learn More' : '');
+  const adHeadline = String(item?.adHeadline || '').trim();
+  const displayDomain = formatDisplayDomain(item?.displayUrl, item?.destinationUrl);
+  const isSponsored = Boolean(placement.sponsored || adHeadline || item?.adCta || item?.destinationUrl);
+
+  const foldChars = device === 'desktop' ? (placement.foldDesktop || 150) : (placement.foldMobile || 125);
   const captionData = useMemo(
-    () => formatCaptionPreview(item.caption || '', item.hashtags || [], { limit: 2200, truncateAt: 125, maxHashtags: 30 }),
-    [item.caption, item.hashtags]
+    () => formatCaptionPreview(item?.caption || '', item?.hashtags || [], {
+      limit: placement.captionLimit || 2200,
+      truncateAt: foldChars,
+      maxHashtags: placement.maxHashtags || 30,
+    }),
+    [item?.caption, item?.hashtags, placement.captionLimit, foldChars, placement.maxHashtags]
   );
 
-  const switchPlatform = (nextPid) => {
-    setPlatformId(nextPid);
-    const list = specsForPlatform(nextPid);
-    if (list.length) setSpecId(list[0].id);
-    setPlacement('primary');
+  const warnings = useMemo(
+    () => evaluatePlacementWarnings(placement, item, activeAsset, measuredDims),
+    [placement, item, activeAsset, measuredDims]
+  );
+
+  const isVertical9x16 = placement.ratio === '9:16';
+  const onTouchStart = (e) => { touchStartX.current = e.touches?.[0]?.clientX ?? null; };
+  const onTouchEnd = (e) => {
+    if (touchStartX.current === null || slides.length <= 1) return;
+    const dx = (e.changedTouches?.[0]?.clientX ?? touchStartX.current) - touchStartX.current;
+    touchStartX.current = null;
+    if (dx < -40) setSlideIdx(i => Math.min(slides.length - 1, i + 1));
+    else if (dx > 40) setSlideIdx(i => Math.max(0, i - 1));
   };
 
-  const ytThumbWarning = spec.id === 'yt_thumbnail' && activeAsset?.sizeBytes > 2 * 1024 * 1024;
-  const aspectStyle = { aspectRatio: `${spec.w} / ${spec.h}` };
-  const isVertical = spec.h > spec.w && (spec.mode === 'story' || spec.mode === 'reel');
+  const renderMediaViewport = (aspectRatio, extraOverlay = null, compact = false) => (
+    <div
+      className="relative w-full bg-slate-950 overflow-hidden"
+      style={{ aspectRatio }}
+      onTouchStart={onTouchStart}
+      onTouchEnd={onTouchEnd}
+    >
+      <MediaSurface
+        asset={activeAsset}
+        mediaState={primaryMedia}
+        spec={placement}
+        compact={compact}
+        onDimensions={setMeasuredDims}
+      />
+      {extraOverlay}
+      {showSafeZone && placement.safeZone && <SafeZoneOverlay spec={placement} />}
+      {showCropGuides && placement.crops?.length > 0 && <CropGuidesOverlay spec={placement} />}
+      {slides.length > 1 && (
+        <CarouselControls
+          count={slides.length}
+          index={clampedIdx}
+          onPrev={() => setSlideIdx(i => Math.max(0, i - 1))}
+          onNext={() => setSlideIdx(i => Math.min(slides.length - 1, i + 1))}
+          onSelect={setSlideIdx}
+          showDots={!isVertical9x16}
+        />
+      )}
+    </div>
+  );
 
-  return (
-    <section data-testid="panel-creative-preview" className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3 @3xl:p-4 space-y-3">
-      {/* Header + Meta-first platform switcher */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5">
-          <Sparkles size={14} className="text-indigo-600" />
-          <p className="text-xs font-black uppercase tracking-[0.14em] text-slate-700">Platform preview</p>
-        </div>
-        {!isClientView && (
-          <div className="flex items-center gap-1 text-[11px]">
-            {[['all', 'All'], ['final', 'Final'], ['reference', 'Reference']].map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => { setSelectedPhase(id); setSlideIdx(0); }}
-                className={`px-2 py-0.5 rounded-full font-bold ${selectedPhase === id ? 'bg-slate-900 text-white' : 'bg-white text-slate-600 border border-slate-200'}`}
-              >
-                {label}
-              </button>
+  const renderPlatformMockup = () => {
+    const frameWidth = device === 'desktop' ? 'max-w-[560px]' : 'max-w-[340px]';
+
+    // ---- INSTAGRAM PROFILE GRID 3:4 ----
+    if (placement.channel === 'instagram' && igGridMode) {
+      return (
+        <div data-testid="preview-ig-grid" className="w-full max-w-[340px] rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-sm">
+          <div className="p-3 flex items-center gap-3 border-b border-slate-100">
+            <AvatarCircle url={avatarMedia.url} name={displayName} size="w-11 h-11" ring />
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-slate-900 truncate">{handle}</p>
+              <p className="text-[11px] text-slate-500 truncate">{displayName}</p>
+              <p className="text-[10px] text-slate-400">3:4 Profile Grid crop preview</p>
+            </div>
+          </div>
+          <div className="grid grid-cols-3 gap-0.5 bg-slate-100 p-0.5">
+            <div className="relative aspect-[3/4] bg-slate-900 overflow-hidden ring-2 ring-indigo-500">
+              <MediaSurface asset={reelCover || activeAsset} mediaState={reelCover ? coverMedia : primaryMedia} spec={placement} controls={false} compact />
+              {slides.length > 1 && <span className="absolute top-1 right-1 bg-black/60 text-white rounded px-1 py-0.5 text-[9px] font-bold"><Layers size={9} /></span>}
+              {placement.id === 'meta_ig_reel' && <span className="absolute top-1 right-1 bg-black/60 text-white rounded px-1 py-0.5 text-[9px] font-bold"><Film size={9} /></span>}
+            </div>
+            {[1, 2, 3, 4, 5].map(n => (
+              <div key={n} className="aspect-[3/4] bg-slate-200/70 flex items-center justify-center text-[10px] text-slate-400">Tile {n + 1}</div>
             ))}
           </div>
-        )}
-      </div>
+        </div>
+      );
+    }
 
-      {/* Platform pills (Meta first) */}
-      <div className="flex flex-wrap gap-1" role="tablist" aria-label="Preview platform">
-        {PREVIEW_PLATFORMS.map(p => (
-          <button
-            key={p.id}
-            type="button"
-            role="tab"
-            aria-selected={platformId === p.id}
-            data-testid={`button-preview-platform-${p.id}`}
-            onClick={() => switchPlatform(p.id)}
-            className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors ${
-              platformId === p.id
-                ? 'bg-indigo-600 text-white border-indigo-600'
-                : p.phase === 'meta'
-                  ? 'bg-white text-slate-900 border-indigo-200 hover:bg-indigo-50'
-                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
-            }`}
-          >
-            {p.label}
-            {p.phase === 'meta' && platformId !== p.id && <span className="ml-1 text-[9px] uppercase text-indigo-600">Meta</span>}
-          </button>
-        ))}
-      </div>
-
-      {/* Format spec + placement + guide toggles */}
-      <div className="flex flex-wrap items-center gap-2">
-        <select
-          data-testid="select-preview-spec"
-          value={spec.id}
-          onChange={e => { setSpecId(e.target.value); setPlacement('primary'); }}
-          className="flex-1 min-w-[180px] rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800"
-        >
-          {platformSpecs.map(s => (
-            <option key={s.id} value={s.id}>{s.label} — {s.w}×{s.h}</option>
-          ))}
-        </select>
-
-        {platformId === 'ig' && spec.mode !== 'profile' && (
-          <div className="flex rounded-xl bg-white border border-slate-200 p-0.5 text-[11px] font-bold">
-            <button type="button" data-testid="button-preview-mode-primary" onClick={() => setPlacement('primary')}
-              className={`px-2 py-1 rounded-lg ${placement === 'primary' ? 'bg-indigo-50 text-indigo-700' : 'text-slate-500'}`}>
-              {isVertical ? (spec.mode === 'story' ? 'Story 9:16' : 'Reel 9:16') : 'Feed'}
-            </button>
-            <button type="button" data-testid="button-preview-mode-grid" onClick={() => setPlacement('grid')}
-              className={`px-2 py-1 rounded-lg inline-flex items-center gap-1 ${placement === 'grid' ? 'bg-indigo-50 text-indigo-700' : 'text-slate-500'}`}>
-              <Grid3X3 size={11} /> Profile Grid 3:4
-            </button>
-          </div>
-        )}
-
-        {spec.id === 'fb_page-cover' && (
-          <div className="flex rounded-xl bg-white border border-slate-200 p-0.5 text-[11px] font-bold">
-            <button type="button" data-testid="button-cover-desktop" onClick={() => setPlacement('primary')}
-              className={`px-2 py-1 rounded-lg inline-flex items-center gap-1 ${placement === 'primary' ? 'bg-indigo-50 text-indigo-700' : 'text-slate-500'}`}>
-              <Monitor size={11} /> Desktop
-            </button>
-            <button type="button" data-testid="button-cover-mobile" onClick={() => setPlacement('cover_mobile')}
-              className={`px-2 py-1 rounded-lg inline-flex items-center gap-1 ${placement === 'cover_mobile' ? 'bg-indigo-50 text-indigo-700' : 'text-slate-500'}`}>
-              <Smartphone size={11} /> Mobile crop
-            </button>
-          </div>
-        )}
-
-        {spec.safeZone && (
-          <button
-            type="button"
-            data-testid="toggle-safe-zone"
-            aria-pressed={showSafeZone}
-            onClick={() => setShowSafeZone(v => !v)}
-            className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border ${showSafeZone ? 'bg-amber-50 text-amber-800 border-amber-300' : 'bg-white text-slate-600 border-slate-200'}`}
-          >
-            Safe zone {showSafeZone ? 'ON' : 'OFF'}
-          </button>
-        )}
-
-        {spec.crops?.length > 0 && placement === 'primary' && (
-          <button
-            type="button"
-            data-testid="toggle-crop-guides"
-            aria-pressed={showCropGuides}
-            onClick={() => setShowCropGuides(v => !v)}
-            className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border ${showCropGuides ? 'bg-cyan-50 text-cyan-800 border-cyan-300' : 'bg-white text-slate-600 border-slate-200'}`}
-          >
-            Crop guides {showCropGuides ? 'ON' : 'OFF'}
-          </button>
-        )}
-      </div>
-
-      {/* Preview Device Frame */}
-      <div className="flex justify-center py-1">
-        {/* Instagram Profile Grid 3:4 Mode */}
-        {platformId === 'ig' && placement === 'grid' ? (
-          <div data-testid="preview-ig-grid" className="w-full max-w-[340px] rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-sm">
-            <div className="p-3 flex items-center gap-3 border-b border-slate-100">
-              <div className="w-12 h-12 rounded-full overflow-hidden bg-gradient-to-tr from-amber-400 via-pink-500 to-indigo-600 p-0.5 shrink-0">
-                <div className="w-full h-full rounded-full overflow-hidden bg-white">
-                  {avatarMedia.url ? (
-                    <img src={avatarMedia.url} alt={displayName} className="w-full h-full object-cover" />
-                  ) : (
-                    <div className="w-full h-full bg-slate-900 text-white text-sm font-black flex items-center justify-center">{displayName.slice(0, 2).toUpperCase()}</div>
-                  )}
+    // ---- INSTAGRAM REEL (9:16) ----
+    if (placement.id === 'meta_ig_reel') {
+      return (
+        <div data-testid="mockup-meta_ig_reel" className="w-full max-w-[270px] rounded-[26px] border-4 border-slate-900 bg-black overflow-hidden shadow-lg">
+          {renderMediaViewport('9 / 16', (
+            <>
+              <div className="pointer-events-none absolute top-3 left-3 right-3 z-20 flex items-center justify-between text-white drop-shadow">
+                <span className="text-xs font-black tracking-tight">Reels</span>
+                <span className="text-[10px] font-semibold bg-black/40 px-1.5 py-0.5 rounded">9:16</span>
+              </div>
+              <div className="pointer-events-none absolute right-2.5 bottom-16 z-20 flex flex-col items-center gap-3 text-white drop-shadow">
+                <span className="flex flex-col items-center"><Heart size={18} /><span className="text-[9px] font-semibold">1.2K</span></span>
+                <span className="flex flex-col items-center"><MessageCircle size={18} /><span className="text-[9px] font-semibold">48</span></span>
+                <span className="flex flex-col items-center"><Send size={17} /><span className="text-[9px] font-semibold">Share</span></span>
+                <MoreHorizontal size={16} />
+              </div>
+              <div className="pointer-events-none absolute bottom-3 left-3 right-12 z-20 text-white space-y-1.5 drop-shadow">
+                <div className="flex items-center gap-1.5">
+                  <AvatarCircle url={avatarMedia.url} name={displayName} size="w-6 h-6" />
+                  <span className="text-[11px] font-bold truncate">{handle}</span>
+                  <span className="text-[9px] font-bold border border-white/80 rounded px-1.5 py-0.5">Follow</span>
                 </div>
-              </div>
-              <div className="min-w-0">
-                <p className="text-xs font-bold text-slate-900 truncate">{handle}</p>
-                <p className="text-[11px] text-slate-500 truncate">{displayName}</p>
-                <p className="text-[10px] text-slate-400">3:4 Profile Grid crop preview</p>
-              </div>
-            </div>
-            <div className="grid grid-cols-3 gap-0.5 bg-slate-100 p-0.5">
-              <div className="relative aspect-[3/4] bg-slate-900 overflow-hidden ring-2 ring-indigo-500">
-                <MediaSurface
-                  asset={reelCover || activeAsset}
-                  mediaState={reelCover ? coverMedia : primaryMedia}
-                  spec={spec}
-                  controls={false}
-                />
-                {slides.length > 1 && <span className="absolute top-1 right-1 bg-black/60 text-white rounded px-1 py-0.5 text-[9px] font-bold"><Layers size={9} /></span>}
-                {spec.mode === 'reel' && <span className="absolute top-1 right-1 bg-black/60 text-white rounded px-1 py-0.5 text-[9px] font-bold"><Film size={9} /></span>}
-              </div>
-              {[1, 2, 3, 4, 5].map(n => (
-                <div key={n} className="aspect-[3/4] bg-slate-200/70 flex items-center justify-center text-[10px] text-slate-400">Tile {n + 1}</div>
-              ))}
-            </div>
-          </div>
-        ) : spec.mode === 'profile' ? (
-          /* Circular Profile Photo Preview */
-          <div data-testid="preview-profile-photo" className="w-full max-w-[300px] rounded-2xl border border-slate-200 bg-white p-5 flex flex-col items-center gap-3 shadow-sm">
-            <div className="w-32 h-32 rounded-full overflow-hidden ring-4 ring-indigo-100 bg-slate-100">
-              <MediaSurface asset={activeAsset} mediaState={primaryMedia} spec={spec} controls={false} />
-            </div>
-            <div className="text-center">
-              <p className="text-sm font-bold text-slate-900">{displayName}</p>
-              <p className="text-xs text-slate-500">{handle}</p>
-              <p className="text-[10px] text-slate-400 mt-1">320×320 circular crop preview</p>
-            </div>
-          </div>
-        ) : spec.id === 'fb_page-cover' ? (
-          /* Facebook Page Cover: Desktop vs Mobile side-crop */
-          <div data-testid="preview-fb-cover" className="w-full max-w-[460px] rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-sm">
-            <div className="relative w-full overflow-hidden bg-slate-900" style={{ aspectRatio: placement === 'cover_mobile' ? '16 / 9' : '851 / 315' }}>
-              <MediaSurface asset={activeAsset} mediaState={primaryMedia} spec={spec} />
-              {placement === 'primary' && (
-                <div className="pointer-events-none absolute inset-0 flex">
-                  <div className="w-[12.5%] bg-red-500/25 border-r border-dashed border-red-300 flex items-center justify-center">
-                    <span className="text-[8px] font-black text-white bg-black/60 px-1 rounded -rotate-90 whitespace-nowrap">Mobile crop</span>
+                {isSponsored && <p className="text-[9px] font-semibold text-white/80">Sponsored</p>}
+                {captionData.fullText && (
+                  <p className="text-[10px] text-white/95 line-clamp-2">{captionData.fullText}</p>
+                )}
+                {ctaLabel && (
+                  <div className="bg-blue-500/95 text-white text-[10px] font-bold px-2.5 py-1.5 rounded-lg flex items-center justify-between">
+                    <span>{ctaLabel}</span>
+                    <ChevronRight size={12} />
                   </div>
-                  <div className="flex-1" />
-                  <div className="w-[12.5%] bg-red-500/25 border-l border-dashed border-red-300 flex items-center justify-center">
-                    <span className="text-[8px] font-black text-white bg-black/60 px-1 rounded -rotate-90 whitespace-nowrap">Mobile crop</span>
-                  </div>
-                </div>
-              )}
-            </div>
-            <div className="px-4 py-2.5 flex items-center gap-3">
-              <div className="w-10 h-10 -mt-6 rounded-full ring-2 ring-white overflow-hidden bg-slate-900 text-white text-xs font-black flex items-center justify-center relative z-10">
-                {avatarMedia.url ? <img src={avatarMedia.url} alt={displayName} className="w-full h-full object-cover" /> : displayName.slice(0, 2).toUpperCase()}
-              </div>
-              <div>
-                <p className="text-xs font-bold text-slate-900">{displayName}</p>
-                <p className="text-[10px] text-slate-500">{placement === 'cover_mobile' ? 'Mobile centered side-crop view' : 'Desktop 851×315 view (shaded edges crop on mobile)'}</p>
-              </div>
-            </div>
-          </div>
-        ) : (
-          /* Standard Feed / Vertical Story & Reel / LinkedIn PDF / Multi-Platform Frame */
-          <div className={`w-full ${isVertical ? 'max-w-[270px]' : 'max-w-[380px]'} rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-sm`}>
-            {/* Top header bar for Feed posts */}
-            {!isVertical && (
-              <div className="px-3 py-2 flex items-center gap-2 border-b border-slate-100">
-                <div className="w-7 h-7 rounded-full overflow-hidden bg-slate-900 text-white text-[10px] font-black flex items-center justify-center shrink-0">
-                  {avatarMedia.url ? <img src={avatarMedia.url} alt={displayName} className="w-full h-full object-cover" /> : displayName.slice(0, 2).toUpperCase()}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-bold text-slate-900 truncate">{platformId === 'ig' || platformId === 'th' || platformId === 'x' ? handle : displayName}</p>
-                  <p className="text-[10px] text-slate-400 truncate">{spec.label}</p>
-                </div>
-                {slides.length > 1 && (
-                  <span data-testid="badge-carousel-counter" className="text-[10px] font-bold bg-slate-900 text-white px-2 py-0.5 rounded-full">
-                    {clampedIdx + 1} / {slides.length}
-                  </span>
                 )}
               </div>
-            )}
+            </>
+          ))}
+        </div>
+      );
+    }
 
-            {/* Media Viewport */}
-            <div className="relative w-full bg-slate-950 overflow-hidden" style={aspectStyle}>
-              <MediaSurface asset={activeAsset} mediaState={primaryMedia} spec={spec} />
-
-              {/* Story progress bar mockup */}
-              {isVertical && spec.mode === 'story' && (
-                <div className="pointer-events-none absolute top-2 left-2 right-2 z-30 flex gap-1">
+    // ---- INSTAGRAM STORY (9:16) ----
+    if (placement.id === 'meta_ig_story') {
+      return (
+        <div data-testid="mockup-meta_ig_story" className="w-full max-w-[270px] rounded-[26px] border-4 border-slate-900 bg-black overflow-hidden shadow-lg">
+          {renderMediaViewport('9 / 16', (
+            <>
+              <div className="pointer-events-none absolute top-2 left-2.5 right-2.5 z-20 space-y-2">
+                <div className="flex gap-1">
                   {(slides.length > 1 ? slides : [0]).map((_, i) => (
                     <span key={i} className={`h-0.5 flex-1 rounded-full ${i <= clampedIdx ? 'bg-white' : 'bg-white/40'}`} />
                   ))}
                 </div>
-              )}
-
-              {/* Vertical handle overlay */}
-              {isVertical && (
-                <div className="pointer-events-none absolute bottom-3 left-3 right-12 z-30 text-white drop-shadow">
-                  <p className="text-[11px] font-bold truncate">{handle}</p>
-                  {captionData.fullText && (
-                    <p className="text-[10px] text-white/90 line-clamp-2 mt-0.5">{captionData.fullText}</p>
-                  )}
+                <div className="flex items-center gap-2 text-white drop-shadow">
+                  <AvatarCircle url={avatarMedia.url} name={displayName} size="w-6 h-6" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[11px] font-bold truncate leading-tight">{handle}</p>
+                    <p className="text-[9px] text-white/80 leading-tight">{isSponsored ? 'Sponsored' : '2h'}</p>
+                  </div>
+                  <MoreHorizontal size={15} />
                 </div>
-              )}
+              </div>
+              <div className="pointer-events-none absolute bottom-3 left-3 right-3 z-20 flex items-center gap-2">
+                {ctaLabel ? (
+                  <div className="w-full bg-white text-slate-900 text-[11px] font-bold py-2 rounded-full text-center shadow">
+                    {ctaLabel}
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex-1 rounded-full border border-white/70 bg-black/30 px-3 py-1.5 text-[10px] text-white/90">Send message</div>
+                    <Heart size={17} className="text-white" />
+                    <Send size={16} className="text-white" />
+                  </>
+                )}
+              </div>
+            </>
+          ))}
+        </div>
+      );
+    }
 
-              {showSafeZone && <SafeZoneOverlay spec={spec} />}
-              {showCropGuides && <CropGuidesOverlay spec={spec} />}
+    // ---- INSTAGRAM FEED (1:1, 4:5) & CAROUSEL ----
+    if (placement.channel === 'instagram') {
+      return (
+        <div data-testid={`mockup-${placement.id}`} className={`w-full ${device === 'desktop' ? 'max-w-[440px]' : 'max-w-[340px]'} rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-sm text-slate-900`}>
+          <div className="px-3 py-2.5 flex items-center gap-2.5 border-b border-slate-100">
+            <AvatarCircle url={avatarMedia.url} name={displayName} size="w-8 h-8" ring />
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-bold text-slate-900 truncate leading-tight">{handle}</p>
+              <p className="text-[10px] text-slate-500 truncate leading-tight">{isSponsored ? 'Sponsored' : displayName}</p>
+            </div>
+            {slides.length > 1 && (
+              <span data-testid="badge-carousel-counter" className="text-[10px] font-bold bg-slate-900 text-white px-2 py-0.5 rounded-full">
+                {clampedIdx + 1} / {slides.length}
+              </span>
+            )}
+            <MoreHorizontal size={15} className="text-slate-500 shrink-0" />
+          </div>
 
-              {/* Carousel Navigation Arrows */}
-              {slides.length > 1 && (
-                <>
-                  <button
-                    type="button"
-                    data-testid="button-carousel-prev"
-                    disabled={clampedIdx === 0}
-                    onClick={() => setSlideIdx(i => Math.max(0, i - 1))}
-                    aria-label="Previous slide"
-                    className="absolute left-2 top-1/2 -translate-y-1/2 z-30 w-7 h-7 rounded-full bg-black/60 text-white flex items-center justify-center disabled:opacity-30 hover:bg-black/80"
-                  >
-                    <ChevronLeft size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="button-carousel-next"
-                    disabled={clampedIdx >= slides.length - 1}
-                    onClick={() => setSlideIdx(i => Math.min(slides.length - 1, i + 1))}
-                    aria-label="Next slide"
-                    className="absolute right-2 top-1/2 -translate-y-1/2 z-30 w-7 h-7 rounded-full bg-black/60 text-white flex items-center justify-center disabled:opacity-30 hover:bg-black/80"
-                  >
-                    <ChevronRight size={15} />
-                  </button>
-                </>
+          {renderMediaViewport(`${placement.w} / ${placement.h}`)}
+
+          {isSponsored && (ctaLabel || adHeadline) && (
+            <div className="px-3 py-2 bg-slate-50 border-b border-slate-100 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                {adHeadline && <p className="text-xs font-bold text-slate-900 truncate">{adHeadline}</p>}
+                {displayDomain && <p className="text-[10px] text-slate-500 truncate">{displayDomain}</p>}
+              </div>
+              {ctaLabel && (
+                <span className="px-2.5 py-1 rounded-md bg-blue-600 text-white text-[11px] font-bold shrink-0">{ctaLabel}</span>
               )}
             </div>
+          )}
 
-            {/* Carousel Dots */}
-            {slides.length > 1 && (
-              <div className="px-3 py-2 flex items-center justify-center gap-1 border-b border-slate-100">
-                {slides.map((s, i) => (
+          {/* IG Engagement Bar */}
+          <div className="px-3 pt-2.5 pb-1 flex items-center justify-between text-slate-800">
+            <div className="flex items-center gap-3.5">
+              <Heart size={18} />
+              <MessageCircle size={18} />
+              <Send size={17} />
+            </div>
+            <Bookmark size={18} />
+          </div>
+
+          {/* Caption + Hashtags */}
+          <div className="px-3 pb-3 pt-1 space-y-1.5 text-xs text-slate-800">
+            <p className="text-[11px] font-bold text-slate-900">1,240 likes</p>
+            {captionData.fullText ? (
+              <div data-testid="preview-caption-text" className="whitespace-pre-wrap break-words leading-relaxed">
+                <span className="font-bold mr-1.5">{handle}</span>
+                {captionExpanded || !captionData.isTruncated ? captionData.fullText : captionData.truncatedText}
+                {captionData.isTruncated && (
                   <button
-                    key={s.id || i}
                     type="button"
-                    onClick={() => setSlideIdx(i)}
-                    aria-label={`Slide ${i + 1}`}
-                    className={`w-1.5 h-1.5 rounded-full transition-all ${i === clampedIdx ? 'bg-indigo-600 w-3' : 'bg-slate-300'}`}
-                  />
+                    data-testid="button-caption-toggle"
+                    onClick={() => setCaptionExpanded(v => !v)}
+                    className="ml-1 font-bold text-slate-400 hover:text-slate-700"
+                  >
+                    {captionExpanded ? 'less' : 'more'}
+                  </button>
+                )}
+              </div>
+            ) : (
+              <p className="text-slate-400 italic">No caption added yet.</p>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    // ---- FACEBOOK RIGHT-COLUMN AD (Desktop-only) ----
+    if (placement.id === 'meta_fb_right_column') {
+      return (
+        <div data-testid="mockup-meta_fb_right_column" className="w-full max-w-[300px] rounded-xl border border-slate-200 bg-slate-100/80 p-3 space-y-2 shadow-sm">
+          <p className="text-[11px] font-bold text-slate-500">Sponsored</p>
+          <div className="flex items-center gap-2.5 rounded-lg bg-white p-2 border border-slate-200/80">
+            <div className="w-24 h-24 rounded-lg overflow-hidden bg-slate-900 shrink-0">
+              <MediaSurface asset={activeAsset} mediaState={primaryMedia} spec={placement} controls={false} compact onDimensions={setMeasuredDims} />
+            </div>
+            <div className="min-w-0 flex-1 space-y-1">
+              <p className="text-xs font-bold text-slate-900 line-clamp-2 leading-snug">{adHeadline || item?.title || 'Ad headline'}</p>
+              <p className="text-[10px] text-slate-500 truncate">{displayDomain || `${displayName.toLowerCase().replace(/\s+/g, '')}.com`}</p>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // ---- FACEBOOK REEL / STORY (9:16) ----
+    if (placement.id === 'meta_fb_reel' || placement.id === 'meta_fb_story') {
+      const isStory = placement.id === 'meta_fb_story';
+      return (
+        <div data-testid={`mockup-${placement.id}`} className="w-full max-w-[270px] rounded-[26px] border-4 border-slate-900 bg-black overflow-hidden shadow-lg">
+          {renderMediaViewport('9 / 16', (
+            <>
+              {isStory ? (
+                <div className="pointer-events-none absolute top-2 left-2.5 right-2.5 z-20 space-y-2">
+                  <div className="flex gap-1">
+                    {(slides.length > 1 ? slides : [0]).map((_, i) => (
+                      <span key={i} className={`h-0.5 flex-1 rounded-full ${i <= clampedIdx ? 'bg-white' : 'bg-white/40'}`} />
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-2 text-white drop-shadow">
+                    <AvatarCircle url={avatarMedia.url} name={displayName} size="w-7 h-7" />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[11px] font-bold truncate leading-tight">{displayName}</p>
+                      <p className="text-[9px] text-white/80 leading-tight">{isSponsored ? 'Sponsored · 🌐' : '1h · 🌐'}</p>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="pointer-events-none absolute right-2.5 bottom-16 z-20 flex flex-col items-center gap-3 text-white drop-shadow">
+                  <span className="flex flex-col items-center"><ThumbsUp size={17} /><span className="text-[9px] font-semibold">412</span></span>
+                  <span className="flex flex-col items-center"><MessageCircle size={17} /><span className="text-[9px] font-semibold">24</span></span>
+                  <span className="flex flex-col items-center"><Share2 size={17} /><span className="text-[9px] font-semibold">Share</span></span>
+                </div>
+              )}
+              <div className="pointer-events-none absolute bottom-3 left-3 right-12 z-20 text-white space-y-1.5 drop-shadow">
+                {!isStory && (
+                  <div className="flex items-center gap-1.5">
+                    <AvatarCircle url={avatarMedia.url} name={displayName} size="w-6 h-6" />
+                    <span className="text-[11px] font-bold truncate">{displayName}</span>
+                    <span className="text-[9px] font-bold text-blue-300">· Follow</span>
+                  </div>
+                )}
+                {captionData.fullText && !isStory && (
+                  <p className="text-[10px] text-white/95 line-clamp-2">{captionData.fullText}</p>
+                )}
+                {ctaLabel && (
+                  <div className="bg-blue-600 text-white text-[10px] font-bold px-3 py-1.5 rounded-lg text-center">{ctaLabel}</div>
+                )}
+              </div>
+            </>
+          ))}
+        </div>
+      );
+    }
+
+    // ---- FACEBOOK FEED / CAROUSEL / SPONSORED FEED AD ----
+    if (placement.channel === 'facebook') {
+      return (
+        <div data-testid={`mockup-${placement.id}`} className={`w-full ${frameWidth} rounded-xl border border-slate-200 bg-white overflow-hidden shadow-sm text-slate-900`}>
+          {/* FB Header */}
+          <div className="px-3.5 py-2.5 flex items-center gap-2.5">
+            <AvatarCircle url={avatarMedia.url} name={displayName} size="w-9 h-9" />
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-bold text-slate-900 truncate leading-tight">{displayName}</p>
+              <p className="text-[10px] text-slate-500 flex items-center gap-1 leading-tight mt-0.5">
+                <span>{isSponsored ? 'Sponsored' : 'Just now'}</span>
+                <span>·</span>
+                <Globe size={10} />
+              </p>
+            </div>
+            {slides.length > 1 && (
+              <span data-testid="badge-carousel-counter" className="text-[10px] font-bold bg-slate-900 text-white px-2 py-0.5 rounded-full">
+                {clampedIdx + 1} / {slides.length}
+              </span>
+            )}
+            <MoreHorizontal size={16} className="text-slate-500 shrink-0" />
+          </div>
+
+          {/* Copy ABOVE media */}
+          <div className="px-3.5 pb-2.5 text-xs text-slate-800">
+            {captionData.fullText ? (
+              <div data-testid="preview-caption-text" className="whitespace-pre-wrap break-words leading-relaxed">
+                {captionExpanded || !captionData.isTruncated ? captionData.fullText : captionData.truncatedText}
+                {captionData.isTruncated && (
+                  <button type="button" data-testid="button-caption-toggle" onClick={() => setCaptionExpanded(v => !v)} className="ml-1 font-bold text-slate-500 hover:underline">
+                    {captionExpanded ? 'See less' : 'See more'}
+                  </button>
+                )}
+              </div>
+            ) : (
+              <p className="text-slate-400 italic">No primary text added yet.</p>
+            )}
+          </div>
+
+          {renderMediaViewport(`${placement.w} / ${placement.h}`)}
+
+          {/* Link / Sponsored Headline + CTA Bar */}
+          {(isSponsored || adHeadline || displayDomain || ctaLabel) && (
+            <div className="px-3.5 py-2.5 bg-[#f0f2f5] border-t border-slate-200/70 flex items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                {displayDomain && <p className="text-[10px] uppercase tracking-wide text-slate-500 truncate">{displayDomain}</p>}
+                <p className="text-xs font-bold text-slate-900 truncate">{adHeadline || item?.title}</p>
+                {item?.description && <p className="text-[11px] text-slate-600 truncate">{item.description}</p>}
+              </div>
+              {ctaLabel && (
+                <span className="px-3 py-1.5 rounded-md bg-slate-200 text-slate-900 text-[11px] font-bold shrink-0">{ctaLabel}</span>
+              )}
+            </div>
+          )}
+
+          {/* FB Footer */}
+          <div className="px-2 py-1.5 border-t border-slate-200 grid grid-cols-3 text-slate-600 text-[11px] font-semibold">
+            <span className="flex items-center justify-center gap-1.5 py-1"><ThumbsUp size={13} /> Like</span>
+            <span className="flex items-center justify-center gap-1.5 py-1"><MessageCircle size={13} /> Comment</span>
+            <span className="flex items-center justify-center gap-1.5 py-1"><Share2 size={13} /> Share</span>
+          </div>
+        </div>
+      );
+    }
+
+    // ---- GOOGLE DISPLAY BANNERS (300x250, 728x90, 160x600) in web-slot chrome ----
+    if (placement.banner) {
+      const isLeaderboard = placement.id === 'google_banner_728x90';
+      const isSkyscraper = placement.id === 'google_banner_160x600';
+      return (
+        <div data-testid={`mockup-${placement.id}`} className="w-full max-w-[580px] rounded-xl border border-slate-200 bg-slate-100 p-3 space-y-2">
+          <div className="flex items-center justify-between text-[10px] text-slate-400 font-semibold">
+            <span>Simulated web page slot · {placement.w}×{placement.h}</span>
+            <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-500">AdChoices ⓘ</span>
+          </div>
+          <div className={`mx-auto ${isLeaderboard ? 'w-full max-w-[540px]' : isSkyscraper ? 'w-[160px]' : 'w-[300px] max-w-full'} bg-white border border-slate-300 shadow-sm overflow-hidden relative`}>
+            {renderMediaViewport(`${placement.w} / ${placement.h}`, (
+              <span className="pointer-events-none absolute top-1 left-1 z-20 px-1 py-0.5 rounded bg-amber-400 text-slate-950 text-[8px] font-black uppercase">Ad</span>
+            ), true)}
+          </div>
+        </div>
+      );
+    }
+
+    // ---- GOOGLE RESPONSIVE DISPLAY AD (1.91:1 & 1:1) ----
+    if (placement.channel === 'google_display') {
+      return (
+        <div data-testid={`mockup-${placement.id}`} className={`w-full ${device === 'desktop' ? 'max-w-[460px]' : 'max-w-[320px]'} rounded-xl border border-slate-200 bg-white overflow-hidden shadow-sm`}>
+          <div className="relative">
+            {renderMediaViewport(`${placement.w} / ${placement.h}`)}
+            <span className="pointer-events-none absolute top-2 right-2 z-20 px-1.5 py-0.5 rounded bg-white/90 text-slate-600 text-[9px] font-bold shadow-sm">AdChoices ⓘ</span>
+          </div>
+          <div className="p-3.5 space-y-2">
+            <div className="flex items-start gap-2.5">
+              <AvatarCircle url={avatarMedia.url} name={displayName} size="w-9 h-9" />
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-bold text-slate-900 leading-snug line-clamp-2">{adHeadline || item?.title}</p>
+                <p className="text-xs text-slate-600 line-clamp-2 mt-0.5">{item?.description || captionData.truncatedText || 'Ad description preview'}</p>
+              </div>
+            </div>
+            <div className="flex items-center justify-between pt-1.5 border-t border-slate-100 gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="px-1.5 py-0.5 rounded border border-amber-500 text-amber-700 text-[9px] font-black uppercase shrink-0">Ad</span>
+                <span className="text-[11px] text-slate-500 truncate">{displayDomain || displayName}</span>
+              </div>
+              <span className="px-3.5 py-1.5 rounded-full bg-blue-600 text-white text-[11px] font-bold shrink-0">{ctaLabel || 'Learn More'}</span>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // ---- YOUTUBE SHORTS (9:16) ----
+    if (placement.id === 'yt_shorts') {
+      return (
+        <div data-testid="mockup-yt_shorts" className="w-full max-w-[270px] rounded-[26px] border-4 border-slate-900 bg-black overflow-hidden shadow-lg">
+          {renderMediaViewport('9 / 16', (
+            <>
+              <div className="pointer-events-none absolute right-2 bottom-16 z-20 flex flex-col items-center gap-3 text-white drop-shadow">
+                <span className="flex flex-col items-center"><ThumbsUp size={18} /><span className="text-[9px] font-semibold">2.4K</span></span>
+                <span className="flex flex-col items-center"><ThumbsDown size={18} /><span className="text-[9px] font-semibold">Dislike</span></span>
+                <span className="flex flex-col items-center"><MessageCircle size={18} /><span className="text-[9px] font-semibold">96</span></span>
+                <span className="flex flex-col items-center"><Share2 size={17} /><span className="text-[9px] font-semibold">Share</span></span>
+              </div>
+              <div className="pointer-events-none absolute bottom-3 left-3 right-14 z-20 text-white space-y-1.5 drop-shadow">
+                <div className="flex items-center gap-1.5">
+                  <AvatarCircle url={avatarMedia.url} name={displayName} size="w-6 h-6" />
+                  <span className="text-[11px] font-bold truncate">{handle}</span>
+                  <span className="px-2 py-0.5 rounded-full bg-white text-slate-950 text-[9px] font-bold">Subscribe</span>
+                </div>
+                <p className="text-[11px] font-semibold line-clamp-2">{adHeadline || item?.title || captionData.truncatedText}</p>
+                {ctaLabel && (
+                  <div className="bg-blue-600 text-white text-[10px] font-bold px-2.5 py-1 rounded-full text-center">{ctaLabel}</div>
+                )}
+              </div>
+            </>
+          ))}
+        </div>
+      );
+    }
+
+    // ---- YOUTUBE IN-STREAM / VIDEO CARD (16:9) ----
+    if (placement.id === 'yt_instream') {
+      return (
+        <div data-testid="mockup-yt_instream" className={`w-full ${frameWidth} rounded-xl border border-slate-200 bg-slate-950 overflow-hidden shadow-md text-white`}>
+          {renderMediaViewport('16 / 9', (
+            <>
+              <div className="pointer-events-none absolute bottom-9 left-3 z-20 max-w-[65%] rounded-lg bg-slate-900/90 border border-white/15 p-2 flex items-center gap-2">
+                <AvatarCircle url={avatarMedia.url} name={displayName} size="w-7 h-7" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] font-bold truncate">{adHeadline || item?.title}</p>
+                  <p className="text-[9px] text-slate-300 truncate">{displayDomain || displayName}</p>
+                </div>
+                {ctaLabel && <span className="px-2 py-1 rounded bg-blue-600 text-[10px] font-bold shrink-0">{ctaLabel}</span>}
+              </div>
+              <div className="pointer-events-none absolute bottom-9 right-0 z-20 bg-black/80 border border-white/25 px-3 py-1.5 text-[10px] font-bold">
+                Skip Ad ▸|
+              </div>
+              {/* YouTube player chrome */}
+              <div className="pointer-events-none absolute bottom-0 left-0 right-0 z-20 bg-gradient-to-t from-black/90 to-transparent px-3 pb-2 pt-3 space-y-1">
+                <div className="h-1 w-full rounded-full bg-white/25 overflow-hidden">
+                  <div className="h-full w-1/3 bg-red-600" />
+                </div>
+                <div className="flex items-center justify-between text-[10px] text-white/90">
+                  <span className="flex items-center gap-2"><Play size={11} /> <Volume2 size={11} /> <span className="px-1 rounded bg-amber-400 text-slate-950 font-black text-[8px]">Ad</span> 0:05 / 0:15</span>
+                  <span>HD</span>
+                </div>
+              </div>
+            </>
+          ))}
+        </div>
+      );
+    }
+
+    // ---- YOUTUBE IN-FEED / DISCOVERY CARD (16:9) ----
+    if (placement.id === 'yt_infeed') {
+      return (
+        <div data-testid="mockup-yt_infeed" className={`w-full ${device === 'desktop' ? 'max-w-[480px]' : 'max-w-[340px]'} rounded-xl border border-slate-200 bg-white overflow-hidden shadow-sm text-slate-900`}>
+          {renderMediaViewport('16 / 9', (
+            <span className="pointer-events-none absolute bottom-2 right-2 z-20 px-1.5 py-0.5 rounded bg-black/80 text-white text-[10px] font-bold">0:30</span>
+          ))}
+          <div className="p-3 flex items-start gap-2.5">
+            <AvatarCircle url={avatarMedia.url} name={displayName} size="w-9 h-9" />
+            <div className="min-w-0 flex-1 space-y-1">
+              <p className="text-xs font-bold text-slate-900 line-clamp-2 leading-snug">{adHeadline || item?.title}</p>
+              {item?.description && <p className="text-[11px] text-slate-600 line-clamp-2">{item.description}</p>}
+              <p className="text-[10px] text-slate-500 flex items-center gap-1.5">
+                {isSponsored && <span className="font-black text-slate-900">Sponsored</span>}
+                <span>{displayName}</span>
+                {displayDomain && <span>· {displayDomain}</span>}
+              </p>
+              {ctaLabel && (
+                <div className="pt-1">
+                  <span className="inline-block px-3 py-1 rounded-full bg-blue-50 text-blue-700 text-[11px] font-bold">{ctaLabel}</span>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // ---- LINKEDIN (Organic Feed, Carousel/Document, Sponsored Ad) ----
+    return (
+      <div data-testid={`mockup-${placement.id}`} className={`w-full ${frameWidth} rounded-xl border border-slate-200 bg-white overflow-hidden shadow-sm text-slate-900`}>
+        {/* LinkedIn Company Header */}
+        <div className="px-3.5 py-3 flex items-start gap-2.5">
+          <AvatarCircle url={avatarMedia.url} name={displayName} size="w-10 h-10" square />
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-bold text-slate-900 truncate leading-tight">{displayName}</p>
+            <p className="text-[10px] text-slate-500 leading-tight mt-0.5">
+              {placement.id === 'li_sponsored' ? 'Promoted' : '12,480 followers · 1h · 🌐'}
+            </p>
+          </div>
+          <span className="text-[11px] font-bold text-[#0a66c2] shrink-0">+ Follow</span>
+        </div>
+
+        {/* Copy ABOVE media with ...more fold */}
+        <div className="px-3.5 pb-2.5 text-xs text-slate-800">
+          {captionData.fullText ? (
+            <div data-testid="preview-caption-text" className="whitespace-pre-wrap break-words leading-relaxed">
+              {captionExpanded || !captionData.isTruncated ? captionData.fullText : captionData.truncatedText}
+              {captionData.isTruncated && (
+                <button type="button" data-testid="button-caption-toggle" onClick={() => setCaptionExpanded(v => !v)} className="ml-1 font-semibold text-slate-500 hover:text-[#0a66c2]">
+                  {captionExpanded ? 'less' : '...more'}
+                </button>
+              )}
+            </div>
+          ) : (
+            <p className="text-slate-400 italic">No intro copy added yet.</p>
+          )}
+        </div>
+
+        {/* LinkedIn Media or Carousel/Document Header */}
+        {placement.id === 'li_carousel' && slides.length > 1 && (
+          <div className="px-3.5 py-1.5 bg-slate-100 border-t border-slate-200 flex items-center justify-between text-[11px] font-semibold text-slate-700">
+            <span className="truncate">{item?.title || 'Document Carousel'}</span>
+            <span data-testid="badge-carousel-counter" className="shrink-0">{clampedIdx + 1} / {slides.length}</span>
+          </div>
+        )}
+
+        {renderMediaViewport(`${placement.w} / ${placement.h}`)}
+
+        {/* LinkedIn Sponsored Headline + CTA bar */}
+        {(placement.id === 'li_sponsored' || adHeadline || ctaLabel) && (
+          <div className="px-3.5 py-2.5 bg-[#f3f6f8] border-t border-slate-200 flex items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-bold text-slate-900 truncate">{adHeadline || item?.title}</p>
+              {displayDomain && <p className="text-[10px] text-slate-500 truncate">{displayDomain}</p>}
+            </div>
+            {ctaLabel && (
+              <span className="px-3 py-1 rounded-full border border-[#0a66c2] text-[#0a66c2] text-[11px] font-bold shrink-0">
+                {ctaLabel}
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* LinkedIn Footer */}
+        <div className="px-2 py-1.5 border-t border-slate-200 grid grid-cols-4 text-slate-600 text-[10px] font-semibold">
+          <span className="flex items-center justify-center gap-1 py-1"><ThumbsUp size={12} /> Like</span>
+          <span className="flex items-center justify-center gap-1 py-1"><MessageCircle size={12} /> Comment</span>
+          <span className="flex items-center justify-center gap-1 py-1"><Repeat2 size={12} /> Repost</span>
+          <span className="flex items-center justify-center gap-1 py-1"><Send size={12} /> Send</span>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <section data-testid="panel-creative-preview" className="rounded-2xl border border-slate-200 bg-slate-50/80 p-3 @3xl:p-4 space-y-3">
+      {/* Top Bar: Mode Switcher + Preview Simulation & Draft/Submitted Badges */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Sparkles size={14} className="text-indigo-600 shrink-0" />
+          <span data-testid="badge-preview-simulation" className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-black uppercase tracking-wider">
+            Preview simulation
+          </span>
+          <span
+            data-testid="badge-revision-status"
+            className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border ${
+              isSubmittedSnapshot
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                : 'bg-slate-100 text-slate-600 border-slate-200'
+            }`}
+          >
+            {isSubmittedSnapshot ? `Submitted ${snapshotPhase || ''} rev ${item?.revision ?? ''}`.trim() : `Draft preview · rev ${item?.revision ?? 1}`}
+          </span>
+        </div>
+
+        {/* In-Platform Preview vs Asset Viewer toggle */}
+        <div role="tablist" aria-label="Preview view mode" className="flex rounded-xl bg-white border border-slate-200 p-0.5 text-[11px] font-bold">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'platform'}
+            data-testid="button-mode-platform-preview"
+            onClick={() => setViewMode('platform')}
+            className={`px-2.5 py-1 rounded-lg inline-flex items-center gap-1 ${viewMode === 'platform' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'}`}
+          >
+            <Eye size={11} /> In-platform
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'assets'}
+            data-testid="button-mode-asset-viewer"
+            onClick={() => setViewMode('assets')}
+            className={`px-2.5 py-1 rounded-lg inline-flex items-center gap-1 ${viewMode === 'assets' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'}`}
+          >
+            <Images size={11} /> Assets ({(item?.assets || []).length})
+          </button>
+        </div>
+      </div>
+
+      {viewMode === 'assets' ? (
+        <StudioAssetViewer item={item} api={api} isClientView={isClientView} />
+      ) : (
+        <>
+          {/* Selected placements pills + full catalog dropdown */}
+          <div className="space-y-2">
+            {deliverablePlacements.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1" role="tablist" aria-label="Deliverable placements">
+                {deliverablePlacements.map(p => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={placement.id === p.id}
+                    data-testid={`button-placement-${p.id}`}
+                    onClick={() => { setPlacementId(p.id); setIgGridMode(false); setCaptionExpanded(false); }}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors ${
+                      placement.id === p.id
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-indigo-50'
+                    }`}
+                  >
+                    {p.shortLabel}
+                  </button>
                 ))}
               </div>
             )}
 
-            {/* Caption + Hashtags block for Feed posts */}
-            {!isVertical && (
-              <div className="p-3 space-y-2 text-xs text-slate-800">
-                {captionData.fullText ? (
-                  <div data-testid="preview-caption-text" className="whitespace-pre-wrap break-words leading-relaxed">
-                    <span className="font-bold mr-1.5">{handle}</span>
-                    {captionExpanded || !captionData.isTruncated ? captionData.fullText : captionData.truncatedText}
-                    {captionData.isTruncated && (
-                      <button
-                        type="button"
-                        data-testid="button-caption-toggle"
-                        onClick={() => setCaptionExpanded(v => !v)}
-                        className="ml-1 font-bold text-slate-400 hover:text-slate-700"
-                      >
-                        {captionExpanded ? 'less' : 'more'}
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  <p className="text-slate-400 italic">No caption added yet.</p>
-                )}
+            {/* Controls bar: Placement selector, Device toggle, Phase toggle, Safe-zone / Crop guides */}
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                data-testid="select-preview-placement"
+                aria-label="Preview placement"
+                value={placement.id}
+                onChange={e => { setPlacementId(e.target.value); setIgGridMode(false); setCaptionExpanded(false); }}
+                className="flex-1 min-w-[180px] rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800"
+              >
+                {PLACEMENT_GROUPS.map(g => (
+                  <optgroup key={g.id} label={g.label}>
+                    {placementsForGroup(g.id).map(p => (
+                      <option key={p.id} value={p.id}>{p.label} — {p.w}×{p.h}</option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
 
-                {item.description && (
-                  <div className="pt-1.5 border-t border-slate-100">
-                    <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">Description</p>
-                    <p className="text-xs text-slate-600 whitespace-pre-wrap break-words mt-0.5">{item.description}</p>
-                  </div>
-                )}
-              </div>
-            )}
+              {/* Mobile / Desktop Device Switcher */}
+              {deviceInfo.locked ? (
+                <span
+                  data-testid="badge-device-locked"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-[11px] font-bold text-slate-600"
+                >
+                  {device === 'mobile' ? <Smartphone size={11} /> : <Monitor size={11} />}
+                  {deviceInfo.lockLabel}
+                </span>
+              ) : (
+                <div role="group" aria-label="Device preview frame" className="flex rounded-xl bg-white border border-slate-200 p-0.5 text-[11px] font-bold">
+                  <button
+                    type="button"
+                    data-testid="button-device-mobile"
+                    aria-pressed={device === 'mobile'}
+                    onClick={() => setRequestedDevice('mobile')}
+                    className={`px-2 py-1 rounded-lg inline-flex items-center gap-1 ${device === 'mobile' ? 'bg-indigo-50 text-indigo-700' : 'text-slate-500 hover:text-slate-800'}`}
+                  >
+                    <Smartphone size={11} /> Mobile
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="button-device-desktop"
+                    aria-pressed={device === 'desktop'}
+                    onClick={() => setRequestedDevice('desktop')}
+                    className={`px-2 py-1 rounded-lg inline-flex items-center gap-1 ${device === 'desktop' ? 'bg-indigo-50 text-indigo-700' : 'text-slate-500 hover:text-slate-800'}`}
+                  >
+                    <Monitor size={11} /> Desktop
+                  </button>
+                </div>
+              )}
+
+              {placement.channel === 'instagram' && (
+                <button
+                  type="button"
+                  data-testid="button-preview-mode-grid"
+                  aria-pressed={igGridMode}
+                  onClick={() => setIgGridMode(v => !v)}
+                  className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border inline-flex items-center gap-1 ${igGridMode ? 'bg-indigo-50 text-indigo-700 border-indigo-300' : 'bg-white text-slate-600 border-slate-200'}`}
+                >
+                  <Grid3X3 size={11} /> Grid 3:4
+                </button>
+              )}
+
+              {placement.safeZone && !igGridMode && (
+                <button
+                  type="button"
+                  data-testid="toggle-safe-zone"
+                  aria-pressed={showSafeZone}
+                  onClick={() => setShowSafeZone(v => !v)}
+                  className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border ${showSafeZone ? 'bg-amber-50 text-amber-800 border-amber-300' : 'bg-white text-slate-600 border-slate-200'}`}
+                >
+                  Safe zone {showSafeZone ? 'ON' : 'OFF'}
+                </button>
+              )}
+
+              {placement.crops?.length > 0 && !igGridMode && (
+                <button
+                  type="button"
+                  data-testid="toggle-crop-guides"
+                  aria-pressed={showCropGuides}
+                  onClick={() => setShowCropGuides(v => !v)}
+                  className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border ${showCropGuides ? 'bg-cyan-50 text-cyan-800 border-cyan-300' : 'bg-white text-slate-600 border-slate-200'}`}
+                >
+                  Crop guides {showCropGuides ? 'ON' : 'OFF'}
+                </button>
+              )}
+
+              {!isClientView && (
+                <div className="flex items-center gap-1 text-[11px] ml-auto">
+                  {[['final', 'Final'], ['reference', 'Reference'], ['all', 'All']].map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      data-testid={`button-preview-phase-${id}`}
+                      onClick={() => { setSelectedPhase(id); setSlideIdx(0); }}
+                      className={`px-2 py-0.5 rounded-full font-bold ${selectedPhase === id ? 'bg-slate-900 text-white' : 'bg-white text-slate-600 border border-slate-200'}`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
-        )}
-      </div>
 
-      {/* Active slide metadata: Alt text (client-visible) + Internal slide note (staff-only!) */}
-      {activeAsset && (
-        <div className="space-y-1.5 text-xs">
-          {activeAsset.altText && (
-            <div data-testid="preview-slide-alt" className="rounded-xl bg-white border border-slate-200 px-3 py-2">
-              <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">Alt text: </span>
-              <span className="text-slate-700">{activeAsset.altText}</span>
+          {/* Spec-Mismatch & Character-Limit Warnings */}
+          {warnings.length > 0 && (
+            <div data-testid="panel-spec-warnings" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 space-y-1">
+              {warnings.map(w => (
+                <p key={w.id} className={`text-[11px] flex items-start gap-1.5 ${w.severity === 'error' ? 'text-red-700 font-bold' : 'text-amber-800 font-semibold'}`}>
+                  <AlertTriangle size={12} className="mt-0.5 shrink-0" />
+                  <span>{w.message}</span>
+                </p>
+              ))}
             </div>
           )}
-          {!isClientView && activeAsset.slideNote && (
-            <div data-testid="preview-slide-internal-note" className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 flex items-start gap-2">
-              <Lock size={12} className="text-amber-700 mt-0.5 shrink-0" />
-              <div>
-                <p className="text-[10px] font-black uppercase tracking-wider text-amber-800">Internal slide note (hidden from clients)</p>
-                <p className="text-xs text-amber-900 whitespace-pre-wrap">{activeAsset.slideNote}</p>
-              </div>
+
+          {/* Platform-Faithful Mockup Canvas */}
+          <div className="flex justify-center py-2 overflow-x-auto">
+            {renderPlatformMockup()}
+          </div>
+
+          {/* Active slide metadata: Alt text (client-visible) + Internal slide note (staff-only!) */}
+          {activeAsset && (
+            <div className="space-y-1.5 text-xs">
+              {activeAsset.altText && (
+                <div data-testid="preview-slide-alt" className="rounded-xl bg-white border border-slate-200 px-3 py-2">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">Alt text: </span>
+                  <span className="text-slate-700">{activeAsset.altText}</span>
+                </div>
+              )}
+              {!isClientView && activeAsset.slideNote && (
+                <div data-testid="preview-slide-internal-note" className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 flex items-start gap-2">
+                  <Lock size={12} className="text-amber-700 mt-0.5 shrink-0" />
+                  <div>
+                    <p className="text-[10px] font-black uppercase tracking-wider text-amber-800">Internal slide note (hidden from clients)</p>
+                    <p className="text-xs text-amber-900 whitespace-pre-wrap">{activeAsset.slideNote}</p>
+                  </div>
+                </div>
+              )}
             </div>
           )}
-        </div>
+
+          {/* Spec diagnostics bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 pt-1.5 border-t border-slate-200">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="font-semibold text-slate-700">{placement.w}×{placement.h} ({placement.ratio})</span>
+              {placement.captionLimit && (
+                <span className={captionData.overLimit ? 'text-red-600 font-bold' : ''}>
+                  Copy: {captionData.charCount.toLocaleString()} / {placement.captionLimit.toLocaleString()}
+                </span>
+              )}
+              {placement.headlineLimit && adHeadline && (
+                <span className={Array.from(adHeadline).length > placement.headlineLimit ? 'text-red-600 font-bold' : ''}>
+                  Headline: {Array.from(adHeadline).length} / {placement.headlineLimit}
+                </span>
+              )}
+              {placement.maxHashtags && (
+                <span className={captionData.overHashtagLimit ? 'text-red-600 font-bold' : ''}>
+                  Hashtags: {captionData.hashtagCount} / {placement.maxHashtags}
+                </span>
+              )}
+              {activeAsset?.sizeBytes && <span>File: {formatBytes(activeAsset.sizeBytes)}</span>}
+              {activeAsset?.phase && (
+                <span className="uppercase font-bold text-[10px] text-slate-500">{activeAsset.phase} asset</span>
+              )}
+            </div>
+          </div>
+
+          {/* Client approval view disclaimer */}
+          {isClientView && (
+            <p data-testid="notice-preview-disclaimer" role="note" className="text-[11px] text-slate-600 bg-white border border-slate-200 rounded-xl px-3 py-2 flex items-start gap-2">
+              <Info size={13} className="text-indigo-600 mt-0.5 shrink-0" />
+              <span>This preview is a spec-based visual simulation for approval review. Minor rendering differences may occur across devices and live platform updates.</span>
+            </p>
+          )}
+          <p className="text-[10px] text-slate-400 flex items-center gap-1">
+            <Eye size={10} /> {placement.note}
+          </p>
+        </>
       )}
-
-      {/* Spec diagnostics bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 pt-1 border-t border-slate-200">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-semibold text-slate-700">{spec.w}×{spec.h} ({spec.ratio})</span>
-          <span className={captionData.overLimit ? 'text-red-600 font-bold' : ''}>
-            Caption: {captionData.charCount.toLocaleString()} / {captionData.limit.toLocaleString()}
-          </span>
-          <span className={captionData.overHashtagLimit ? 'text-red-600 font-bold' : ''}>
-            Hashtags: {captionData.hashtagCount} / {captionData.maxHashtags}
-          </span>
-          {activeAsset?.sizeBytes && <span>File: {formatBytes(activeAsset.sizeBytes)}</span>}
-        </div>
-        {ytThumbWarning && (
-          <span className="text-red-600 font-bold">Warning: YouTube thumbnails must be under 2 MB.</span>
-        )}
-      </div>
-      <p className="text-[10px] text-slate-400 flex items-center gap-1">
-        <Eye size={10} /> {spec.note} Preview approximation only — Flow Pro does not publish directly.
-      </p>
     </section>
   );
 }

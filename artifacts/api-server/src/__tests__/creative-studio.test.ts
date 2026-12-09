@@ -697,3 +697,124 @@ describe("Creative Studio phase automation", () => {
     expect((await api("get", "/clients/a/deliveries")).body.upcoming).toEqual([]);
   });
 });
+
+describe("Creative Studio placements, ad fields, preview URLs & immutable approval snapshots (Task 256)", () => {
+  it("persists canonical placements, ad metadata, Google Display platform, and asset previewUrl while rejecting invalid or out-of-scope values", async () => {
+    const created = await api("post", "/clients/a/deliverables", {
+      title: "Festive Multi-Channel Launch",
+      type: "Carousel",
+      ownerId: "editor",
+      brief: "Internal strategy notes",
+      caption: "Celebrate with 20% off",
+      description: "Limited time festive collection",
+      hashtags: ["Festive2026", "#Ethinos"],
+      platforms: ["Instagram", "Facebook", "Google Display", "YouTube", "LinkedIn"],
+      placements: ["meta_ig_carousel", "meta_fb_sponsored", "google_rda_landscape", "yt_instream", "li_sponsored"],
+      adHeadline: "Festive Collection — 20% Off",
+      adCta: "SHOP_NOW",
+      destinationUrl: "https://example.test/festive",
+      displayUrl: "example.test/festive",
+    });
+    expect(created.status).toBe(201);
+    const d = created.body.deliverable;
+    expect(d.placements).toEqual(["meta_ig_carousel", "meta_fb_sponsored", "google_rda_landscape", "yt_instream", "li_sponsored"]);
+    expect(d.adHeadline).toBe("Festive Collection — 20% Off");
+    expect(d.adCta).toBe("SHOP_NOW");
+    expect(d.destinationUrl).toBe("https://example.test/festive");
+    expect(d.displayUrl).toBe("example.test/festive");
+
+    // Reject out-of-scope Google Search Ad placement, invalid CTA, and non-HTTPS destinationUrl
+    expect((await api("patch", `/clients/a/deliverables/${d.id}`, { revision: d.revision, placements: ["google_search_ad"] })).status).toBe(400);
+    expect((await api("patch", `/clients/a/deliverables/${d.id}`, { revision: d.revision, adCta: "NOT_A_CTA" })).status).toBe(400);
+    expect((await api("patch", `/clients/a/deliverables/${d.id}`, { revision: d.revision, destinationUrl: "http://insecure.test" })).status).toBe(400);
+
+    // Attach link asset with optional browser-accessible alternate previewUrl
+    const withAsset = await api("post", `/clients/a/deliverables/${d.id}/assets`, {
+      revision: d.revision,
+      phase: "reference",
+      kind: "slide",
+      label: "Slide 1 (SharePoint source)",
+      url: "https://contoso.sharepoint.com/sites/design/slide1.psd",
+      previewUrl: "https://cdn.example.test/slide1-preview.jpg",
+      slideOrder: 1,
+      altText: "Festive banner slide 1",
+      slideNote: "INTERNAL_ONLY_NOTE",
+    });
+    expect(withAsset.status).toBe(200);
+    expect(withAsset.body.deliverable.assets[0].previewUrl).toBe("https://cdn.example.test/slide1-preview.jpg");
+
+    // Reject non-HTTPS previewUrl
+    expect((await api("post", `/clients/a/deliverables/${d.id}/assets`, {
+      revision: withAsset.body.deliverable.revision,
+      phase: "reference",
+      kind: "slide",
+      label: "Bad preview",
+      url: "https://example.test/source.png",
+      previewUrl: "http://insecure.test/preview.png",
+    })).status).toBe(400);
+  });
+
+  it("captures placements, ad fields, and previewUrl in approval snapshots, invalidates on material changes, and preserves fields on duplicate", async () => {
+    const patched = await api("patch", itemPath, {
+      revision: item().revision,
+      placements: ["meta_ig_feed_portrait", "li_sponsored"],
+      adHeadline: "Launch Offer",
+      adCta: "LEARN_MORE",
+      destinationUrl: "https://example.test/offer",
+      displayUrl: "example.test/offer",
+      description: "Client-facing description",
+      hashtags: ["#Launch"],
+    });
+    expect(patched.status).toBe(200);
+
+    // Add reference asset with previewUrl & internal slideNote
+    const assetRes = await api("post", `${itemPath}/assets`, {
+      revision: patched.body.deliverable.revision,
+      phase: "reference",
+      kind: "main",
+      label: "Hero creative",
+      url: "https://contoso.sharepoint.com/sites/design/hero.psd",
+      previewUrl: "https://cdn.example.test/hero-preview.png",
+      slideNote: "STAFF_SECRET_NOTE",
+    });
+    expect(assetRes.status).toBe(200);
+
+    // Request approval -> snapshot captures all publish-ready metadata
+    const reqApproval = await action("request_approval", { phase: "reference", approverUid: "external" });
+    expect(reqApproval.status).toBe(200);
+
+    // External client projection sees snapshot fields and NEVER sees internal brief or slideNote
+    state.verify.mockResolvedValue(external);
+    const clientView = await api("get", itemPath);
+    expect(clientView.status).toBe(200);
+    const snap = clientView.body.deliverable.approvals.reference.snapshot;
+    expect(snap.placements).toEqual(["meta_ig_feed_portrait", "li_sponsored"]);
+    expect(snap.adHeadline).toBe("Launch Offer");
+    expect(snap.adCta).toBe("LEARN_MORE");
+    expect(snap.destinationUrl).toBe("https://example.test/offer");
+    expect(snap.displayUrl).toBe("example.test/offer");
+    expect(snap.description).toBe("Client-facing description");
+    expect(snap.hashtags).toEqual(["#Launch"]);
+    expect(snap.assets.some((a: any) => a.previewUrl === "https://cdn.example.test/hero-preview.png")).toBe(true);
+    expect(JSON.stringify(clientView.body)).not.toContain("STAFF_SECRET_NOTE");
+    expect(clientView.body.deliverable.brief).toBeUndefined();
+
+    // Staff edits adHeadline -> invalidates pending reference approval
+    state.verify.mockResolvedValue({ uid: "adminAuth", email: "admin@ethinos.com" });
+    const edited = await api("patch", itemPath, { revision: item().revision, adHeadline: "Updated Offer Headline" });
+    expect(edited.status).toBe(200);
+    expect(edited.body.deliverable.stage).toBe("internal_draft");
+    expect(edited.body.deliverable.approvals.reference).toBeUndefined();
+
+    // Duplicate preserves placements, ad metadata, and asset previewUrl
+    const dup = await action("duplicate");
+    expect(dup.status).toBe(201);
+    const copy = dup.body.deliverable;
+    expect(copy.placements).toEqual(["meta_ig_feed_portrait", "li_sponsored"]);
+    expect(copy.adHeadline).toBe("Updated Offer Headline");
+    expect(copy.adCta).toBe("LEARN_MORE");
+    expect(copy.destinationUrl).toBe("https://example.test/offer");
+    expect(copy.displayUrl).toBe("example.test/offer");
+    expect(copy.assets.some((a: any) => a.previewUrl === "https://cdn.example.test/hero-preview.png")).toBe(true);
+  });
+});

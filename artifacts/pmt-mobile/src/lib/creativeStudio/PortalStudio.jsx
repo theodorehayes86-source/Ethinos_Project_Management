@@ -5,6 +5,7 @@ import { ChevronLeft, ChevronRight, CalendarDays, LayoutList, ExternalLink, Chec
 import { createStudioApi, peekStudioLink, writeStudioLink, isHttps, fmtInstant, tzShort, relativeDay, ASSET_KINDS, fmtStamp, utcToLocal, monthKey, formatBytes } from './core.js';
 import StudioCalendar from './StudioCalendar.jsx';
 import StudioCreativePreview from './StudioCreativePreview.jsx';
+import { CTA_LABELS } from './previewSpecs.js';
 import { isStudioLayout } from './calendar.js';
 
 const LAYOUT_KEY = 'flowpro_portal_studio_layout';
@@ -160,13 +161,36 @@ function PortalDetail({ item, api, uid, readOnly, clientName, onBack, onChange, 
     } catch (e) { setError(e.message); if (e.status === 409) onReload(); } finally { setBusy(false); }
   };
   const snapshot = phase ? item.approvals[phase].snapshot : null;
-  const previewItem = useMemo(() => ({
-    ...item,
-    caption: snapshot?.caption ?? item.caption ?? '',
-    description: snapshot?.description ?? item.description ?? '',
-    hashtags: snapshot?.hashtags ?? item.hashtags ?? [],
-    assets: snapshot?.assets || item.assets || [],
-  }), [item, snapshot]);
+  // Submitted approval snapshots are immutable: missing fields in older snapshots stay empty
+  // rather than falling back to newer internal draft edits.
+  const previewItem = useMemo(() => {
+    if (!snapshot) {
+      return {
+        ...item,
+        caption: item.caption ?? '',
+        description: item.description ?? '',
+        hashtags: Array.isArray(item.hashtags) ? item.hashtags : [],
+        placements: Array.isArray(item.placements) ? item.placements : [],
+        assets: Array.isArray(item.assets) ? item.assets : [],
+      };
+    }
+    return {
+      ...item,
+      caption: snapshot.caption ?? '',
+      description: snapshot.description ?? '',
+      hashtags: Array.isArray(snapshot.hashtags) ? snapshot.hashtags : [],
+      platforms: Array.isArray(snapshot.platforms) ? snapshot.platforms : (item.platforms || []),
+      placements: Array.isArray(snapshot.placements) ? snapshot.placements : [],
+      previewSpecId: snapshot.previewSpecId ?? null,
+      profileHandle: snapshot.profileHandle ?? null,
+      profileName: snapshot.profileName ?? null,
+      adHeadline: snapshot.adHeadline ?? null,
+      adCta: snapshot.adCta ?? null,
+      destinationUrl: snapshot.destinationUrl ?? null,
+      displayUrl: snapshot.displayUrl ?? null,
+      assets: Array.isArray(snapshot.assets) ? snapshot.assets : [],
+    };
+  }, [item, snapshot]);
   return (
     <div className="cs-root space-y-4 text-left text-slate-900">
       {readOnly && <PreviewNotice />}
@@ -178,15 +202,28 @@ function PortalDetail({ item, api, uid, readOnly, clientName, onBack, onChange, 
           <div className="flex flex-wrap gap-2 items-center mt-2">
             <StageBadge stage={item.stage} />
             <span className="text-xs text-slate-500">{item.plannedAt ? `${fmtInstant(item.plannedAt, item.timezone, { weekday: 'short' })} ${tzShort(item.timezone)}` : 'Posting date to be confirmed'}</span>
-            <span className="text-xs text-slate-500">{(item.platforms || []).join(', ')}</span>
+            <span className="text-xs text-slate-500">{(previewItem.platforms || []).join(', ')}</span>
           </div>
         </div>
-        {previewItem.assets.length > 0 && (
-          <StudioCreativePreview item={previewItem} api={api} clientName={clientName} isClientView={true} />
-        )}
+        <StudioCreativePreview
+          item={previewItem}
+          api={api}
+          clientName={clientName}
+          isClientView={true}
+          isSubmittedSnapshot={Boolean(snapshot)}
+          snapshotPhase={phase || null}
+        />
         <div><p className="text-[10px] font-black uppercase tracking-[0.14em] text-slate-400 mb-1">Caption</p><p className="text-sm whitespace-pre-wrap break-words">{previewItem.caption || 'No caption.'}</p></div>
         {previewItem.description && (
           <div><p className="text-[10px] font-black uppercase tracking-[0.14em] text-slate-400 mb-1">Description</p><p className="text-sm text-slate-700 whitespace-pre-wrap break-words">{previewItem.description}</p></div>
+        )}
+        {(previewItem.adHeadline || previewItem.adCta || previewItem.displayUrl) && (
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-1 text-xs">
+            <p className="text-[10px] font-black uppercase tracking-[0.14em] text-slate-400">Ad &amp; CTA details</p>
+            {previewItem.adHeadline && <p><span className="font-semibold text-slate-500">Headline:</span> {previewItem.adHeadline}</p>}
+            {previewItem.adCta && <p><span className="font-semibold text-slate-500">CTA:</span> {CTA_LABELS[previewItem.adCta] || previewItem.adCta}</p>}
+            {previewItem.displayUrl && <p><span className="font-semibold text-slate-500">Display URL:</span> {previewItem.displayUrl}</p>}
+          </div>
         )}
         {previewItem.hashtags?.length > 0 && (
           <div>

@@ -12,4 +12,6 @@ export type StudioRepositoryEntryKind =
 export const StudioRepositoryEntryKind = {
   link: "link",
   pdf: "pdf",
+  image: "image",
+  video: "video",
 } as const;

@@ -15,4 +15,9 @@ export const StudioAssetKind = {
   video: "video",
   copy: "copy",
   file: "file",
+  image: "image",
+  slide: "slide",
+  cover: "cover",
+  profile_photo: "profile_photo",
+  document: "document",
 } as const;

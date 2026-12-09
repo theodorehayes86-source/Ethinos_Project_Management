@@ -213,8 +213,64 @@ export type StudioEditableType =
 
 export const StudioEditableType = {
   Post: "Post",
+  Carousel: "Carousel",
   Reel: "Reel",
   Story: "Story",
+  Video: "Video",
+  Document: "Document",
+} as const;
+
+export type StudioEditablePlacementsItem =
+  (typeof StudioEditablePlacementsItem)[keyof typeof StudioEditablePlacementsItem];
+
+export const StudioEditablePlacementsItem = {
+  meta_ig_feed_square: "meta_ig_feed_square",
+  meta_ig_feed_portrait: "meta_ig_feed_portrait",
+  meta_ig_carousel: "meta_ig_carousel",
+  meta_ig_reel: "meta_ig_reel",
+  meta_ig_story: "meta_ig_story",
+  meta_fb_feed: "meta_fb_feed",
+  meta_fb_carousel: "meta_fb_carousel",
+  meta_fb_sponsored: "meta_fb_sponsored",
+  meta_fb_right_column: "meta_fb_right_column",
+  meta_fb_reel: "meta_fb_reel",
+  meta_fb_story: "meta_fb_story",
+  google_rda_landscape: "google_rda_landscape",
+  google_rda_square: "google_rda_square",
+  google_banner_300x250: "google_banner_300x250",
+  google_banner_728x90: "google_banner_728x90",
+  google_banner_160x600: "google_banner_160x600",
+  yt_shorts: "yt_shorts",
+  yt_instream: "yt_instream",
+  yt_infeed: "yt_infeed",
+  li_feed: "li_feed",
+  li_carousel: "li_carousel",
+  li_sponsored: "li_sponsored",
+} as const;
+
+/**
+ * @nullable
+ */
+export type StudioEditableAdCta =
+  | (typeof StudioEditableAdCta)[keyof typeof StudioEditableAdCta]
+  | null;
+
+export const StudioEditableAdCta = {
+  LEARN_MORE: "LEARN_MORE",
+  SHOP_NOW: "SHOP_NOW",
+  SIGN_UP: "SIGN_UP",
+  DOWNLOAD: "DOWNLOAD",
+  GET_QUOTE: "GET_QUOTE",
+  CONTACT_US: "CONTACT_US",
+  BOOK_NOW: "BOOK_NOW",
+  APPLY_NOW: "APPLY_NOW",
+  SUBSCRIBE: "SUBSCRIBE",
+  WATCH_MORE: "WATCH_MORE",
+  SEND_MESSAGE: "SEND_MESSAGE",
+  INSTALL_NOW: "INSTALL_NOW",
+  VISIT_SITE: "VISIT_SITE",
+  GET_OFFER: "GET_OFFER",
+  ORDER_NOW: "ORDER_NOW",
 } as const;
 
 export type StudioEditablePlatformsItem =
@@ -223,8 +279,15 @@ export type StudioEditablePlatformsItem =
 export const StudioEditablePlatformsItem = {
   Instagram: "Instagram",
   Facebook: "Facebook",
-  LinkedIn: "LinkedIn",
+  Google_Display: "Google Display",
+  YouTube: "YouTube",
   YouTube_Shorts: "YouTube Shorts",
+  LinkedIn: "LinkedIn",
+  X: "X",
+  Pinterest: "Pinterest",
+  Snapchat: "Snapchat",
+  Threads: "Threads",
+  TikTok: "TikTok",
 } as const;
 
 export interface StudioEditable {
@@ -236,6 +299,35 @@ export interface StudioEditable {
   brief?: string;
   /** @maxLength 10000 */
   caption?: string;
+  /** @maxLength 5000 */
+  description?: string;
+  /** @maxItems 30 */
+  hashtags?: string[];
+  /** @nullable */
+  previewSpecId?: string | null;
+  /** @nullable */
+  profileHandle?: string | null;
+  /** @nullable */
+  profileName?: string | null;
+  /** @maxItems 20 */
+  placements?: StudioEditablePlacementsItem[];
+  /**
+   * @maxLength 200
+   * @nullable
+   */
+  adHeadline?: string | null;
+  /** @nullable */
+  adCta?: StudioEditableAdCta;
+  /**
+   * @maxLength 2048
+   * @nullable
+   */
+  destinationUrl?: string | null;
+  /**
+   * @maxLength 200
+   * @nullable
+   */
+  displayUrl?: string | null;
   platforms?: StudioEditablePlatformsItem[];
   /** @nullable */
   productionDueDate?: string | null;
@@ -266,6 +358,8 @@ export type StudioRepositoryEntryKind =
 export const StudioRepositoryEntryKind = {
   link: "link",
   pdf: "pdf",
+  image: "image",
+  video: "video",
 } as const;
 
 export type StudioRepositoryEntryStatus =
@@ -368,6 +462,32 @@ export const StudioAssetKind = {
   video: "video",
   copy: "copy",
   file: "file",
+  image: "image",
+  slide: "slide",
+  cover: "cover",
+  profile_photo: "profile_photo",
+  document: "document",
+} as const;
+
+export type StudioAssetSource =
+  (typeof StudioAssetSource)[keyof typeof StudioAssetSource];
+
+export const StudioAssetSource = {
+  link: "link",
+  upload: "upload",
+} as const;
+
+/**
+ * @nullable
+ */
+export type StudioAssetMediaKind =
+  | (typeof StudioAssetMediaKind)[keyof typeof StudioAssetMediaKind]
+  | null;
+
+export const StudioAssetMediaKind = {
+  image: "image",
+  video: "video",
+  pdf: "pdf",
 } as const;
 
 export type StudioAssetHistoryItem = { [key: string]: unknown };
@@ -376,8 +496,25 @@ export interface StudioAsset {
   id: string;
   phase: StudioAssetPhase;
   kind: StudioAssetKind;
+  source?: StudioAssetSource;
   label: string;
-  url: string;
+  /** @nullable */
+  url?: string | null;
+  /** @nullable */
+  previewUrl?: string | null;
+  /** @nullable */
+  fileName?: string | null;
+  /** @nullable */
+  mimeType?: string | null;
+  /** @nullable */
+  mediaKind?: StudioAssetMediaKind;
+  /** @nullable */
+  sizeBytes?: number | null;
+  /** @nullable */
+  slideOrder?: number | null;
+  altText?: string;
+  /** Internal staff-only note; stripped from external client projections and approval snapshots. */
+  slideNote?: string;
   revision: number;
   updatedAt?: number;
   updatedBy?: string;
@@ -641,6 +778,11 @@ export const SaveCreativeStudioAssetBodyKind = {
   video: "video",
   copy: "copy",
   file: "file",
+  image: "image",
+  slide: "slide",
+  cover: "cover",
+  profile_photo: "profile_photo",
+  document: "document",
 } as const;
 
 export type SaveCreativeStudioAssetBody = {
@@ -650,6 +792,86 @@ export type SaveCreativeStudioAssetBody = {
   kind: SaveCreativeStudioAssetBodyKind;
   label: string;
   url: string;
+  /**
+   * Optional browser-accessible HTTPS preview URL supplied separately from the original source link.
+   * @maxLength 2048
+   * @nullable
+   */
+  previewUrl?: string | null;
+  /**
+   * @minimum 1
+   * @maximum 20
+   */
+  slideOrder?: number;
+  /** @maxLength 1000 */
+  altText?: string;
+  /** @maxLength 2000 */
+  slideNote?: string;
+  width?: number;
+  height?: number;
+};
+
+export type UploadCreativeStudioDeliverableAssetBodyPhase =
+  (typeof UploadCreativeStudioDeliverableAssetBodyPhase)[keyof typeof UploadCreativeStudioDeliverableAssetBodyPhase];
+
+export const UploadCreativeStudioDeliverableAssetBodyPhase = {
+  reference: "reference",
+  final: "final",
+} as const;
+
+export type UploadCreativeStudioDeliverableAssetBodyKind =
+  (typeof UploadCreativeStudioDeliverableAssetBodyKind)[keyof typeof UploadCreativeStudioDeliverableAssetBodyKind];
+
+export const UploadCreativeStudioDeliverableAssetBodyKind = {
+  thumbnail: "thumbnail",
+  main: "main",
+  video: "video",
+  copy: "copy",
+  file: "file",
+  image: "image",
+  slide: "slide",
+  cover: "cover",
+  profile_photo: "profile_photo",
+  document: "document",
+} as const;
+
+export type UploadCreativeStudioDeliverableAssetBody = {
+  revision: number;
+  phase: UploadCreativeStudioDeliverableAssetBodyPhase;
+  kind?: UploadCreativeStudioDeliverableAssetBodyKind;
+  label?: string;
+  assetId?: string;
+  /**
+   * @minimum 1
+   * @maximum 20
+   */
+  slideOrder?: number;
+  altText?: string;
+  slideNote?: string;
+  file: Blob;
+};
+
+export type ReorderCreativeStudioDeliverableAssetsBodyPhase =
+  (typeof ReorderCreativeStudioDeliverableAssetsBodyPhase)[keyof typeof ReorderCreativeStudioDeliverableAssetsBodyPhase];
+
+export const ReorderCreativeStudioDeliverableAssetsBodyPhase = {
+  reference: "reference",
+  final: "final",
+} as const;
+
+export type ReorderCreativeStudioDeliverableAssetsBodySlidesItem = {
+  assetId: string;
+  slideOrder: number;
+  altText?: string;
+  slideNote?: string;
+  label?: string;
+};
+
+export type ReorderCreativeStudioDeliverableAssetsBody = {
+  revision: number;
+  phase: ReorderCreativeStudioDeliverableAssetsBodyPhase;
+  /** @maxItems 20 */
+  slides: ReorderCreativeStudioDeliverableAssetsBodySlidesItem[];
 };
 
 export type ListCreativeStudioMessages200 = {

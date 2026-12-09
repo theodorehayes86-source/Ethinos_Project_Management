@@ -12,6 +12,13 @@ export type StudioEditablePlatformsItem =
 export const StudioEditablePlatformsItem = {
   Instagram: "Instagram",
   Facebook: "Facebook",
-  LinkedIn: "LinkedIn",
+  Google_Display: "Google Display",
+  YouTube: "YouTube",
   YouTube_Shorts: "YouTube Shorts",
+  LinkedIn: "LinkedIn",
+  X: "X",
+  Pinterest: "Pinterest",
+  Snapchat: "Snapchat",
+  Threads: "Threads",
+  TikTok: "TikTok",
 } as const;

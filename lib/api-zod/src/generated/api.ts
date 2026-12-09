@@ -525,6 +525,18 @@ export const listCreativeStudioDeliverablesResponseDeliverablesItemOneBriefMax =
 
 export const listCreativeStudioDeliverablesResponseDeliverablesItemOneCaptionMax = 10000;
 
+export const listCreativeStudioDeliverablesResponseDeliverablesItemOneDescriptionMax = 5000;
+
+export const listCreativeStudioDeliverablesResponseDeliverablesItemOneHashtagsMax = 30;
+
+export const listCreativeStudioDeliverablesResponseDeliverablesItemOnePlacementsMax = 20;
+
+export const listCreativeStudioDeliverablesResponseDeliverablesItemOneAdHeadlineMax = 200;
+
+export const listCreativeStudioDeliverablesResponseDeliverablesItemOneDestinationUrlMax = 2048;
+
+export const listCreativeStudioDeliverablesResponseDeliverablesItemOneDisplayUrlMax = 200;
+
 export const ListCreativeStudioDeliverablesResponse = zod.object({
   deliverables: zod.array(
     zod
@@ -535,7 +547,9 @@ export const ListCreativeStudioDeliverablesResponse = zod.object({
             listCreativeStudioDeliverablesResponseDeliverablesItemOneTitleMax,
           )
           .optional(),
-        type: zod.enum(["Post", "Reel", "Story"]).optional(),
+        type: zod
+          .enum(["Post", "Carousel", "Reel", "Story", "Video", "Document"])
+          .optional(),
         ownerId: zod.string().optional(),
         brief: zod
           .string()
@@ -549,9 +563,105 @@ export const ListCreativeStudioDeliverablesResponse = zod.object({
             listCreativeStudioDeliverablesResponseDeliverablesItemOneCaptionMax,
           )
           .optional(),
+        description: zod
+          .string()
+          .max(
+            listCreativeStudioDeliverablesResponseDeliverablesItemOneDescriptionMax,
+          )
+          .optional(),
+        hashtags: zod
+          .array(zod.string())
+          .max(
+            listCreativeStudioDeliverablesResponseDeliverablesItemOneHashtagsMax,
+          )
+          .optional(),
+        previewSpecId: zod.string().nullish(),
+        profileHandle: zod.string().nullish(),
+        profileName: zod.string().nullish(),
+        placements: zod
+          .array(
+            zod.enum([
+              "meta_ig_feed_square",
+              "meta_ig_feed_portrait",
+              "meta_ig_carousel",
+              "meta_ig_reel",
+              "meta_ig_story",
+              "meta_fb_feed",
+              "meta_fb_carousel",
+              "meta_fb_sponsored",
+              "meta_fb_right_column",
+              "meta_fb_reel",
+              "meta_fb_story",
+              "google_rda_landscape",
+              "google_rda_square",
+              "google_banner_300x250",
+              "google_banner_728x90",
+              "google_banner_160x600",
+              "yt_shorts",
+              "yt_instream",
+              "yt_infeed",
+              "li_feed",
+              "li_carousel",
+              "li_sponsored",
+            ]),
+          )
+          .max(
+            listCreativeStudioDeliverablesResponseDeliverablesItemOnePlacementsMax,
+          )
+          .optional(),
+        adHeadline: zod
+          .string()
+          .max(
+            listCreativeStudioDeliverablesResponseDeliverablesItemOneAdHeadlineMax,
+          )
+          .nullish(),
+        adCta: zod
+          .union([
+            zod.literal("LEARN_MORE"),
+            zod.literal("SHOP_NOW"),
+            zod.literal("SIGN_UP"),
+            zod.literal("DOWNLOAD"),
+            zod.literal("GET_QUOTE"),
+            zod.literal("CONTACT_US"),
+            zod.literal("BOOK_NOW"),
+            zod.literal("APPLY_NOW"),
+            zod.literal("SUBSCRIBE"),
+            zod.literal("WATCH_MORE"),
+            zod.literal("SEND_MESSAGE"),
+            zod.literal("INSTALL_NOW"),
+            zod.literal("VISIT_SITE"),
+            zod.literal("GET_OFFER"),
+            zod.literal("ORDER_NOW"),
+            zod.literal(null),
+          ])
+          .nullish(),
+        destinationUrl: zod
+          .string()
+          .max(
+            listCreativeStudioDeliverablesResponseDeliverablesItemOneDestinationUrlMax,
+          )
+          .nullish(),
+        displayUrl: zod
+          .string()
+          .max(
+            listCreativeStudioDeliverablesResponseDeliverablesItemOneDisplayUrlMax,
+          )
+          .nullish(),
         platforms: zod
           .array(
-            zod.enum(["Instagram", "Facebook", "LinkedIn", "YouTube Shorts"]),
+            zod.enum([
+              "Instagram",
+              "Facebook",
+              "Google Display",
+              "YouTube",
+              "YouTube Shorts",
+              "LinkedIn",
+              "X",
+              "Pinterest",
+              "Snapchat",
+              "Threads",
+              "TikTok",
+            ]),
           )
           .optional(),
         productionDueDate: zod.string().nullish(),
@@ -586,9 +696,41 @@ export const ListCreativeStudioDeliverablesResponse = zod.object({
             zod.object({
               id: zod.string(),
               phase: zod.enum(["reference", "final"]),
-              kind: zod.enum(["thumbnail", "main", "video", "copy", "file"]),
+              kind: zod.enum([
+                "thumbnail",
+                "main",
+                "video",
+                "copy",
+                "file",
+                "image",
+                "slide",
+                "cover",
+                "profile_photo",
+                "document",
+              ]),
+              source: zod.enum(["link", "upload"]).optional(),
               label: zod.string(),
-              url: zod.string(),
+              url: zod.string().nullish(),
+              previewUrl: zod.string().nullish(),
+              fileName: zod.string().nullish(),
+              mimeType: zod.string().nullish(),
+              mediaKind: zod
+                .union([
+                  zod.literal("image"),
+                  zod.literal("video"),
+                  zod.literal("pdf"),
+                  zod.literal(null),
+                ])
+                .nullish(),
+              sizeBytes: zod.number().nullish(),
+              slideOrder: zod.number().nullish(),
+              altText: zod.string().optional(),
+              slideNote: zod
+                .string()
+                .optional()
+                .describe(
+                  "Internal staff-only note; stripped from external client projections and approval snapshots.",
+                ),
               revision: zod.number(),
               updatedAt: zod.number().optional(),
               updatedBy: zod.string().optional(),
@@ -624,13 +766,27 @@ export const createCreativeStudioDeliverableBodyOneBriefMax = 10000;
 
 export const createCreativeStudioDeliverableBodyOneCaptionMax = 10000;
 
+export const createCreativeStudioDeliverableBodyOneDescriptionMax = 5000;
+
+export const createCreativeStudioDeliverableBodyOneHashtagsMax = 30;
+
+export const createCreativeStudioDeliverableBodyOnePlacementsMax = 20;
+
+export const createCreativeStudioDeliverableBodyOneAdHeadlineMax = 200;
+
+export const createCreativeStudioDeliverableBodyOneDestinationUrlMax = 2048;
+
+export const createCreativeStudioDeliverableBodyOneDisplayUrlMax = 200;
+
 export const CreateCreativeStudioDeliverableBody = zod
   .object({
     title: zod
       .string()
       .max(createCreativeStudioDeliverableBodyOneTitleMax)
       .optional(),
-    type: zod.enum(["Post", "Reel", "Story"]).optional(),
+    type: zod
+      .enum(["Post", "Carousel", "Reel", "Story", "Video", "Document"])
+      .optional(),
     ownerId: zod.string().optional(),
     brief: zod
       .string()
@@ -640,8 +796,94 @@ export const CreateCreativeStudioDeliverableBody = zod
       .string()
       .max(createCreativeStudioDeliverableBodyOneCaptionMax)
       .optional(),
+    description: zod
+      .string()
+      .max(createCreativeStudioDeliverableBodyOneDescriptionMax)
+      .optional(),
+    hashtags: zod
+      .array(zod.string())
+      .max(createCreativeStudioDeliverableBodyOneHashtagsMax)
+      .optional(),
+    previewSpecId: zod.string().nullish(),
+    profileHandle: zod.string().nullish(),
+    profileName: zod.string().nullish(),
+    placements: zod
+      .array(
+        zod.enum([
+          "meta_ig_feed_square",
+          "meta_ig_feed_portrait",
+          "meta_ig_carousel",
+          "meta_ig_reel",
+          "meta_ig_story",
+          "meta_fb_feed",
+          "meta_fb_carousel",
+          "meta_fb_sponsored",
+          "meta_fb_right_column",
+          "meta_fb_reel",
+          "meta_fb_story",
+          "google_rda_landscape",
+          "google_rda_square",
+          "google_banner_300x250",
+          "google_banner_728x90",
+          "google_banner_160x600",
+          "yt_shorts",
+          "yt_instream",
+          "yt_infeed",
+          "li_feed",
+          "li_carousel",
+          "li_sponsored",
+        ]),
+      )
+      .max(createCreativeStudioDeliverableBodyOnePlacementsMax)
+      .optional(),
+    adHeadline: zod
+      .string()
+      .max(createCreativeStudioDeliverableBodyOneAdHeadlineMax)
+      .nullish(),
+    adCta: zod
+      .union([
+        zod.literal("LEARN_MORE"),
+        zod.literal("SHOP_NOW"),
+        zod.literal("SIGN_UP"),
+        zod.literal("DOWNLOAD"),
+        zod.literal("GET_QUOTE"),
+        zod.literal("CONTACT_US"),
+        zod.literal("BOOK_NOW"),
+        zod.literal("APPLY_NOW"),
+        zod.literal("SUBSCRIBE"),
+        zod.literal("WATCH_MORE"),
+        zod.literal("SEND_MESSAGE"),
+        zod.literal("INSTALL_NOW"),
+        zod.literal("VISIT_SITE"),
+        zod.literal("GET_OFFER"),
+        zod.literal("ORDER_NOW"),
+        zod.literal(null),
+      ])
+      .nullish(),
+    destinationUrl: zod
+      .string()
+      .max(createCreativeStudioDeliverableBodyOneDestinationUrlMax)
+      .nullish(),
+    displayUrl: zod
+      .string()
+      .max(createCreativeStudioDeliverableBodyOneDisplayUrlMax)
+      .nullish(),
     platforms: zod
-      .array(zod.enum(["Instagram", "Facebook", "LinkedIn", "YouTube Shorts"]))
+      .array(
+        zod.enum([
+          "Instagram",
+          "Facebook",
+          "Google Display",
+          "YouTube",
+          "YouTube Shorts",
+          "LinkedIn",
+          "X",
+          "Pinterest",
+          "Snapchat",
+          "Threads",
+          "TikTok",
+        ]),
+      )
       .optional(),
     productionDueDate: zod.string().nullish(),
     plannedAt: zod.string().nullish(),
@@ -670,6 +912,18 @@ export const getCreativeStudioDeliverableResponseDeliverableOneBriefMax = 10000;
 
 export const getCreativeStudioDeliverableResponseDeliverableOneCaptionMax = 10000;
 
+export const getCreativeStudioDeliverableResponseDeliverableOneDescriptionMax = 5000;
+
+export const getCreativeStudioDeliverableResponseDeliverableOneHashtagsMax = 30;
+
+export const getCreativeStudioDeliverableResponseDeliverableOnePlacementsMax = 20;
+
+export const getCreativeStudioDeliverableResponseDeliverableOneAdHeadlineMax = 200;
+
+export const getCreativeStudioDeliverableResponseDeliverableOneDestinationUrlMax = 2048;
+
+export const getCreativeStudioDeliverableResponseDeliverableOneDisplayUrlMax = 200;
+
 export const GetCreativeStudioDeliverableResponse = zod.object({
   emailError: zod.string().optional(),
   deliverable: zod
@@ -678,7 +932,9 @@ export const GetCreativeStudioDeliverableResponse = zod.object({
         .string()
         .max(getCreativeStudioDeliverableResponseDeliverableOneTitleMax)
         .optional(),
-      type: zod.enum(["Post", "Reel", "Story"]).optional(),
+      type: zod
+        .enum(["Post", "Carousel", "Reel", "Story", "Video", "Document"])
+        .optional(),
       ownerId: zod.string().optional(),
       brief: zod
         .string()
@@ -688,9 +944,95 @@ export const GetCreativeStudioDeliverableResponse = zod.object({
         .string()
         .max(getCreativeStudioDeliverableResponseDeliverableOneCaptionMax)
         .optional(),
+      description: zod
+        .string()
+        .max(getCreativeStudioDeliverableResponseDeliverableOneDescriptionMax)
+        .optional(),
+      hashtags: zod
+        .array(zod.string())
+        .max(getCreativeStudioDeliverableResponseDeliverableOneHashtagsMax)
+        .optional(),
+      previewSpecId: zod.string().nullish(),
+      profileHandle: zod.string().nullish(),
+      profileName: zod.string().nullish(),
+      placements: zod
+        .array(
+          zod.enum([
+            "meta_ig_feed_square",
+            "meta_ig_feed_portrait",
+            "meta_ig_carousel",
+            "meta_ig_reel",
+            "meta_ig_story",
+            "meta_fb_feed",
+            "meta_fb_carousel",
+            "meta_fb_sponsored",
+            "meta_fb_right_column",
+            "meta_fb_reel",
+            "meta_fb_story",
+            "google_rda_landscape",
+            "google_rda_square",
+            "google_banner_300x250",
+            "google_banner_728x90",
+            "google_banner_160x600",
+            "yt_shorts",
+            "yt_instream",
+            "yt_infeed",
+            "li_feed",
+            "li_carousel",
+            "li_sponsored",
+          ]),
+        )
+        .max(getCreativeStudioDeliverableResponseDeliverableOnePlacementsMax)
+        .optional(),
+      adHeadline: zod
+        .string()
+        .max(getCreativeStudioDeliverableResponseDeliverableOneAdHeadlineMax)
+        .nullish(),
+      adCta: zod
+        .union([
+          zod.literal("LEARN_MORE"),
+          zod.literal("SHOP_NOW"),
+          zod.literal("SIGN_UP"),
+          zod.literal("DOWNLOAD"),
+          zod.literal("GET_QUOTE"),
+          zod.literal("CONTACT_US"),
+          zod.literal("BOOK_NOW"),
+          zod.literal("APPLY_NOW"),
+          zod.literal("SUBSCRIBE"),
+          zod.literal("WATCH_MORE"),
+          zod.literal("SEND_MESSAGE"),
+          zod.literal("INSTALL_NOW"),
+          zod.literal("VISIT_SITE"),
+          zod.literal("GET_OFFER"),
+          zod.literal("ORDER_NOW"),
+          zod.literal(null),
+        ])
+        .nullish(),
+      destinationUrl: zod
+        .string()
+        .max(
+          getCreativeStudioDeliverableResponseDeliverableOneDestinationUrlMax,
+        )
+        .nullish(),
+      displayUrl: zod
+        .string()
+        .max(getCreativeStudioDeliverableResponseDeliverableOneDisplayUrlMax)
+        .nullish(),
       platforms: zod
         .array(
-          zod.enum(["Instagram", "Facebook", "LinkedIn", "YouTube Shorts"]),
+          zod.enum([
+            "Instagram",
+            "Facebook",
+            "Google Display",
+            "YouTube",
+            "YouTube Shorts",
+            "LinkedIn",
+            "X",
+            "Pinterest",
+            "Snapchat",
+            "Threads",
+            "TikTok",
+          ]),
         )
         .optional(),
       productionDueDate: zod.string().nullish(),
@@ -725,9 +1067,41 @@ export const GetCreativeStudioDeliverableResponse = zod.object({
           zod.object({
             id: zod.string(),
             phase: zod.enum(["reference", "final"]),
-            kind: zod.enum(["thumbnail", "main", "video", "copy", "file"]),
+            kind: zod.enum([
+              "thumbnail",
+              "main",
+              "video",
+              "copy",
+              "file",
+              "image",
+              "slide",
+              "cover",
+              "profile_photo",
+              "document",
+            ]),
+            source: zod.enum(["link", "upload"]).optional(),
             label: zod.string(),
-            url: zod.string(),
+            url: zod.string().nullish(),
+            previewUrl: zod.string().nullish(),
+            fileName: zod.string().nullish(),
+            mimeType: zod.string().nullish(),
+            mediaKind: zod
+              .union([
+                zod.literal("image"),
+                zod.literal("video"),
+                zod.literal("pdf"),
+                zod.literal(null),
+              ])
+              .nullish(),
+            sizeBytes: zod.number().nullish(),
+            slideOrder: zod.number().nullish(),
+            altText: zod.string().optional(),
+            slideNote: zod
+              .string()
+              .optional()
+              .describe(
+                "Internal staff-only note; stripped from external client projections and approval snapshots.",
+              ),
             revision: zod.number(),
             updatedAt: zod.number().optional(),
             updatedBy: zod.string().optional(),
@@ -766,13 +1140,27 @@ export const updateCreativeStudioDeliverableBodyOneBriefMax = 10000;
 
 export const updateCreativeStudioDeliverableBodyOneCaptionMax = 10000;
 
+export const updateCreativeStudioDeliverableBodyOneDescriptionMax = 5000;
+
+export const updateCreativeStudioDeliverableBodyOneHashtagsMax = 30;
+
+export const updateCreativeStudioDeliverableBodyOnePlacementsMax = 20;
+
+export const updateCreativeStudioDeliverableBodyOneAdHeadlineMax = 200;
+
+export const updateCreativeStudioDeliverableBodyOneDestinationUrlMax = 2048;
+
+export const updateCreativeStudioDeliverableBodyOneDisplayUrlMax = 200;
+
 export const UpdateCreativeStudioDeliverableBody = zod
   .object({
     title: zod
       .string()
       .max(updateCreativeStudioDeliverableBodyOneTitleMax)
       .optional(),
-    type: zod.enum(["Post", "Reel", "Story"]).optional(),
+    type: zod
+      .enum(["Post", "Carousel", "Reel", "Story", "Video", "Document"])
+      .optional(),
     ownerId: zod.string().optional(),
     brief: zod
       .string()
@@ -782,8 +1170,94 @@ export const UpdateCreativeStudioDeliverableBody = zod
       .string()
       .max(updateCreativeStudioDeliverableBodyOneCaptionMax)
       .optional(),
+    description: zod
+      .string()
+      .max(updateCreativeStudioDeliverableBodyOneDescriptionMax)
+      .optional(),
+    hashtags: zod
+      .array(zod.string())
+      .max(updateCreativeStudioDeliverableBodyOneHashtagsMax)
+      .optional(),
+    previewSpecId: zod.string().nullish(),
+    profileHandle: zod.string().nullish(),
+    profileName: zod.string().nullish(),
+    placements: zod
+      .array(
+        zod.enum([
+          "meta_ig_feed_square",
+          "meta_ig_feed_portrait",
+          "meta_ig_carousel",
+          "meta_ig_reel",
+          "meta_ig_story",
+          "meta_fb_feed",
+          "meta_fb_carousel",
+          "meta_fb_sponsored",
+          "meta_fb_right_column",
+          "meta_fb_reel",
+          "meta_fb_story",
+          "google_rda_landscape",
+          "google_rda_square",
+          "google_banner_300x250",
+          "google_banner_728x90",
+          "google_banner_160x600",
+          "yt_shorts",
+          "yt_instream",
+          "yt_infeed",
+          "li_feed",
+          "li_carousel",
+          "li_sponsored",
+        ]),
+      )
+      .max(updateCreativeStudioDeliverableBodyOnePlacementsMax)
+      .optional(),
+    adHeadline: zod
+      .string()
+      .max(updateCreativeStudioDeliverableBodyOneAdHeadlineMax)
+      .nullish(),
+    adCta: zod
+      .union([
+        zod.literal("LEARN_MORE"),
+        zod.literal("SHOP_NOW"),
+        zod.literal("SIGN_UP"),
+        zod.literal("DOWNLOAD"),
+        zod.literal("GET_QUOTE"),
+        zod.literal("CONTACT_US"),
+        zod.literal("BOOK_NOW"),
+        zod.literal("APPLY_NOW"),
+        zod.literal("SUBSCRIBE"),
+        zod.literal("WATCH_MORE"),
+        zod.literal("SEND_MESSAGE"),
+        zod.literal("INSTALL_NOW"),
+        zod.literal("VISIT_SITE"),
+        zod.literal("GET_OFFER"),
+        zod.literal("ORDER_NOW"),
+        zod.literal(null),
+      ])
+      .nullish(),
+    destinationUrl: zod
+      .string()
+      .max(updateCreativeStudioDeliverableBodyOneDestinationUrlMax)
+      .nullish(),
+    displayUrl: zod
+      .string()
+      .max(updateCreativeStudioDeliverableBodyOneDisplayUrlMax)
+      .nullish(),
     platforms: zod
-      .array(zod.enum(["Instagram", "Facebook", "LinkedIn", "YouTube Shorts"]))
+      .array(
+        zod.enum([
+          "Instagram",
+          "Facebook",
+          "Google Display",
+          "YouTube",
+          "YouTube Shorts",
+          "LinkedIn",
+          "X",
+          "Pinterest",
+          "Snapchat",
+          "Threads",
+          "TikTok",
+        ]),
+      )
       .optional(),
     productionDueDate: zod.string().nullish(),
     plannedAt: zod.string().nullish(),
@@ -802,6 +1276,18 @@ export const updateCreativeStudioDeliverableResponseDeliverableOneBriefMax = 100
 
 export const updateCreativeStudioDeliverableResponseDeliverableOneCaptionMax = 10000;
 
+export const updateCreativeStudioDeliverableResponseDeliverableOneDescriptionMax = 5000;
+
+export const updateCreativeStudioDeliverableResponseDeliverableOneHashtagsMax = 30;
+
+export const updateCreativeStudioDeliverableResponseDeliverableOnePlacementsMax = 20;
+
+export const updateCreativeStudioDeliverableResponseDeliverableOneAdHeadlineMax = 200;
+
+export const updateCreativeStudioDeliverableResponseDeliverableOneDestinationUrlMax = 2048;
+
+export const updateCreativeStudioDeliverableResponseDeliverableOneDisplayUrlMax = 200;
+
 export const UpdateCreativeStudioDeliverableResponse = zod.object({
   emailError: zod.string().optional(),
   deliverable: zod
@@ -810,7 +1296,9 @@ export const UpdateCreativeStudioDeliverableResponse = zod.object({
         .string()
         .max(updateCreativeStudioDeliverableResponseDeliverableOneTitleMax)
         .optional(),
-      type: zod.enum(["Post", "Reel", "Story"]).optional(),
+      type: zod
+        .enum(["Post", "Carousel", "Reel", "Story", "Video", "Document"])
+        .optional(),
       ownerId: zod.string().optional(),
       brief: zod
         .string()
@@ -820,9 +1308,97 @@ export const UpdateCreativeStudioDeliverableResponse = zod.object({
         .string()
         .max(updateCreativeStudioDeliverableResponseDeliverableOneCaptionMax)
         .optional(),
+      description: zod
+        .string()
+        .max(
+          updateCreativeStudioDeliverableResponseDeliverableOneDescriptionMax,
+        )
+        .optional(),
+      hashtags: zod
+        .array(zod.string())
+        .max(updateCreativeStudioDeliverableResponseDeliverableOneHashtagsMax)
+        .optional(),
+      previewSpecId: zod.string().nullish(),
+      profileHandle: zod.string().nullish(),
+      profileName: zod.string().nullish(),
+      placements: zod
+        .array(
+          zod.enum([
+            "meta_ig_feed_square",
+            "meta_ig_feed_portrait",
+            "meta_ig_carousel",
+            "meta_ig_reel",
+            "meta_ig_story",
+            "meta_fb_feed",
+            "meta_fb_carousel",
+            "meta_fb_sponsored",
+            "meta_fb_right_column",
+            "meta_fb_reel",
+            "meta_fb_story",
+            "google_rda_landscape",
+            "google_rda_square",
+            "google_banner_300x250",
+            "google_banner_728x90",
+            "google_banner_160x600",
+            "yt_shorts",
+            "yt_instream",
+            "yt_infeed",
+            "li_feed",
+            "li_carousel",
+            "li_sponsored",
+          ]),
+        )
+        .max(updateCreativeStudioDeliverableResponseDeliverableOnePlacementsMax)
+        .optional(),
+      adHeadline: zod
+        .string()
+        .max(updateCreativeStudioDeliverableResponseDeliverableOneAdHeadlineMax)
+        .nullish(),
+      adCta: zod
+        .union([
+          zod.literal("LEARN_MORE"),
+          zod.literal("SHOP_NOW"),
+          zod.literal("SIGN_UP"),
+          zod.literal("DOWNLOAD"),
+          zod.literal("GET_QUOTE"),
+          zod.literal("CONTACT_US"),
+          zod.literal("BOOK_NOW"),
+          zod.literal("APPLY_NOW"),
+          zod.literal("SUBSCRIBE"),
+          zod.literal("WATCH_MORE"),
+          zod.literal("SEND_MESSAGE"),
+          zod.literal("INSTALL_NOW"),
+          zod.literal("VISIT_SITE"),
+          zod.literal("GET_OFFER"),
+          zod.literal("ORDER_NOW"),
+          zod.literal(null),
+        ])
+        .nullish(),
+      destinationUrl: zod
+        .string()
+        .max(
+          updateCreativeStudioDeliverableResponseDeliverableOneDestinationUrlMax,
+        )
+        .nullish(),
+      displayUrl: zod
+        .string()
+        .max(updateCreativeStudioDeliverableResponseDeliverableOneDisplayUrlMax)
+        .nullish(),
       platforms: zod
         .array(
-          zod.enum(["Instagram", "Facebook", "LinkedIn", "YouTube Shorts"]),
+          zod.enum([
+            "Instagram",
+            "Facebook",
+            "Google Display",
+            "YouTube",
+            "YouTube Shorts",
+            "LinkedIn",
+            "X",
+            "Pinterest",
+            "Snapchat",
+            "Threads",
+            "TikTok",
+          ]),
         )
         .optional(),
       productionDueDate: zod.string().nullish(),
@@ -857,9 +1433,41 @@ export const UpdateCreativeStudioDeliverableResponse = zod.object({
           zod.object({
             id: zod.string(),
             phase: zod.enum(["reference", "final"]),
-            kind: zod.enum(["thumbnail", "main", "video", "copy", "file"]),
+            kind: zod.enum([
+              "thumbnail",
+              "main",
+              "video",
+              "copy",
+              "file",
+              "image",
+              "slide",
+              "cover",
+              "profile_photo",
+              "document",
+            ]),
+            source: zod.enum(["link", "upload"]).optional(),
             label: zod.string(),
-            url: zod.string(),
+            url: zod.string().nullish(),
+            previewUrl: zod.string().nullish(),
+            fileName: zod.string().nullish(),
+            mimeType: zod.string().nullish(),
+            mediaKind: zod
+              .union([
+                zod.literal("image"),
+                zod.literal("video"),
+                zod.literal("pdf"),
+                zod.literal(null),
+              ])
+              .nullish(),
+            sizeBytes: zod.number().nullish(),
+            slideOrder: zod.number().nullish(),
+            altText: zod.string().optional(),
+            slideNote: zod
+              .string()
+              .optional()
+              .describe(
+                "Internal staff-only note; stripped from external client projections and approval snapshots.",
+              ),
             revision: zod.number(),
             updatedAt: zod.number().optional(),
             updatedBy: zod.string().optional(),
@@ -919,6 +1527,18 @@ export const actOnCreativeStudioDeliverableResponseDeliverableOneBriefMax = 1000
 
 export const actOnCreativeStudioDeliverableResponseDeliverableOneCaptionMax = 10000;
 
+export const actOnCreativeStudioDeliverableResponseDeliverableOneDescriptionMax = 5000;
+
+export const actOnCreativeStudioDeliverableResponseDeliverableOneHashtagsMax = 30;
+
+export const actOnCreativeStudioDeliverableResponseDeliverableOnePlacementsMax = 20;
+
+export const actOnCreativeStudioDeliverableResponseDeliverableOneAdHeadlineMax = 200;
+
+export const actOnCreativeStudioDeliverableResponseDeliverableOneDestinationUrlMax = 2048;
+
+export const actOnCreativeStudioDeliverableResponseDeliverableOneDisplayUrlMax = 200;
+
 export const ActOnCreativeStudioDeliverableResponse = zod.object({
   emailError: zod.string().optional(),
   deliverable: zod
@@ -927,7 +1547,9 @@ export const ActOnCreativeStudioDeliverableResponse = zod.object({
         .string()
         .max(actOnCreativeStudioDeliverableResponseDeliverableOneTitleMax)
         .optional(),
-      type: zod.enum(["Post", "Reel", "Story"]).optional(),
+      type: zod
+        .enum(["Post", "Carousel", "Reel", "Story", "Video", "Document"])
+        .optional(),
       ownerId: zod.string().optional(),
       brief: zod
         .string()
@@ -937,9 +1559,95 @@ export const ActOnCreativeStudioDeliverableResponse = zod.object({
         .string()
         .max(actOnCreativeStudioDeliverableResponseDeliverableOneCaptionMax)
         .optional(),
+      description: zod
+        .string()
+        .max(actOnCreativeStudioDeliverableResponseDeliverableOneDescriptionMax)
+        .optional(),
+      hashtags: zod
+        .array(zod.string())
+        .max(actOnCreativeStudioDeliverableResponseDeliverableOneHashtagsMax)
+        .optional(),
+      previewSpecId: zod.string().nullish(),
+      profileHandle: zod.string().nullish(),
+      profileName: zod.string().nullish(),
+      placements: zod
+        .array(
+          zod.enum([
+            "meta_ig_feed_square",
+            "meta_ig_feed_portrait",
+            "meta_ig_carousel",
+            "meta_ig_reel",
+            "meta_ig_story",
+            "meta_fb_feed",
+            "meta_fb_carousel",
+            "meta_fb_sponsored",
+            "meta_fb_right_column",
+            "meta_fb_reel",
+            "meta_fb_story",
+            "google_rda_landscape",
+            "google_rda_square",
+            "google_banner_300x250",
+            "google_banner_728x90",
+            "google_banner_160x600",
+            "yt_shorts",
+            "yt_instream",
+            "yt_infeed",
+            "li_feed",
+            "li_carousel",
+            "li_sponsored",
+          ]),
+        )
+        .max(actOnCreativeStudioDeliverableResponseDeliverableOnePlacementsMax)
+        .optional(),
+      adHeadline: zod
+        .string()
+        .max(actOnCreativeStudioDeliverableResponseDeliverableOneAdHeadlineMax)
+        .nullish(),
+      adCta: zod
+        .union([
+          zod.literal("LEARN_MORE"),
+          zod.literal("SHOP_NOW"),
+          zod.literal("SIGN_UP"),
+          zod.literal("DOWNLOAD"),
+          zod.literal("GET_QUOTE"),
+          zod.literal("CONTACT_US"),
+          zod.literal("BOOK_NOW"),
+          zod.literal("APPLY_NOW"),
+          zod.literal("SUBSCRIBE"),
+          zod.literal("WATCH_MORE"),
+          zod.literal("SEND_MESSAGE"),
+          zod.literal("INSTALL_NOW"),
+          zod.literal("VISIT_SITE"),
+          zod.literal("GET_OFFER"),
+          zod.literal("ORDER_NOW"),
+          zod.literal(null),
+        ])
+        .nullish(),
+      destinationUrl: zod
+        .string()
+        .max(
+          actOnCreativeStudioDeliverableResponseDeliverableOneDestinationUrlMax,
+        )
+        .nullish(),
+      displayUrl: zod
+        .string()
+        .max(actOnCreativeStudioDeliverableResponseDeliverableOneDisplayUrlMax)
+        .nullish(),
       platforms: zod
         .array(
-          zod.enum(["Instagram", "Facebook", "LinkedIn", "YouTube Shorts"]),
+          zod.enum([
+            "Instagram",
+            "Facebook",
+            "Google Display",
+            "YouTube",
+            "YouTube Shorts",
+            "LinkedIn",
+            "X",
+            "Pinterest",
+            "Snapchat",
+            "Threads",
+            "TikTok",
+          ]),
         )
         .optional(),
       productionDueDate: zod.string().nullish(),
@@ -974,9 +1682,41 @@ export const ActOnCreativeStudioDeliverableResponse = zod.object({
           zod.object({
             id: zod.string(),
             phase: zod.enum(["reference", "final"]),
-            kind: zod.enum(["thumbnail", "main", "video", "copy", "file"]),
+            kind: zod.enum([
+              "thumbnail",
+              "main",
+              "video",
+              "copy",
+              "file",
+              "image",
+              "slide",
+              "cover",
+              "profile_photo",
+              "document",
+            ]),
+            source: zod.enum(["link", "upload"]).optional(),
             label: zod.string(),
-            url: zod.string(),
+            url: zod.string().nullish(),
+            previewUrl: zod.string().nullish(),
+            fileName: zod.string().nullish(),
+            mimeType: zod.string().nullish(),
+            mediaKind: zod
+              .union([
+                zod.literal("image"),
+                zod.literal("video"),
+                zod.literal("pdf"),
+                zod.literal(null),
+              ])
+              .nullish(),
+            sizeBytes: zod.number().nullish(),
+            slideOrder: zod.number().nullish(),
+            altText: zod.string().optional(),
+            slideNote: zod
+              .string()
+              .optional()
+              .describe(
+                "Internal staff-only note; stripped from external client projections and approval snapshots.",
+              ),
             revision: zod.number(),
             updatedAt: zod.number().optional(),
             updatedBy: zod.string().optional(),
@@ -1009,13 +1749,51 @@ export const SaveCreativeStudioAssetParams = zod.object({
   id: zod.coerce.string().regex(saveCreativeStudioAssetPathIdRegExp),
 });
 
+export const saveCreativeStudioAssetBodyPreviewUrlMax = 2048;
+
+export const saveCreativeStudioAssetBodySlideOrderMax = 20;
+
+export const saveCreativeStudioAssetBodyAltTextMax = 1000;
+
+export const saveCreativeStudioAssetBodySlideNoteMax = 2000;
+
 export const SaveCreativeStudioAssetBody = zod.object({
   revision: zod.number(),
   assetId: zod.string().optional(),
   phase: zod.enum(["reference", "final"]),
-  kind: zod.enum(["thumbnail", "main", "video", "copy", "file"]),
+  kind: zod.enum([
+    "thumbnail",
+    "main",
+    "video",
+    "copy",
+    "file",
+    "image",
+    "slide",
+    "cover",
+    "profile_photo",
+    "document",
+  ]),
   label: zod.string(),
   url: zod.string(),
+  previewUrl: zod
+    .string()
+    .max(saveCreativeStudioAssetBodyPreviewUrlMax)
+    .nullish()
+    .describe(
+      "Optional browser-accessible HTTPS preview URL supplied separately from the original source link.",
+    ),
+  slideOrder: zod
+    .number()
+    .min(1)
+    .max(saveCreativeStudioAssetBodySlideOrderMax)
+    .optional(),
+  altText: zod.string().max(saveCreativeStudioAssetBodyAltTextMax).optional(),
+  slideNote: zod
+    .string()
+    .max(saveCreativeStudioAssetBodySlideNoteMax)
+    .optional(),
+  width: zod.number().optional(),
+  height: zod.number().optional(),
 });
 
 export const saveCreativeStudioAssetResponseDeliverableOneTitleMax = 240;
@@ -1023,6 +1801,18 @@ export const saveCreativeStudioAssetResponseDeliverableOneTitleMax = 240;
 export const saveCreativeStudioAssetResponseDeliverableOneBriefMax = 10000;
 
 export const saveCreativeStudioAssetResponseDeliverableOneCaptionMax = 10000;
+
+export const saveCreativeStudioAssetResponseDeliverableOneDescriptionMax = 5000;
+
+export const saveCreativeStudioAssetResponseDeliverableOneHashtagsMax = 30;
+
+export const saveCreativeStudioAssetResponseDeliverableOnePlacementsMax = 20;
+
+export const saveCreativeStudioAssetResponseDeliverableOneAdHeadlineMax = 200;
+
+export const saveCreativeStudioAssetResponseDeliverableOneDestinationUrlMax = 2048;
+
+export const saveCreativeStudioAssetResponseDeliverableOneDisplayUrlMax = 200;
 
 export const SaveCreativeStudioAssetResponse = zod.object({
   emailError: zod.string().optional(),
@@ -1032,7 +1822,9 @@ export const SaveCreativeStudioAssetResponse = zod.object({
         .string()
         .max(saveCreativeStudioAssetResponseDeliverableOneTitleMax)
         .optional(),
-      type: zod.enum(["Post", "Reel", "Story"]).optional(),
+      type: zod
+        .enum(["Post", "Carousel", "Reel", "Story", "Video", "Document"])
+        .optional(),
       ownerId: zod.string().optional(),
       brief: zod
         .string()
@@ -1042,9 +1834,93 @@ export const SaveCreativeStudioAssetResponse = zod.object({
         .string()
         .max(saveCreativeStudioAssetResponseDeliverableOneCaptionMax)
         .optional(),
+      description: zod
+        .string()
+        .max(saveCreativeStudioAssetResponseDeliverableOneDescriptionMax)
+        .optional(),
+      hashtags: zod
+        .array(zod.string())
+        .max(saveCreativeStudioAssetResponseDeliverableOneHashtagsMax)
+        .optional(),
+      previewSpecId: zod.string().nullish(),
+      profileHandle: zod.string().nullish(),
+      profileName: zod.string().nullish(),
+      placements: zod
+        .array(
+          zod.enum([
+            "meta_ig_feed_square",
+            "meta_ig_feed_portrait",
+            "meta_ig_carousel",
+            "meta_ig_reel",
+            "meta_ig_story",
+            "meta_fb_feed",
+            "meta_fb_carousel",
+            "meta_fb_sponsored",
+            "meta_fb_right_column",
+            "meta_fb_reel",
+            "meta_fb_story",
+            "google_rda_landscape",
+            "google_rda_square",
+            "google_banner_300x250",
+            "google_banner_728x90",
+            "google_banner_160x600",
+            "yt_shorts",
+            "yt_instream",
+            "yt_infeed",
+            "li_feed",
+            "li_carousel",
+            "li_sponsored",
+          ]),
+        )
+        .max(saveCreativeStudioAssetResponseDeliverableOnePlacementsMax)
+        .optional(),
+      adHeadline: zod
+        .string()
+        .max(saveCreativeStudioAssetResponseDeliverableOneAdHeadlineMax)
+        .nullish(),
+      adCta: zod
+        .union([
+          zod.literal("LEARN_MORE"),
+          zod.literal("SHOP_NOW"),
+          zod.literal("SIGN_UP"),
+          zod.literal("DOWNLOAD"),
+          zod.literal("GET_QUOTE"),
+          zod.literal("CONTACT_US"),
+          zod.literal("BOOK_NOW"),
+          zod.literal("APPLY_NOW"),
+          zod.literal("SUBSCRIBE"),
+          zod.literal("WATCH_MORE"),
+          zod.literal("SEND_MESSAGE"),
+          zod.literal("INSTALL_NOW"),
+          zod.literal("VISIT_SITE"),
+          zod.literal("GET_OFFER"),
+          zod.literal("ORDER_NOW"),
+          zod.literal(null),
+        ])
+        .nullish(),
+      destinationUrl: zod
+        .string()
+        .max(saveCreativeStudioAssetResponseDeliverableOneDestinationUrlMax)
+        .nullish(),
+      displayUrl: zod
+        .string()
+        .max(saveCreativeStudioAssetResponseDeliverableOneDisplayUrlMax)
+        .nullish(),
       platforms: zod
         .array(
-          zod.enum(["Instagram", "Facebook", "LinkedIn", "YouTube Shorts"]),
+          zod.enum([
+            "Instagram",
+            "Facebook",
+            "Google Display",
+            "YouTube",
+            "YouTube Shorts",
+            "LinkedIn",
+            "X",
+            "Pinterest",
+            "Snapchat",
+            "Threads",
+            "TikTok",
+          ]),
         )
         .optional(),
       productionDueDate: zod.string().nullish(),
@@ -1079,9 +1955,41 @@ export const SaveCreativeStudioAssetResponse = zod.object({
           zod.object({
             id: zod.string(),
             phase: zod.enum(["reference", "final"]),
-            kind: zod.enum(["thumbnail", "main", "video", "copy", "file"]),
+            kind: zod.enum([
+              "thumbnail",
+              "main",
+              "video",
+              "copy",
+              "file",
+              "image",
+              "slide",
+              "cover",
+              "profile_photo",
+              "document",
+            ]),
+            source: zod.enum(["link", "upload"]).optional(),
             label: zod.string(),
-            url: zod.string(),
+            url: zod.string().nullish(),
+            previewUrl: zod.string().nullish(),
+            fileName: zod.string().nullish(),
+            mimeType: zod.string().nullish(),
+            mediaKind: zod
+              .union([
+                zod.literal("image"),
+                zod.literal("video"),
+                zod.literal("pdf"),
+                zod.literal(null),
+              ])
+              .nullish(),
+            sizeBytes: zod.number().nullish(),
+            slideOrder: zod.number().nullish(),
+            altText: zod.string().optional(),
+            slideNote: zod
+              .string()
+              .optional()
+              .describe(
+                "Internal staff-only note; stripped from external client projections and approval snapshots.",
+              ),
             revision: zod.number(),
             updatedAt: zod.number().optional(),
             updatedBy: zod.string().optional(),
@@ -1098,6 +2006,340 @@ export const SaveCreativeStudioAssetResponse = zod.object({
         updatedAt: zod.number(),
       }),
     ),
+});
+
+/**
+ * @summary Upload a multi-format creative file (PNG, JPG, MP4, WebM, PDF) directly onto a deliverable phase
+ */
+export const uploadCreativeStudioDeliverableAssetPathClientIdRegExp =
+  new RegExp("^[A-Za-z0-9_-]{1,128}$");
+export const uploadCreativeStudioDeliverableAssetPathIdRegExp = new RegExp(
+  "^[A-Za-z0-9_-]{1,128}$",
+);
+
+export const UploadCreativeStudioDeliverableAssetParams = zod.object({
+  clientId: zod.coerce
+    .string()
+    .regex(uploadCreativeStudioDeliverableAssetPathClientIdRegExp),
+  id: zod.coerce
+    .string()
+    .regex(uploadCreativeStudioDeliverableAssetPathIdRegExp),
+});
+
+export const uploadCreativeStudioDeliverableAssetBodySlideOrderMax = 20;
+
+export const UploadCreativeStudioDeliverableAssetBody = zod.object({
+  revision: zod.number(),
+  phase: zod.enum(["reference", "final"]),
+  kind: zod
+    .enum([
+      "thumbnail",
+      "main",
+      "video",
+      "copy",
+      "file",
+      "image",
+      "slide",
+      "cover",
+      "profile_photo",
+      "document",
+    ])
+    .optional(),
+  label: zod.string().optional(),
+  assetId: zod.string().optional(),
+  slideOrder: zod
+    .number()
+    .min(1)
+    .max(uploadCreativeStudioDeliverableAssetBodySlideOrderMax)
+    .optional(),
+  altText: zod.string().optional(),
+  slideNote: zod.string().optional(),
+  file: zod.instanceof(File),
+});
+
+/**
+ * @summary Reorder carousel slides and update per-slide alt text or internal slide notes
+ */
+export const reorderCreativeStudioDeliverableAssetsPathClientIdRegExp =
+  new RegExp("^[A-Za-z0-9_-]{1,128}$");
+export const reorderCreativeStudioDeliverableAssetsPathIdRegExp = new RegExp(
+  "^[A-Za-z0-9_-]{1,128}$",
+);
+
+export const ReorderCreativeStudioDeliverableAssetsParams = zod.object({
+  clientId: zod.coerce
+    .string()
+    .regex(reorderCreativeStudioDeliverableAssetsPathClientIdRegExp),
+  id: zod.coerce
+    .string()
+    .regex(reorderCreativeStudioDeliverableAssetsPathIdRegExp),
+});
+
+export const reorderCreativeStudioDeliverableAssetsBodySlidesMax = 20;
+
+export const ReorderCreativeStudioDeliverableAssetsBody = zod.object({
+  revision: zod.number(),
+  phase: zod.enum(["reference", "final"]),
+  slides: zod
+    .array(
+      zod.object({
+        assetId: zod.string(),
+        slideOrder: zod.number(),
+        altText: zod.string().optional(),
+        slideNote: zod.string().optional(),
+        label: zod.string().optional(),
+      }),
+    )
+    .max(reorderCreativeStudioDeliverableAssetsBodySlidesMax),
+});
+
+export const reorderCreativeStudioDeliverableAssetsResponseDeliverableOneTitleMax = 240;
+
+export const reorderCreativeStudioDeliverableAssetsResponseDeliverableOneBriefMax = 10000;
+
+export const reorderCreativeStudioDeliverableAssetsResponseDeliverableOneCaptionMax = 10000;
+
+export const reorderCreativeStudioDeliverableAssetsResponseDeliverableOneDescriptionMax = 5000;
+
+export const reorderCreativeStudioDeliverableAssetsResponseDeliverableOneHashtagsMax = 30;
+
+export const reorderCreativeStudioDeliverableAssetsResponseDeliverableOnePlacementsMax = 20;
+
+export const reorderCreativeStudioDeliverableAssetsResponseDeliverableOneAdHeadlineMax = 200;
+
+export const reorderCreativeStudioDeliverableAssetsResponseDeliverableOneDestinationUrlMax = 2048;
+
+export const reorderCreativeStudioDeliverableAssetsResponseDeliverableOneDisplayUrlMax = 200;
+
+export const ReorderCreativeStudioDeliverableAssetsResponse = zod.object({
+  emailError: zod.string().optional(),
+  deliverable: zod
+    .object({
+      title: zod
+        .string()
+        .max(
+          reorderCreativeStudioDeliverableAssetsResponseDeliverableOneTitleMax,
+        )
+        .optional(),
+      type: zod
+        .enum(["Post", "Carousel", "Reel", "Story", "Video", "Document"])
+        .optional(),
+      ownerId: zod.string().optional(),
+      brief: zod
+        .string()
+        .max(
+          reorderCreativeStudioDeliverableAssetsResponseDeliverableOneBriefMax,
+        )
+        .optional(),
+      caption: zod
+        .string()
+        .max(
+          reorderCreativeStudioDeliverableAssetsResponseDeliverableOneCaptionMax,
+        )
+        .optional(),
+      description: zod
+        .string()
+        .max(
+          reorderCreativeStudioDeliverableAssetsResponseDeliverableOneDescriptionMax,
+        )
+        .optional(),
+      hashtags: zod
+        .array(zod.string())
+        .max(
+          reorderCreativeStudioDeliverableAssetsResponseDeliverableOneHashtagsMax,
+        )
+        .optional(),
+      previewSpecId: zod.string().nullish(),
+      profileHandle: zod.string().nullish(),
+      profileName: zod.string().nullish(),
+      placements: zod
+        .array(
+          zod.enum([
+            "meta_ig_feed_square",
+            "meta_ig_feed_portrait",
+            "meta_ig_carousel",
+            "meta_ig_reel",
+            "meta_ig_story",
+            "meta_fb_feed",
+            "meta_fb_carousel",
+            "meta_fb_sponsored",
+            "meta_fb_right_column",
+            "meta_fb_reel",
+            "meta_fb_story",
+            "google_rda_landscape",
+            "google_rda_square",
+            "google_banner_300x250",
+            "google_banner_728x90",
+            "google_banner_160x600",
+            "yt_shorts",
+            "yt_instream",
+            "yt_infeed",
+            "li_feed",
+            "li_carousel",
+            "li_sponsored",
+          ]),
+        )
+        .max(
+          reorderCreativeStudioDeliverableAssetsResponseDeliverableOnePlacementsMax,
+        )
+        .optional(),
+      adHeadline: zod
+        .string()
+        .max(
+          reorderCreativeStudioDeliverableAssetsResponseDeliverableOneAdHeadlineMax,
+        )
+        .nullish(),
+      adCta: zod
+        .union([
+          zod.literal("LEARN_MORE"),
+          zod.literal("SHOP_NOW"),
+          zod.literal("SIGN_UP"),
+          zod.literal("DOWNLOAD"),
+          zod.literal("GET_QUOTE"),
+          zod.literal("CONTACT_US"),
+          zod.literal("BOOK_NOW"),
+          zod.literal("APPLY_NOW"),
+          zod.literal("SUBSCRIBE"),
+          zod.literal("WATCH_MORE"),
+          zod.literal("SEND_MESSAGE"),
+          zod.literal("INSTALL_NOW"),
+          zod.literal("VISIT_SITE"),
+          zod.literal("GET_OFFER"),
+          zod.literal("ORDER_NOW"),
+          zod.literal(null),
+        ])
+        .nullish(),
+      destinationUrl: zod
+        .string()
+        .max(
+          reorderCreativeStudioDeliverableAssetsResponseDeliverableOneDestinationUrlMax,
+        )
+        .nullish(),
+      displayUrl: zod
+        .string()
+        .max(
+          reorderCreativeStudioDeliverableAssetsResponseDeliverableOneDisplayUrlMax,
+        )
+        .nullish(),
+      platforms: zod
+        .array(
+          zod.enum([
+            "Instagram",
+            "Facebook",
+            "Google Display",
+            "YouTube",
+            "YouTube Shorts",
+            "LinkedIn",
+            "X",
+            "Pinterest",
+            "Snapchat",
+            "Threads",
+            "TikTok",
+          ]),
+        )
+        .optional(),
+      productionDueDate: zod.string().nullish(),
+      plannedAt: zod.string().nullish(),
+      timezone: zod.string().optional(),
+      campaignId: zod.string().nullish(),
+    })
+    .and(
+      zod.object({
+        id: zod.string(),
+        clientId: zod.string(),
+        revision: zod.number(),
+        stage: zod.enum([
+          "internal_draft",
+          "awaiting_reference",
+          "reference_changes",
+          "in_production",
+          "awaiting_final",
+          "final_changes",
+          "final_approved",
+        ]),
+        shared: zod.boolean(),
+        archived: zod.boolean(),
+        scheduled: zod
+          .object({
+            at: zod.number().optional(),
+            actor: zod.string().optional(),
+            link: zod.string().nullish(),
+          })
+          .nullable(),
+        assets: zod.array(
+          zod.object({
+            id: zod.string(),
+            phase: zod.enum(["reference", "final"]),
+            kind: zod.enum([
+              "thumbnail",
+              "main",
+              "video",
+              "copy",
+              "file",
+              "image",
+              "slide",
+              "cover",
+              "profile_photo",
+              "document",
+            ]),
+            source: zod.enum(["link", "upload"]).optional(),
+            label: zod.string(),
+            url: zod.string().nullish(),
+            previewUrl: zod.string().nullish(),
+            fileName: zod.string().nullish(),
+            mimeType: zod.string().nullish(),
+            mediaKind: zod
+              .union([
+                zod.literal("image"),
+                zod.literal("video"),
+                zod.literal("pdf"),
+                zod.literal(null),
+              ])
+              .nullish(),
+            sizeBytes: zod.number().nullish(),
+            slideOrder: zod.number().nullish(),
+            altText: zod.string().optional(),
+            slideNote: zod
+              .string()
+              .optional()
+              .describe(
+                "Internal staff-only note; stripped from external client projections and approval snapshots.",
+              ),
+            revision: zod.number(),
+            updatedAt: zod.number().optional(),
+            updatedBy: zod.string().optional(),
+            history: zod
+              .array(zod.record(zod.string(), zod.unknown()))
+              .optional(),
+          }),
+        ),
+        approvals: zod.record(
+          zod.string(),
+          zod.record(zod.string(), zod.unknown()),
+        ),
+        createdAt: zod.number(),
+        updatedAt: zod.number(),
+      }),
+    ),
+});
+
+/**
+ * @summary Stream an uploaded deliverable creative file to authorized staff or assigned external clients
+ */
+export const streamCreativeStudioDeliverableAssetPathClientIdRegExp =
+  new RegExp("^[A-Za-z0-9_-]{1,128}$");
+export const streamCreativeStudioDeliverableAssetPathIdRegExp = new RegExp(
+  "^[A-Za-z0-9_-]{1,128}$",
+);
+
+export const StreamCreativeStudioDeliverableAssetParams = zod.object({
+  clientId: zod.coerce
+    .string()
+    .regex(streamCreativeStudioDeliverableAssetPathClientIdRegExp),
+  id: zod.coerce
+    .string()
+    .regex(streamCreativeStudioDeliverableAssetPathIdRegExp),
+  assetId: zod.coerce.string(),
 });
 
 export const listCreativeStudioMessagesPathClientIdRegExp = new RegExp(
@@ -1401,7 +2643,7 @@ export const ListCreativeStudioRepositoryResponse = zod.object({
     zod.object({
       id: zod.string(),
       clientId: zod.string(),
-      kind: zod.enum(["link", "pdf"]),
+      kind: zod.enum(["link", "pdf", "image", "video"]),
       title: zod.string(),
       description: zod.string(),
       campaignId: zod.string().nullable(),
@@ -1514,7 +2756,7 @@ export const UpdateCreativeStudioRepositoryEntryResponse = zod.object({
   entry: zod.object({
     id: zod.string(),
     clientId: zod.string(),
-    kind: zod.enum(["link", "pdf"]),
+    kind: zod.enum(["link", "pdf", "image", "video"]),
     title: zod.string(),
     description: zod.string(),
     campaignId: zod.string().nullable(),
@@ -1561,7 +2803,7 @@ export const RemoveCreativeStudioRepositoryEntryResponse = zod.object({
     .object({
       id: zod.string(),
       clientId: zod.string(),
-      kind: zod.enum(["link", "pdf"]),
+      kind: zod.enum(["link", "pdf", "image", "video"]),
       title: zod.string(),
       description: zod.string(),
       campaignId: zod.string().nullable(),
@@ -1621,7 +2863,7 @@ export const RestoreCreativeStudioRepositoryEntryResponse = zod.object({
   entry: zod.object({
     id: zod.string(),
     clientId: zod.string(),
-    kind: zod.enum(["link", "pdf"]),
+    kind: zod.enum(["link", "pdf", "image", "video"]),
     title: zod.string(),
     description: zod.string(),
     campaignId: zod.string().nullable(),

@@ -7,14 +7,33 @@
  */
 import type { StudioAssetHistoryItem } from "./studioAssetHistoryItem";
 import type { StudioAssetKind } from "./studioAssetKind";
+import type { StudioAssetMediaKind } from "./studioAssetMediaKind";
 import type { StudioAssetPhase } from "./studioAssetPhase";
+import type { StudioAssetSource } from "./studioAssetSource";
 
 export interface StudioAsset {
   id: string;
   phase: StudioAssetPhase;
   kind: StudioAssetKind;
+  source?: StudioAssetSource;
   label: string;
-  url: string;
+  /** @nullable */
+  url?: string | null;
+  /** @nullable */
+  previewUrl?: string | null;
+  /** @nullable */
+  fileName?: string | null;
+  /** @nullable */
+  mimeType?: string | null;
+  /** @nullable */
+  mediaKind?: StudioAssetMediaKind;
+  /** @nullable */
+  sizeBytes?: number | null;
+  /** @nullable */
+  slideOrder?: number | null;
+  altText?: string;
+  /** Internal staff-only note; stripped from external client projections and approval snapshots. */
+  slideNote?: string;
   revision: number;
   updatedAt?: number;
   updatedBy?: string;

@@ -225,7 +225,7 @@ export function createStudioApi({ base, getToken }) {
 
 export const TYPES = ['Post', 'Carousel', 'Reel', 'Story', 'Video', 'Document'];
 export const PLATFORMS = [
-  'Instagram', 'Facebook', 'YouTube', 'YouTube Shorts', 'LinkedIn',
+  'Instagram', 'Facebook', 'Google Display', 'YouTube', 'YouTube Shorts', 'LinkedIn',
   'X', 'Pinterest', 'Snapchat', 'Threads', 'TikTok',
 ];
 export const ASSET_KINDS = [

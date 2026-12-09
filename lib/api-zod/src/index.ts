@@ -12,6 +12,7 @@ export {
   PreviewCreativeStudioEmailBody,
   PurgeCreativeStudioRepositoryEntryBody,
   RemoveCreativeStudioRepositoryEntryParams,
+  ReorderCreativeStudioDeliverableAssetsBody,
   RestoreCreativeStudioRepositoryEntryBody,
   RunCreativeStudioStorageCleanupBody,
   SaveCreativeStudioAssetBody,
@@ -20,5 +21,6 @@ export {
   UpdateCreativeStudioDeliverableBody,
   UpdateCreativeStudioRepositoryEntryBody,
   UpdateClientPortalTaskBody,
+  UploadCreativeStudioDeliverableAssetBody,
   UploadCreativeStudioRepositoryPdfBody,
 } from "./generated/api";

@@ -16,7 +16,7 @@ import ClientSelect from './ClientSelect.jsx';
 import StudioCalendar, { StudioDeadlineLegend } from './StudioCalendar.jsx';
 import PortalStudio, { studioPreviewApi } from './PortalStudio.jsx';
 import StudioCreativePreview from './StudioCreativePreview.jsx';
-import { PREVIEW_PLATFORMS, specsForPlatform } from './previewSpecs.js';
+import { CTA_LABELS, CTA_OPTIONS, PLACEMENT_BY_ID, PLACEMENT_GROUPS, PREVIEW_PLATFORMS, placementsForGroup, specsForPlatform } from './previewSpecs.js';
 import { isStudioLayout, DEADLINE_TONES, mostUrgentStudioTone } from './calendar.js';
 import { isStudioCard, matchesStudioCard, studioCardCounts } from './summary.js';
 import StudioSummaryCards from './StudioSummaryCards.jsx';
@@ -590,6 +590,7 @@ function Detail({ item, api, boot, mode, editable, clientName, ownerName, campai
               <Info label="Planned post" value={item.plannedAt ? `${fmtInstant(item.plannedAt, item.timezone, { weekday: 'short' })} ${tzShort(item.timezone)}` : 'Not set'} />
               <Info label="When" value={relativeDay(item.plannedAt, item.timezone)} />
               <Info label="Platforms" value={(item.platforms || []).join(', ') || 'None'} />
+              <Info label="Placements" value={(item.placements || []).map(id => PLACEMENT_BY_ID[id]?.shortLabel || id).join(', ') || 'Auto from platform & type'} />
               <Info label="Timezone" value={item.timezone || 'Asia/Kolkata'} />
               {!preview && <Info label="Owner" value={ownerName(item.ownerId)} />}
               {!preview && <Info label="Campaign" value={campaign ? `${campaign.name}${campaign.archived ? ' (Archived)' : ''}` : 'Unassigned'} />}
@@ -598,6 +599,17 @@ function Detail({ item, api, boot, mode, editable, clientName, ownerName, campai
             {!preview && item.brief && <Block label="Internal brief" text={item.brief} />}
             <Block label="Client-facing caption" text={item.caption || 'No caption yet.'} />
             {item.description && <Block label="Client-facing description" text={item.description} />}
+            {(item.adHeadline || item.adCta || item.displayUrl || item.destinationUrl) && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-1 text-xs">
+                <p className="text-[10px] font-black uppercase tracking-[0.14em] text-slate-400">Ad &amp; CTA fields</p>
+                {item.adHeadline && <p><span className="font-semibold text-slate-500">Headline:</span> {item.adHeadline}</p>}
+                {item.adCta && <p><span className="font-semibold text-slate-500">CTA:</span> {CTA_LABELS[item.adCta] || item.adCta}</p>}
+                {item.displayUrl && <p><span className="font-semibold text-slate-500">Display URL:</span> {item.displayUrl}</p>}
+                {item.destinationUrl && isHttps(item.destinationUrl) && (
+                  <p className="truncate"><span className="font-semibold text-slate-500">Destination:</span> <a href={item.destinationUrl} target="_blank" rel="noopener noreferrer" className="text-indigo-600 underline">{item.destinationUrl}</a></p>
+                )}
+              </div>
+            )}
             {Array.isArray(item.hashtags) && item.hashtags.length > 0 && (
               <div>
                 <p className="text-[10px] font-black uppercase tracking-[0.14em] text-slate-400 mb-1">Hashtags ({item.hashtags.length})</p>
@@ -764,6 +776,7 @@ function Assets({ item, api, canAct, onChange, onReload, ownerName, preview }) {
   const submitLink = async (e) => {
     e.preventDefault();
     if (!form.label.trim() || !isHttps(form.url)) { setError('Label and an https:// link are required.'); return; }
+    if (form.previewUrl?.trim() && !isHttps(form.previewUrl.trim())) { setError('Alternate preview URL must be an https:// link.'); return; }
     setBusy(true); setError('');
     try {
       const payload = {
@@ -773,6 +786,7 @@ function Assets({ item, api, canAct, onChange, onReload, ownerName, preview }) {
         kind: form.kind,
         label: form.label.trim(),
         url: form.url.trim(),
+        ...(form.previewUrl !== undefined ? { previewUrl: form.previewUrl.trim() || null } : {}),
         ...(form.slideOrder ? { slideOrder: Number(form.slideOrder) } : {}),
         ...(form.altText !== undefined ? { altText: form.altText } : {}),
         ...(form.slideNote !== undefined ? { slideNote: form.slideNote } : {}),
@@ -874,7 +888,7 @@ function Assets({ item, api, canAct, onChange, onReload, ownerName, preview }) {
       {error && !form && !uploadForm && <ErrorBanner message={error} />}
       {['reference', 'final'].map(phase => {
         const list = (item.assets || []).filter(a => a.phase === phase);
-        const slidesOnly = list.filter(a => a.kind === 'slide');
+        const orderable = list.filter(a => a.kind !== 'cover' && a.kind !== 'profile_photo');
         return (
           <div key={phase}>
             <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
@@ -890,7 +904,7 @@ function Assets({ item, api, canAct, onChange, onReload, ownerName, preview }) {
                   </button>
                   <button
                     data-testid={`button-add-asset-${phase}`}
-                    onClick={() => { setError(''); setForm({ phase, kind: 'main', label: '', url: '', slideOrder: '', altText: '', slideNote: '' }); }}
+                    onClick={() => { setError(''); setForm({ phase, kind: 'main', label: '', url: '', previewUrl: '', slideOrder: '', altText: '', slideNote: '' }); }}
                     className="text-[11px] font-bold text-indigo-600 inline-flex items-center gap-1"
                   >
                     <Plus size={12} /> Add link
@@ -901,7 +915,7 @@ function Assets({ item, api, canAct, onChange, onReload, ownerName, preview }) {
             {list.length === 0 ? <p className="text-xs text-slate-400">No {phase} assets.</p> : (
               <ul className="space-y-1.5">
                 {list.map(a => {
-                  const slideIndex = slidesOnly.findIndex(s => s.id === a.id);
+                  const slideIndex = orderable.findIndex(s => s.id === a.id);
                   return (
                     <li key={a.id} data-testid={`asset-${a.id}`} className="rounded-xl border border-slate-200 bg-white/80 px-3 py-2">
                       <div className="flex items-center gap-2">
@@ -936,16 +950,16 @@ function Assets({ item, api, canAct, onChange, onReload, ownerName, preview }) {
                           {canAct && a.source !== 'upload' && (
                             <button
                               data-testid={`button-replace-asset-${a.id}`}
-                              onClick={() => { setError(''); setForm({ assetId: a.id, phase: a.phase, kind: a.kind, label: a.label, url: '', slideOrder: a.slideOrder ?? '', altText: a.altText || '', slideNote: a.slideNote || '' }); }}
+                              onClick={() => { setError(''); setForm({ assetId: a.id, phase: a.phase, kind: a.kind, label: a.label, url: a.url || '', previewUrl: a.previewUrl || '', slideOrder: a.slideOrder ?? '', altText: a.altText || '', slideNote: a.slideNote || '' }); }}
                               className="text-[11px] font-bold text-slate-900 hover:underline"
                             >
                               New revision
                             </button>
                           )}
-                          {canAct && slideIndex >= 0 && slidesOnly.length > 1 && (
+                          {canAct && slideIndex >= 0 && orderable.length > 1 && (
                             <span className="inline-flex items-center gap-1">
-                              <button type="button" disabled={busy || slideIndex === 0} onClick={() => moveSlide(phase, slidesOnly, slideIndex, -1)} className="p-0.5 rounded hover:bg-slate-100 disabled:opacity-30" aria-label="Move slide up"><ArrowUp size={12} /></button>
-                              <button type="button" disabled={busy || slideIndex === slidesOnly.length - 1} onClick={() => moveSlide(phase, slidesOnly, slideIndex, 1)} className="p-0.5 rounded hover:bg-slate-100 disabled:opacity-30" aria-label="Move slide down"><ArrowDown size={12} /></button>
+                              <button type="button" disabled={busy || slideIndex === 0} onClick={() => moveSlide(phase, orderable, slideIndex, -1)} className="p-0.5 rounded hover:bg-slate-100 disabled:opacity-30" aria-label="Move asset up"><ArrowUp size={12} /></button>
+                              <button type="button" disabled={busy || slideIndex === orderable.length - 1} onClick={() => moveSlide(phase, orderable, slideIndex, 1)} className="p-0.5 rounded hover:bg-slate-100 disabled:opacity-30" aria-label="Move asset down"><ArrowDown size={12} /></button>
                             </span>
                           )}
                           {a.history?.length > 0 && <button data-testid={`button-asset-history-${a.id}`} onClick={() => setOpen(open === a.id ? null : a.id)} className="text-[11px] font-bold text-slate-500 hover:underline">{open === a.id ? 'Hide' : 'Show'} history ({a.history.length})</button>}
@@ -977,6 +991,7 @@ function Assets({ item, api, canAct, onChange, onReload, ownerName, preview }) {
             )}
             <Field label="Label"><input data-testid="input-asset-label" value={form.label} maxLength={120} onChange={e => setForm({ ...form, label: e.target.value })} className={inputCls} /></Field>
             <Field label="HTTPS link" error={form.url && !isHttps(form.url) ? 'Use an https:// link.' : ''}><input data-testid="input-asset-url" value={form.url} onChange={e => setForm({ ...form, url: e.target.value })} className={inputCls} placeholder="https://" /></Field>
+            <Field label="Alternate preview URL (optional)" hint="Browser-accessible image/video HTTPS URL if the original SharePoint/NAS link cannot be embedded." error={form.previewUrl && !isHttps(form.previewUrl) ? 'Use an https:// link.' : ''}><input data-testid="input-asset-preview-url" value={form.previewUrl || ''} onChange={e => setForm({ ...form, previewUrl: e.target.value })} className={inputCls} placeholder="https://cdn.example.com/preview.jpg" /></Field>
             {form.kind === 'slide' && (
               <Field label={`Slide order (1–${MAX_CAROUSEL_SLIDES})`}><input type="number" min={1} max={MAX_CAROUSEL_SLIDES} value={form.slideOrder} onChange={e => setForm({ ...form, slideOrder: e.target.value })} className={inputCls} /></Field>
             )}
@@ -1093,6 +1108,11 @@ function Editor({ api, boot, item, clients, defaultClient, onCampaignCreated, on
     previewSpecId: item?.previewSpecId || '',
     profileHandle: item?.profileHandle || '',
     profileName: item?.profileName || '',
+    placements: Array.isArray(item?.placements) ? item.placements : [],
+    adHeadline: item?.adHeadline || '',
+    adCta: item?.adCta || '',
+    destinationUrl: item?.destinationUrl || '',
+    displayUrl: item?.displayUrl || '',
     platforms: item?.platforms || [], productionDueDate: item?.productionDueDate || '',
     productionDueTime: item?.productionDueTime || '',
     date: local.date, time: local.time || '09:00', timezone: tz0,
@@ -1103,6 +1123,7 @@ function Editor({ api, boot, item, clients, defaultClient, onCampaignCreated, on
   const owners = (boot.owners || []).filter(o => o.clientIds.includes(f.clientId));
   const set = (k, v) => setF(p => ({ ...p, [k]: v }));
   const togglePlat = (p) => set('platforms', f.platforms.includes(p) ? f.platforms.filter(x => x !== p) : [...f.platforms, p]);
+  const togglePlacement = (id) => set('placements', f.placements.includes(id) ? f.placements.filter(x => x !== id) : (f.placements.length < 20 ? [...f.placements, id] : f.placements));
   const parsedHashtags = useMemo(
     () => String(f.hashtagsText || '').split(/[\s,]+/).map(s => s.trim()).filter(Boolean).map(s => (s.startsWith('#') ? s : `#${s}`)),
     [f.hashtagsText]
@@ -1116,6 +1137,7 @@ function Editor({ api, boot, item, clients, defaultClient, onCampaignCreated, on
     if (!f.ownerId) er.ownerId = 'Choose an internal owner.';
     if (!f.brief.trim()) er.brief = 'Brief is required.';
     if (f.productionDueTime && !f.productionDueDate) er.productionDueDate = 'Choose a deadline date before setting its time.';
+    if (f.destinationUrl.trim() && !isHttps(f.destinationUrl.trim())) er.destinationUrl = 'Use an https:// destination URL.';
     if (parsedHashtags.length > MAX_HASHTAGS) er.hashtags = `Use at most ${MAX_HASHTAGS} hashtags.`;
     setErrors(er);
     if (Object.keys(er).length) return;
@@ -1125,6 +1147,11 @@ function Editor({ api, boot, item, clients, defaultClient, onCampaignCreated, on
       previewSpecId: f.previewSpecId || null,
       profileHandle: f.profileHandle.trim() || null,
       profileName: f.profileName.trim() || null,
+      placements: f.placements,
+      adHeadline: f.adHeadline.trim() || null,
+      adCta: f.adCta || null,
+      destinationUrl: f.destinationUrl.trim() || null,
+      displayUrl: f.displayUrl.trim() || null,
       platforms: f.platforms, productionDueDate: f.productionDueDate || null, productionDueTime: f.productionDueDate && f.productionDueTime ? f.productionDueTime : null,
       plannedAt: f.date ? localToUtc(f.date, f.time, f.timezone) : null, timezone: f.timezone,
       campaignId: f.campaignId || null,
@@ -1188,9 +1215,54 @@ function Editor({ api, boot, item, clients, defaultClient, onCampaignCreated, on
             ))}
           </select>
         </Field>
-        <Field label="Preview handle (optional)" hint="Shown in Instagram/Facebook preview chrome.">
+        <Field label="Preview handle (optional)" hint="Shown in Instagram/YouTube preview chrome.">
           <input data-testid="input-profile-handle" value={f.profileHandle} maxLength={64} onChange={e => set('profileHandle', e.target.value)} className={inputCls} placeholder="@brand.handle" />
         </Field>
+        <div className="@xl:col-span-2 rounded-2xl border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
+          <p className="text-[10px] font-black uppercase tracking-[0.14em] text-slate-500">Target placements ({f.placements.length} selected)</p>
+          <div className="space-y-2">
+            {PLACEMENT_GROUPS.map(g => (
+              <div key={g.id}>
+                <p className="text-[10px] font-bold text-slate-400 mb-1">{g.label}</p>
+                <div className="flex flex-wrap gap-1">
+                  {placementsForGroup(g.id).map(pl => {
+                    const on = f.placements.includes(pl.id);
+                    return (
+                      <button
+                        type="button"
+                        key={pl.id}
+                        data-testid={`button-editor-placement-${pl.id}`}
+                        aria-pressed={on}
+                        onClick={() => togglePlacement(pl.id)}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${on ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-700 border-slate-200 hover:bg-indigo-50'}`}
+                      >
+                        {pl.shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="@xl:col-span-2 grid @xl:grid-cols-2 gap-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-3">
+          <p className="@xl:col-span-2 text-[10px] font-black uppercase tracking-[0.14em] text-slate-500">Optional ad &amp; CTA fields (for Sponsored, Display &amp; YouTube ads)</p>
+          <Field label="Ad headline">
+            <input data-testid="input-ad-headline" value={f.adHeadline} maxLength={200} onChange={e => set('adHeadline', e.target.value)} className={inputCls} placeholder="e.g. Festive Collection — 20% Off" />
+          </Field>
+          <Field label="Call-to-action (CTA)">
+            <select data-testid="select-ad-cta" value={f.adCta} onChange={e => set('adCta', e.target.value)} className={inputCls}>
+              <option value="">None (organic)</option>
+              {CTA_OPTIONS.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
+            </select>
+          </Field>
+          <Field label="Destination URL" error={errors.destinationUrl}>
+            <input data-testid="input-destination-url" value={f.destinationUrl} maxLength={2048} onChange={e => set('destinationUrl', e.target.value)} className={inputCls} placeholder="https://brand.com/offer" />
+          </Field>
+          <Field label="Display URL (short domain)">
+            <input data-testid="input-display-url" value={f.displayUrl} maxLength={200} onChange={e => set('displayUrl', e.target.value)} className={inputCls} placeholder="brand.com/offer" />
+          </Field>
+        </div>
         <div className="@xl:col-span-2">
           <Field label="Platforms">
             <div className="flex flex-wrap gap-1.5">

@@ -15,4 +15,21 @@ export type SaveCreativeStudioAssetBody = {
   kind: SaveCreativeStudioAssetBodyKind;
   label: string;
   url: string;
+  /**
+   * Optional browser-accessible HTTPS preview URL supplied separately from the original source link.
+   * @maxLength 2048
+   * @nullable
+   */
+  previewUrl?: string | null;
+  /**
+   * @minimum 1
+   * @maximum 20
+   */
+  slideOrder?: number;
+  /** @maxLength 1000 */
+  altText?: string;
+  /** @maxLength 2000 */
+  slideNote?: string;
+  width?: number;
+  height?: number;
 };

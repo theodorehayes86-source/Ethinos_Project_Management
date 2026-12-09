@@ -190,6 +190,10 @@ paths:
                   type: string
                 url:
                   type: string
+                previewUrl:
+                  type: [string, "null"]
+                  maxLength: 2048
+                  description: Optional browser-accessible HTTPS preview URL supplied separately from the original source link.
                 slideOrder:
                   type: integer
                   minimum: 1
@@ -1560,11 +1564,67 @@ components:
           type: [string, "null"]
         profileName:
           type: [string, "null"]
+        placements:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+            enum:
+              - meta_ig_feed_square
+              - meta_ig_feed_portrait
+              - meta_ig_carousel
+              - meta_ig_reel
+              - meta_ig_story
+              - meta_fb_feed
+              - meta_fb_carousel
+              - meta_fb_sponsored
+              - meta_fb_right_column
+              - meta_fb_reel
+              - meta_fb_story
+              - google_rda_landscape
+              - google_rda_square
+              - google_banner_300x250
+              - google_banner_728x90
+              - google_banner_160x600
+              - yt_shorts
+              - yt_instream
+              - yt_infeed
+              - li_feed
+              - li_carousel
+              - li_sponsored
+        adHeadline:
+          type: [string, "null"]
+          maxLength: 200
+        adCta:
+          type: [string, "null"]
+          enum:
+            - LEARN_MORE
+            - SHOP_NOW
+            - SIGN_UP
+            - DOWNLOAD
+            - GET_QUOTE
+            - CONTACT_US
+            - BOOK_NOW
+            - APPLY_NOW
+            - SUBSCRIBE
+            - WATCH_MORE
+            - SEND_MESSAGE
+            - INSTALL_NOW
+            - VISIT_SITE
+            - GET_OFFER
+            - ORDER_NOW
+            - null
+        destinationUrl:
+          type: [string, "null"]
+          maxLength: 2048
+        displayUrl:
+          type: [string, "null"]
+          maxLength: 200
         platforms:
           type: array
           items:
             type: string
-            enum: [Instagram, Facebook, YouTube, YouTube Shorts, LinkedIn, X, Pinterest, Snapchat, Threads, TikTok]
+            enum: [Instagram, Facebook, Google Display, YouTube, YouTube Shorts, LinkedIn, X, Pinterest, Snapchat, Threads, TikTok]
         productionDueDate:
           type: [string, "null"]
         plannedAt:
@@ -1727,6 +1787,8 @@ components:
         label:
           type: string
         url:
+          type: [string, "null"]
+        previewUrl:
           type: [string, "null"]
         fileName:
           type: [string, "null"]

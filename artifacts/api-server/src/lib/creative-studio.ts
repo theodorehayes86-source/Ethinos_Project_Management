@@ -38,8 +38,26 @@ export const CREATIVE_FORMATS: Record<CreativeFormatKey, CreativeFormatSpec> = {
 };
 
 export const SUPPORTED_PLATFORMS = [
-  "Instagram", "Facebook", "YouTube", "YouTube Shorts", "LinkedIn",
+  "Instagram", "Facebook", "Google Display", "YouTube", "YouTube Shorts", "LinkedIn",
   "X", "Pinterest", "Snapchat", "Threads", "TikTok",
+] as const;
+
+export const SUPPORTED_PLACEMENTS = [
+  // Meta — Instagram
+  "meta_ig_feed_square", "meta_ig_feed_portrait", "meta_ig_carousel", "meta_ig_reel", "meta_ig_story",
+  // Meta — Facebook
+  "meta_fb_feed", "meta_fb_carousel", "meta_fb_sponsored", "meta_fb_right_column", "meta_fb_reel", "meta_fb_story",
+  // Google Display & YouTube (Google Search Ads explicitly out of scope)
+  "google_rda_landscape", "google_rda_square", "google_banner_300x250", "google_banner_728x90", "google_banner_160x600",
+  "yt_shorts", "yt_instream", "yt_infeed",
+  // LinkedIn (Organic & Ads)
+  "li_feed", "li_carousel", "li_sponsored",
+] as const;
+
+export const SUPPORTED_CTAS = [
+  "LEARN_MORE", "SHOP_NOW", "SIGN_UP", "DOWNLOAD", "GET_QUOTE", "CONTACT_US",
+  "BOOK_NOW", "APPLY_NOW", "SUBSCRIBE", "WATCH_MORE", "SEND_MESSAGE",
+  "INSTALL_NOW", "VISIT_SITE", "GET_OFFER", "ORDER_NOW",
 ] as const;
 
 export const SUPPORTED_TYPES = ["Post", "Carousel", "Reel", "Story", "Video", "Document"] as const;
@@ -198,14 +216,16 @@ export function automation(body: any) {
 }
 export const fields = [
   "title", "type", "ownerId", "brief", "caption", "description", "hashtags",
-  "platforms", "previewSpecId", "profileHandle", "profileName",
+  "platforms", "placements", "previewSpecId", "profileHandle", "profileName",
+  "adHeadline", "adCta", "destinationUrl", "displayUrl",
   "productionDueDate", "productionDueTime", "plannedAt", "timezone", "campaignId",
 ];
 export function editable(body: any, creating = false): RecordData {
   strict(body, [...fields, ...(creating ? [] : ["revision"])]);
   const out: RecordData = creating ? {
-    caption: "", description: "", hashtags: [], platforms: [],
+    caption: "", description: "", hashtags: [], platforms: [], placements: [],
     previewSpecId: null, profileHandle: null, profileName: null,
+    adHeadline: null, adCta: null, destinationUrl: null, displayUrl: null,
     productionDueDate: null, productionDueTime: null, plannedAt: null, timezone: "Asia/Kolkata", campaignId: null,
   } : {};
   if (body.productionDueTime && !body.productionDueDate) fail(400, "Provide a production date with its deadline time.");
@@ -228,6 +248,23 @@ export function editable(body: any, creating = false): RecordData {
         cleaned.push(trimmed.startsWith("#") ? trimmed : `#${trimmed}`);
       }
       out[k] = [...new Set(cleaned)];
+    }
+    else if (k === "placements") {
+      if (!Array.isArray(v) || v.length > 20 || v.some(p => !SUPPORTED_PLACEMENTS.includes(p))) fail(400, "Invalid placements.");
+      out[k] = [...new Set(v)];
+    }
+    else if (k === "adHeadline") {
+      out[k] = v !== null && v !== "" ? text(v, 200, false) || null : null;
+    }
+    else if (k === "adCta") {
+      if (v !== null && v !== "" && !SUPPORTED_CTAS.includes(v)) fail(400, "Invalid CTA label.");
+      out[k] = v || null;
+    }
+    else if (k === "destinationUrl") {
+      out[k] = v !== null && v !== "" ? https(v) : null;
+    }
+    else if (k === "displayUrl") {
+      out[k] = v !== null && v !== "" ? text(v, 200, false) || null : null;
     }
     else if (k === "previewSpecId") {
       if (v !== null && (typeof v !== "string" || !/^[a-z0-9_-]{1,64}$/i.test(v))) fail(400, "Invalid preview format.");
@@ -292,6 +329,7 @@ export function projectAsset(raw: RecordData, external: boolean): RecordData {
   if (raw.sizeBytes !== undefined) out.sizeBytes = raw.sizeBytes;
   if (typeof raw.slideOrder === "number") out.slideOrder = raw.slideOrder;
   if (typeof raw.altText === "string" && raw.altText) out.altText = raw.altText;
+  if (typeof raw.previewUrl === "string" && raw.previewUrl) out.previewUrl = raw.previewUrl;
   if (typeof raw.width === "number") out.width = raw.width;
   if (typeof raw.height === "number") out.height = raw.height;
   if (!external) {
@@ -318,11 +356,13 @@ function sortProjectedAssets(list: RecordData[]): RecordData[] {
 export function project(item: RecordData, external: boolean): RecordData {
   const common = [
     "id", "clientId", "title", "type", "caption", "description", "hashtags",
-    "platforms", "previewSpecId", "profileHandle", "profileName",
+    "platforms", "placements", "previewSpecId", "profileHandle", "profileName",
+    "adHeadline", "adCta", "destinationUrl", "displayUrl",
     "plannedAt", "timezone", "revision", "stage", "shared", "archived", "scheduled", "createdAt", "updatedAt",
   ];
   const result = Object.fromEntries([...common, ...(!external ? ["ownerId", "brief", "productionDueDate", "productionDueTime", "campaignId"] : [])].map(k => [k, item[k] ?? null]));
   result.platforms = item.platforms ?? [];
+  result.placements = Array.isArray(item.placements) ? item.placements : [];
   result.hashtags = Array.isArray(item.hashtags) ? item.hashtags : [];
   result.description = typeof item.description === "string" ? item.description : "";
   // A client sees submitted snapshots, never unpublished asset replacements or internal slide notes.
@@ -338,7 +378,7 @@ export function project(item: RecordData, external: boolean): RecordData {
     const safeSnapshot = approval.snapshot
       ? {
           ...approval.snapshot,
-          assets: values(approval.snapshot.assets).map(sa => projectAsset({ ...sa, phase }, external)),
+          assets: sortProjectedAssets(values(approval.snapshot.assets).map(sa => projectAsset({ ...sa, phase }, external))),
         }
       : undefined;
     if (external) {

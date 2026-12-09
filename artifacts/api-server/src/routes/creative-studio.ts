@@ -231,7 +231,11 @@ router.patch("/clients/:clientId/deliverables/:id", route(async (req, res) => {
   }
   const item = await mutate(req, i => {
     if (i.archived) fail(409, "Restore before editing.");
-    const material = ["title", "type", "brief", "caption", "description", "hashtags", "platforms"].some(k => k in data && JSON.stringify(i[k]) !== JSON.stringify(data[k]));
+    const material = [
+      "title", "type", "brief", "caption", "description", "hashtags",
+      "platforms", "placements", "previewSpecId", "profileHandle", "profileName",
+      "adHeadline", "adCta", "destinationUrl", "displayUrl",
+    ].some(k => k in data && JSON.stringify(i[k]) !== JSON.stringify(data[k]));
     Object.assign(i, data);
     if (material) invalidate(i);
     if (["plannedAt", "timezone"].some(k => k in data)) i.scheduled = null;
@@ -455,10 +459,11 @@ async function streamCreativeUpload(
 }
 
 router.post("/clients/:clientId/deliverables/:id/assets", route(async (req, res) => {
-  staff(req); strict(req.body, ["revision", "assetId", "phase", "kind", "label", "url", "slideOrder", "altText", "slideNote", "width", "height"]);
+  staff(req); strict(req.body, ["revision", "assetId", "phase", "kind", "label", "url", "previewUrl", "slideOrder", "altText", "slideNote", "width", "height"]);
   const b = req.body;
   if (!["reference", "final"].includes(b.phase) || !SUPPORTED_ASSET_KINDS.includes(b.kind) || (b.assetId !== undefined && !safeKey(b.assetId))) fail(400, "Invalid asset.");
   const label = text(b.label, 200, true), url = https(b.url), id = b.assetId ?? randomUUID(), now = Date.now();
+  const previewUrl = b.previewUrl !== undefined ? (b.previewUrl === null || b.previewUrl === "" ? null : https(b.previewUrl)) : undefined;
   const slideOrder = parseOptionalInt(b.slideOrder, 1, MAX_CAROUSEL_SLIDES, "Slide order");
   const width = parseOptionalInt(b.width, 1, 20000, "Width");
   const height = parseOptionalInt(b.height, 1, 20000, "Height");
@@ -477,6 +482,7 @@ router.post("/clients/:clientId/deliverables/:id/assets", route(async (req, res)
     if (previous) { const { history: _history, ...version } = previous; history[String(previous.revision)] = version; }
     i.assets[id] = {
       id, phase: b.phase, kind: b.kind, source: "link", label, url,
+      ...(previewUrl !== undefined ? (previewUrl ? { previewUrl } : {}) : previous?.previewUrl ? { previewUrl: previous.previewUrl } : {}),
       ...(slideOrder !== undefined ? { slideOrder } : previous?.slideOrder !== undefined ? { slideOrder: previous.slideOrder } : {}),
       ...(altText !== undefined ? { altText } : previous?.altText ? { altText: previous.altText } : {}),
       ...(slideNote !== undefined ? { slideNote } : previous?.slideNote ? { slideNote: previous.slideNote } : {}),
@@ -732,7 +738,8 @@ router.post("/clients/:clientId/deliverables/:id/actions", route(async (req, res
     const copy: RecordData = {
       ...Object.fromEntries([
         "title", "type", "ownerId", "brief", "caption", "description", "hashtags",
-        "platforms", "previewSpecId", "profileHandle", "profileName",
+        "platforms", "placements", "previewSpecId", "profileHandle", "profileName",
+        "adHeadline", "adCta", "destinationUrl", "displayUrl",
         "productionDueDate", "productionDueTime", "plannedAt", "timezone",
       ].map(k => [k, original[k] ?? null])),
       campaignId: duplicatedCampaignId, id, clientId: original.clientId, title: `${original.title} (copy)`, revision: 1, stage: "internal_draft", shared: false, archived: false, scheduled: null, approvals: {}, assets: {}, createdAt: now, updatedAt: now,
@@ -763,12 +770,22 @@ router.post("/clients/:clientId/deliverables/:id/actions", route(async (req, res
           caption: i.caption ?? "",
           description: i.description ?? "",
           hashtags: Array.isArray(i.hashtags) ? i.hashtags : [],
+          platforms: Array.isArray(i.platforms) ? i.platforms : [],
+          placements: Array.isArray(i.placements) ? i.placements : [],
+          previewSpecId: i.previewSpecId ?? null,
+          profileHandle: i.profileHandle ?? null,
+          profileName: i.profileName ?? null,
+          adHeadline: i.adHeadline ?? null,
+          adCta: i.adCta ?? null,
+          destinationUrl: i.destinationUrl ?? null,
+          displayUrl: i.displayUrl ?? null,
           // Preserve submitted media metadata & internal objectPath for streaming; NEVER include internal slideNote.
           assets: assets.map(a => ({
             id: a.id,
             revision: a.revision,
             label: a.label,
             url: a.url ?? null,
+            ...(a.previewUrl ? { previewUrl: a.previewUrl } : {}),
             kind: a.kind,
             source: a.source === "upload" ? "upload" : "link",
             ...(a.fileName ? { fileName: a.fileName } : {}),

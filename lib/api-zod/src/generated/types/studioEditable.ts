@@ -5,6 +5,8 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+import type { StudioEditableAdCta } from "./studioEditableAdCta";
+import type { StudioEditablePlacementsItem } from "./studioEditablePlacementsItem";
 import type { StudioEditablePlatformsItem } from "./studioEditablePlatformsItem";
 import type { StudioEditableType } from "./studioEditableType";
 
@@ -17,6 +19,35 @@ export interface StudioEditable {
   brief?: string;
   /** @maxLength 10000 */
   caption?: string;
+  /** @maxLength 5000 */
+  description?: string;
+  /** @maxItems 30 */
+  hashtags?: string[];
+  /** @nullable */
+  previewSpecId?: string | null;
+  /** @nullable */
+  profileHandle?: string | null;
+  /** @nullable */
+  profileName?: string | null;
+  /** @maxItems 20 */
+  placements?: StudioEditablePlacementsItem[];
+  /**
+   * @maxLength 200
+   * @nullable
+   */
+  adHeadline?: string | null;
+  /** @nullable */
+  adCta?: StudioEditableAdCta;
+  /**
+   * @maxLength 2048
+   * @nullable
+   */
+  destinationUrl?: string | null;
+  /**
+   * @maxLength 200
+   * @nullable
+   */
+  displayUrl?: string | null;
   platforms?: StudioEditablePlatformsItem[];
   /** @nullable */
   productionDueDate?: string | null;

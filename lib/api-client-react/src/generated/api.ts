@@ -58,6 +58,7 @@ import type {
   PutCreativeStudioDefaults200,
   RemoveCreativeStudioRepositoryEntry200,
   RemoveCreativeStudioRepositoryEntryParams,
+  ReorderCreativeStudioDeliverableAssetsBody,
   ResendClientPortalInvitation200,
   RestoreCreativeStudioRepositoryEntry200,
   RestoreCreativeStudioRepositoryEntryBody,
@@ -83,6 +84,7 @@ import type {
   UpdateCreativeStudioRepositoryEntry200,
   UpdateCreativeStudioRepositoryEntryBody,
   UpdateCreativeStudioStorageSettings200,
+  UploadCreativeStudioDeliverableAssetBody,
   UploadCreativeStudioRepositoryPdf201,
   UploadCreativeStudioRepositoryPdfBody,
 } from "./api.schemas";
@@ -956,6 +958,406 @@ export const useSaveCreativeStudioAsset = <
 > => {
   return useMutation(getSaveCreativeStudioAssetMutationOptions(options));
 };
+
+/**
+ * @summary Upload a multi-format creative file (PNG, JPG, MP4, WebM, PDF) directly onto a deliverable phase
+ */
+export const getUploadCreativeStudioDeliverableAssetUrl = (
+  clientId: string,
+  id: string,
+) => {
+  return `/api/creative-studio/clients/${clientId}/deliverables/${id}/assets/upload`;
+};
+
+export const uploadCreativeStudioDeliverableAsset = async (
+  clientId: string,
+  id: string,
+  uploadCreativeStudioDeliverableAssetBody: UploadCreativeStudioDeliverableAssetBody,
+  options?: RequestInit,
+): Promise<StudioItemResponse> => {
+  const formData = new FormData();
+  formData.append(
+    `revision`,
+    uploadCreativeStudioDeliverableAssetBody.revision.toString(),
+  );
+  formData.append(`phase`, uploadCreativeStudioDeliverableAssetBody.phase);
+  if (uploadCreativeStudioDeliverableAssetBody.kind !== undefined) {
+    formData.append(`kind`, uploadCreativeStudioDeliverableAssetBody.kind);
+  }
+  if (uploadCreativeStudioDeliverableAssetBody.label !== undefined) {
+    formData.append(`label`, uploadCreativeStudioDeliverableAssetBody.label);
+  }
+  if (uploadCreativeStudioDeliverableAssetBody.assetId !== undefined) {
+    formData.append(
+      `assetId`,
+      uploadCreativeStudioDeliverableAssetBody.assetId,
+    );
+  }
+  if (uploadCreativeStudioDeliverableAssetBody.slideOrder !== undefined) {
+    formData.append(
+      `slideOrder`,
+      uploadCreativeStudioDeliverableAssetBody.slideOrder.toString(),
+    );
+  }
+  if (uploadCreativeStudioDeliverableAssetBody.altText !== undefined) {
+    formData.append(
+      `altText`,
+      uploadCreativeStudioDeliverableAssetBody.altText,
+    );
+  }
+  if (uploadCreativeStudioDeliverableAssetBody.slideNote !== undefined) {
+    formData.append(
+      `slideNote`,
+      uploadCreativeStudioDeliverableAssetBody.slideNote,
+    );
+  }
+  formData.append(`file`, uploadCreativeStudioDeliverableAssetBody.file);
+
+  return customFetch<StudioItemResponse>(
+    getUploadCreativeStudioDeliverableAssetUrl(clientId, id),
+    {
+      ...options,
+      method: "POST",
+      body: formData,
+    },
+  );
+};
+
+export const getUploadCreativeStudioDeliverableAssetMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof uploadCreativeStudioDeliverableAsset>>,
+    TError,
+    {
+      clientId: string;
+      id: string;
+      data: BodyType<UploadCreativeStudioDeliverableAssetBody>;
+    },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof uploadCreativeStudioDeliverableAsset>>,
+  TError,
+  {
+    clientId: string;
+    id: string;
+    data: BodyType<UploadCreativeStudioDeliverableAssetBody>;
+  },
+  TContext
+> => {
+  const mutationKey = ["uploadCreativeStudioDeliverableAsset"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof uploadCreativeStudioDeliverableAsset>>,
+    {
+      clientId: string;
+      id: string;
+      data: BodyType<UploadCreativeStudioDeliverableAssetBody>;
+    }
+  > = (props) => {
+    const { clientId, id, data } = props ?? {};
+
+    return uploadCreativeStudioDeliverableAsset(
+      clientId,
+      id,
+      data,
+      requestOptions,
+    );
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type UploadCreativeStudioDeliverableAssetMutationResult = NonNullable<
+  Awaited<ReturnType<typeof uploadCreativeStudioDeliverableAsset>>
+>;
+export type UploadCreativeStudioDeliverableAssetMutationBody =
+  BodyType<UploadCreativeStudioDeliverableAssetBody>;
+export type UploadCreativeStudioDeliverableAssetMutationError =
+  ErrorType<unknown>;
+
+/**
+ * @summary Upload a multi-format creative file (PNG, JPG, MP4, WebM, PDF) directly onto a deliverable phase
+ */
+export const useUploadCreativeStudioDeliverableAsset = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof uploadCreativeStudioDeliverableAsset>>,
+    TError,
+    {
+      clientId: string;
+      id: string;
+      data: BodyType<UploadCreativeStudioDeliverableAssetBody>;
+    },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof uploadCreativeStudioDeliverableAsset>>,
+  TError,
+  {
+    clientId: string;
+    id: string;
+    data: BodyType<UploadCreativeStudioDeliverableAssetBody>;
+  },
+  TContext
+> => {
+  return useMutation(
+    getUploadCreativeStudioDeliverableAssetMutationOptions(options),
+  );
+};
+
+/**
+ * @summary Reorder carousel slides and update per-slide alt text or internal slide notes
+ */
+export const getReorderCreativeStudioDeliverableAssetsUrl = (
+  clientId: string,
+  id: string,
+) => {
+  return `/api/creative-studio/clients/${clientId}/deliverables/${id}/assets/reorder`;
+};
+
+export const reorderCreativeStudioDeliverableAssets = async (
+  clientId: string,
+  id: string,
+  reorderCreativeStudioDeliverableAssetsBody: ReorderCreativeStudioDeliverableAssetsBody,
+  options?: RequestInit,
+): Promise<StudioItemResponse> => {
+  return customFetch<StudioItemResponse>(
+    getReorderCreativeStudioDeliverableAssetsUrl(clientId, id),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(reorderCreativeStudioDeliverableAssetsBody),
+    },
+  );
+};
+
+export const getReorderCreativeStudioDeliverableAssetsMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof reorderCreativeStudioDeliverableAssets>>,
+    TError,
+    {
+      clientId: string;
+      id: string;
+      data: BodyType<ReorderCreativeStudioDeliverableAssetsBody>;
+    },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof reorderCreativeStudioDeliverableAssets>>,
+  TError,
+  {
+    clientId: string;
+    id: string;
+    data: BodyType<ReorderCreativeStudioDeliverableAssetsBody>;
+  },
+  TContext
+> => {
+  const mutationKey = ["reorderCreativeStudioDeliverableAssets"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof reorderCreativeStudioDeliverableAssets>>,
+    {
+      clientId: string;
+      id: string;
+      data: BodyType<ReorderCreativeStudioDeliverableAssetsBody>;
+    }
+  > = (props) => {
+    const { clientId, id, data } = props ?? {};
+
+    return reorderCreativeStudioDeliverableAssets(
+      clientId,
+      id,
+      data,
+      requestOptions,
+    );
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type ReorderCreativeStudioDeliverableAssetsMutationResult = NonNullable<
+  Awaited<ReturnType<typeof reorderCreativeStudioDeliverableAssets>>
+>;
+export type ReorderCreativeStudioDeliverableAssetsMutationBody =
+  BodyType<ReorderCreativeStudioDeliverableAssetsBody>;
+export type ReorderCreativeStudioDeliverableAssetsMutationError =
+  ErrorType<unknown>;
+
+/**
+ * @summary Reorder carousel slides and update per-slide alt text or internal slide notes
+ */
+export const useReorderCreativeStudioDeliverableAssets = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof reorderCreativeStudioDeliverableAssets>>,
+    TError,
+    {
+      clientId: string;
+      id: string;
+      data: BodyType<ReorderCreativeStudioDeliverableAssetsBody>;
+    },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof reorderCreativeStudioDeliverableAssets>>,
+  TError,
+  {
+    clientId: string;
+    id: string;
+    data: BodyType<ReorderCreativeStudioDeliverableAssetsBody>;
+  },
+  TContext
+> => {
+  return useMutation(
+    getReorderCreativeStudioDeliverableAssetsMutationOptions(options),
+  );
+};
+
+/**
+ * @summary Stream an uploaded deliverable creative file to authorized staff or assigned external clients
+ */
+export const getStreamCreativeStudioDeliverableAssetUrl = (
+  clientId: string,
+  id: string,
+  assetId: string,
+) => {
+  return `/api/creative-studio/clients/${clientId}/deliverables/${id}/assets/${assetId}/content`;
+};
+
+export const streamCreativeStudioDeliverableAsset = async (
+  clientId: string,
+  id: string,
+  assetId: string,
+  options?: RequestInit,
+): Promise<Blob> => {
+  return customFetch<Blob>(
+    getStreamCreativeStudioDeliverableAssetUrl(clientId, id, assetId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export const getStreamCreativeStudioDeliverableAssetQueryKey = (
+  clientId: string,
+  id: string,
+  assetId: string,
+) => {
+  return [
+    `/api/creative-studio/clients/${clientId}/deliverables/${id}/assets/${assetId}/content`,
+  ] as const;
+};
+
+export const getStreamCreativeStudioDeliverableAssetQueryOptions = <
+  TData = Awaited<ReturnType<typeof streamCreativeStudioDeliverableAsset>>,
+  TError = ErrorType<unknown>,
+>(
+  clientId: string,
+  id: string,
+  assetId: string,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof streamCreativeStudioDeliverableAsset>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey =
+    queryOptions?.queryKey ??
+    getStreamCreativeStudioDeliverableAssetQueryKey(clientId, id, assetId);
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof streamCreativeStudioDeliverableAsset>>
+  > = ({ signal }) =>
+    streamCreativeStudioDeliverableAsset(clientId, id, assetId, {
+      signal,
+      ...requestOptions,
+    });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: !!(clientId && id && assetId),
+    ...queryOptions,
+  } as UseQueryOptions<
+    Awaited<ReturnType<typeof streamCreativeStudioDeliverableAsset>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type StreamCreativeStudioDeliverableAssetQueryResult = NonNullable<
+  Awaited<ReturnType<typeof streamCreativeStudioDeliverableAsset>>
+>;
+export type StreamCreativeStudioDeliverableAssetQueryError = ErrorType<unknown>;
+
+/**
+ * @summary Stream an uploaded deliverable creative file to authorized staff or assigned external clients
+ */
+
+export function useStreamCreativeStudioDeliverableAsset<
+  TData = Awaited<ReturnType<typeof streamCreativeStudioDeliverableAsset>>,
+  TError = ErrorType<unknown>,
+>(
+  clientId: string,
+  id: string,
+  assetId: string,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof streamCreativeStudioDeliverableAsset>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getStreamCreativeStudioDeliverableAssetQueryOptions(
+    clientId,
+    id,
+    assetId,
+    options,
+  );
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
 
 export const getListCreativeStudioMessagesUrl = (
   clientId: string,

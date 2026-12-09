@@ -1,9 +1,10 @@
 // Control Center -> Creative Studio: enablement, studio settings, email automation,
 // previews; delivery log lives in StudioReminderLog. Server enforces scope. Duplicated in pmt-mobile.
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Settings2, Mail, Eye, Save, Power, Search, Clock } from 'lucide-react';
+import { Settings2, Mail, Eye, Save, Power, Search, Clock, Tag, Plus, Pencil, Archive, ArchiveRestore, HardDrive, Check, X } from 'lucide-react';
 import { createStudioApi, TIMEZONES } from './core.js';
 import { inputCls, btnPrimary, btnGhost, Field, ErrorBanner, SkeletonList, EmptyState, Sheet } from './StudioUI.jsx';
+import StudioStoragePanel from './StudioStoragePanel.jsx';
 
 export const PHASE_DEFAULTS = {
   reference: {
@@ -67,6 +68,7 @@ export default function StudioControlPanel({ auth, apiBase }) {
   const [error, setError] = useState('');
   const [selected, setSelected] = useState(null);
   const [q, setQ] = useState('');
+  const [section, setSection] = useState('clients'); // clients | storage
 
   const load = useCallback(async () => {
     setError('');
@@ -100,6 +102,22 @@ export default function StudioControlPanel({ auth, apiBase }) {
         </div>
       </div>
 
+      <div className="flex flex-wrap items-center gap-2">
+        <div role="tablist" aria-label="Control Center Studio sections" className="flex p-1 rounded-xl bg-white border border-slate-200">
+          <button type="button" role="tab" aria-selected={section === 'clients'} data-testid="tab-control-clients" onClick={() => setSection('clients')}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 ${section === 'clients' ? 'bg-indigo-50 text-indigo-700' : 'text-slate-500 hover:text-slate-800'}`}>
+            <Settings2 size={13} /> Clients &amp; campaigns
+          </button>
+          <button type="button" role="tab" aria-selected={section === 'storage'} data-testid="tab-control-storage" onClick={() => setSection('storage')}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 ${section === 'storage' ? 'bg-indigo-50 text-indigo-700' : 'text-slate-500 hover:text-slate-800'}`}>
+            <HardDrive size={13} /> Repository storage &amp; retention
+          </button>
+        </div>
+      </div>
+
+      {section === 'storage' ? (
+        <StudioStoragePanel api={api} boot={boot} />
+      ) : (<>
       {boot.capabilities.canManageDefaults && <Defaults api={api} initial={boot.defaults || DEFAULT_AUTO} />}
 
       <div className="grid @4xl:grid-cols-[320px_minmax(0,1fr)] gap-4 items-start">
@@ -126,12 +144,15 @@ export default function StudioControlPanel({ auth, apiBase }) {
         </div>
         {current ? (
           <ClientConfig key={current.id} api={api} client={current} config={boot.configs?.[current.id]}
+            campaigns={boot.campaigns?.[current.id] || []}
             candidates={staffCandidatesFor(boot, current.id)} people={peopleIndex(boot)} defaults={boot.defaults || DEFAULT_AUTO}
-            onSaved={(config) => setBoot(b => ({ ...b, configs: { ...b.configs, [current.id]: config } }))} />
+            onSaved={(config) => setBoot(b => ({ ...b, configs: { ...b.configs, [current.id]: config } }))}
+            onCampaignsChanged={(list) => setBoot(b => ({ ...b, campaigns: { ...(b.campaigns || {}), [current.id]: list } }))} />
         ) : (
           <EmptyState icon={<Power size={20} />} title="Select a client" body="Clients are created in the normal client directory. Pick one to configure studio participation." />
         )}
       </div>
+      </>)}
     </div>
   );
 }
@@ -213,7 +234,7 @@ function Defaults({ api, initial }) {
   );
 }
 
-function ClientConfig({ api, client, config, candidates, people, defaults, onSaved }) {
+function ClientConfig({ api, client, config, campaigns, candidates, people, defaults, onSaved, onCampaignsChanged }) {
   const [v, setV] = useState({
     enabled: config?.enabled === true, ownerIds: config?.ownerIds || [], editorIds: config?.editorIds || [],
     timezone: config?.timezone || 'Asia/Kolkata', automation: mergeAutomation(defaults, config?.automation),
@@ -274,6 +295,8 @@ function ClientConfig({ api, client, config, candidates, people, defaults, onSav
         </Field>
       </section>
 
+      <ClientCampaigns api={api} client={client} initial={campaigns} onChanged={onCampaignsChanged} />
+
       <section className="rounded-2xl border border-slate-200 bg-white/80 p-4 space-y-3">
         <div className="flex items-center gap-2"><Mail size={15} /><h3 className="cs-display text-xl">Email automation</h3></div>
         <p className="text-xs text-slate-500">Approval requests, daily pending-approval reminders, near-post-date escalation to the internal owner and decision notices. Recipients are always the verified designated approver or internal owner; reminders stop after a decision, archive, unsharing or revoked access.</p>
@@ -305,5 +328,163 @@ function ClientConfig({ api, client, config, candidates, people, defaults, onSav
         </Sheet>
       )}
     </div>
+  );
+}
+
+function ClientCampaigns({ api, client, initial = [], onChanged }) {
+  const [list, setList] = useState(initial);
+  const [newName, setNewName] = useState('');
+  const [editingId, setEditingId] = useState(null);
+  const [editName, setEditName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => { setList(initial); }, [initial, client.id]);
+
+  const reload = useCallback(async () => {
+    try {
+      const res = await api.campaigns(client.id);
+      const next = res.campaigns || [];
+      setList(next);
+      onChanged?.(next);
+    } catch (e) {
+      setError(e.message || 'Could not refresh campaigns.');
+    }
+  }, [api, client.id, onChanged]);
+
+  const sort = (arr) => [...arr].sort((a, b) => {
+    if (a.archived !== b.archived) return a.archived ? 1 : -1;
+    return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+  });
+
+  const create = async (e) => {
+    e.preventDefault();
+    const trimmed = newName.trim();
+    if (!trimmed) { setError('Enter a campaign name.'); return; }
+    setBusy(true); setError('');
+    try {
+      const res = await api.createCampaign(client.id, { name: trimmed });
+      const next = sort([...list, res.campaign]);
+      setList(next);
+      onChanged?.(next);
+      setNewName('');
+    } catch (err) {
+      setError(err.message || 'Could not create campaign.');
+    } finally { setBusy(false); }
+  };
+
+  const rename = async (c) => {
+    const trimmed = editName.trim();
+    if (!trimmed) { setError('Campaign name cannot be empty.'); return; }
+    setBusy(true); setError('');
+    try {
+      const res = await api.updateCampaign(client.id, c.id, { revision: c.revision, name: trimmed });
+      const next = sort(list.map(x => (x.id === c.id ? res.campaign : x)));
+      setList(next);
+      onChanged?.(next);
+      setEditingId(null);
+    } catch (err) {
+      setError(err.message || 'Could not rename campaign.');
+      if (err.status === 409) reload();
+    } finally { setBusy(false); }
+  };
+
+  const toggleArchive = async (c) => {
+    setBusy(true); setError('');
+    try {
+      const res = await api.updateCampaign(client.id, c.id, { revision: c.revision, archived: !c.archived });
+      const next = sort(list.map(x => (x.id === c.id ? res.campaign : x)));
+      setList(next);
+      onChanged?.(next);
+    } catch (err) {
+      setError(err.message || 'Could not update campaign.');
+      if (err.status === 409) reload();
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <section className="rounded-2xl border border-slate-200 bg-white/80 p-4 space-y-3" data-testid="section-control-campaigns">
+      <div className="flex items-center gap-2">
+        <Tag size={15} className="text-indigo-600" />
+        <h3 className="cs-display text-xl flex-1">Campaigns</h3>
+        <span className="text-xs text-slate-400">{list.filter(c => !c.archived).length} active</span>
+      </div>
+      <p className="text-xs text-slate-500">
+        Shared by this client&apos;s deliverables and asset repository. Renaming updates all references automatically; archiving prevents new assignment without deleting or hiding existing work.
+      </p>
+
+      <form onSubmit={create} className="flex gap-2">
+        <input
+          data-testid="input-control-campaign-name"
+          value={newName}
+          maxLength={120}
+          onChange={e => { setNewName(e.target.value); setError(''); }}
+          placeholder="New campaign name (e.g. Diwali Launch 2026)"
+          className={`${inputCls} flex-1 min-w-0`}
+        />
+        <button type="submit" data-testid="button-control-create-campaign" disabled={busy} className={btnPrimary}>
+          <Plus size={12} /> Add campaign
+        </button>
+      </form>
+
+      {error && <ErrorBanner message={error} onRetry={reload} />}
+
+      {list.length === 0 ? (
+        <p className="text-xs text-slate-400">No campaigns yet for {client.name}.</p>
+      ) : (
+        <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white overflow-hidden" data-testid="list-control-campaigns">
+          {list.map(c => (
+            <li key={c.id} data-testid={`row-campaign-${c.id}`} className="flex flex-wrap items-center gap-2 px-3 py-2.5 text-sm">
+              {editingId === c.id ? (
+                <>
+                  <input
+                    data-testid={`input-rename-campaign-${c.id}`}
+                    value={editName}
+                    maxLength={120}
+                    onChange={e => setEditName(e.target.value)}
+                    onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); rename(c); } }}
+                    className={`${inputCls} flex-1 min-w-0 !py-1`}
+                    autoFocus
+                  />
+                  <button type="button" data-testid={`button-save-rename-${c.id}`} disabled={busy} onClick={() => rename(c)} className={`${btnPrimary} !py-1`}>
+                    <Check size={12} /> Save
+                  </button>
+                  <button type="button" onClick={() => setEditingId(null)} className={`${btnGhost} !py-1`} aria-label="Cancel rename">
+                    <X size={12} />
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span className={`flex-1 min-w-0 font-semibold truncate ${c.archived ? 'text-slate-400 line-through' : 'text-slate-900'}`}>
+                    {c.name}
+                  </span>
+                  {c.archived && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-slate-100 text-slate-500">Archived</span>
+                  )}
+                  <button
+                    type="button"
+                    data-testid={`button-rename-campaign-${c.id}`}
+                    disabled={busy}
+                    onClick={() => { setEditingId(c.id); setEditName(c.name); setError(''); }}
+                    className={`${btnGhost} !py-1`}
+                  >
+                    <Pencil size={11} /> Rename
+                  </button>
+                  <button
+                    type="button"
+                    data-testid={`button-archive-campaign-${c.id}`}
+                    disabled={busy}
+                    onClick={() => toggleArchive(c)}
+                    className={`${btnGhost} !py-1`}
+                  >
+                    {c.archived ? <><ArchiveRestore size={11} /> Restore</> : <><Archive size={11} /> Archive</>}
+                  </button>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }

@@ -1,0 +1,534 @@
+// Shared Creative Studio Asset Viewer & Media Surface.
+// Supports authenticated uploads, direct browser-accessible media, alternate preview URLs,
+// permission-respecting SharePoint/OneDrive embeds, and explicit private-network/NAS fallback states.
+// Duplicated in pmt-mobile; keep in sync.
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle, ChevronLeft, ChevronRight, Download, ExternalLink, FileText, Film,
+  Image as ImageIcon, Layers, Lock, Maximize2, RefreshCw, ShieldAlert, WifiOff, X,
+} from 'lucide-react';
+import { classifyAssetSource, organizeDeliverableMedia } from './previewSpecs.js';
+import { ASSET_KINDS, formatBytes, isHttps } from './core.js';
+
+export function useAssetMediaUrl(api, clientId, deliverableId, asset) {
+  const [state, setState] = useState({ url: null, loading: false, error: '', retryCount: 0 });
+  const sourceInfo = useMemo(() => classifyAssetSource(asset), [asset]);
+
+  useEffect(() => {
+    if (!asset) {
+      setState({ url: null, loading: false, error: '', retryCount: 0 });
+      return;
+    }
+    if (asset.source !== 'upload') {
+      setState({ url: sourceInfo.effectiveUrl || null, loading: false, error: '', retryCount: 0 });
+      return;
+    }
+    if (!api?.fetchDeliverableAssetBlob) {
+      setState({ url: null, loading: false, error: 'Authenticated media preview is unavailable in this view.', retryCount: 0 });
+      return;
+    }
+    let alive = true;
+    let objectUrl = null;
+    setState(s => ({ url: null, loading: true, error: '', retryCount: s.retryCount }));
+    api.fetchDeliverableAssetBlob(clientId, deliverableId, asset.id)
+      .then(({ blob }) => {
+        if (!alive) return;
+        objectUrl = URL.createObjectURL(blob);
+        setState(s => ({ url: objectUrl, loading: false, error: '', retryCount: s.retryCount }));
+      })
+      .catch((err) => {
+        if (!alive) return;
+        setState(s => ({ url: null, loading: false, error: err?.message || 'Could not load creative media.', retryCount: s.retryCount }));
+      });
+    return () => {
+      alive = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [api, clientId, deliverableId, asset?.id, asset?.revision, asset?.source, asset?.url, asset?.previewUrl, sourceInfo.effectiveUrl, state.retryCount]);
+
+  const retry = () => setState(s => ({ ...s, retryCount: s.retryCount + 1 }));
+  return { ...state, sourceInfo, retry };
+}
+
+export function MediaSurface({
+  asset,
+  mediaState,
+  spec,
+  alt,
+  className = 'w-full h-full object-cover',
+  controls = true,
+  onDimensions,
+  onOpenLightbox,
+  compact = false,
+}) {
+  const [loadFailed, setLoadFailed] = useState(false);
+  const srcInfo = mediaState?.sourceInfo || classifyAssetSource(asset);
+
+  useEffect(() => {
+    setLoadFailed(false);
+  }, [asset?.id, asset?.revision, mediaState?.url, mediaState?.retryCount]);
+
+  if (!asset) {
+    return (
+      <div className="w-full h-full flex flex-col items-center justify-center bg-slate-900/90 text-slate-300 p-3 text-center">
+        <ImageIcon size={compact ? 16 : 22} className="text-slate-500 mb-1.5" />
+        <p className="text-[11px] font-semibold">No creative asset attached yet</p>
+        {spec?.w > 0 && <p className="text-[10px] text-slate-400 mt-0.5">{spec.w} × {spec.h} ({spec.ratio})</p>}
+      </div>
+    );
+  }
+
+  if (mediaState?.loading) {
+    return (
+      <div className="w-full h-full flex items-center justify-center bg-slate-100 text-slate-500 text-xs font-semibold">
+        Loading creative…
+      </div>
+    );
+  }
+
+  if (mediaState?.error || loadFailed) {
+    return (
+      <div data-testid="media-fallback-error" className="w-full h-full flex flex-col items-center justify-center bg-slate-900 text-slate-200 p-4 text-center gap-2">
+        <ShieldAlert size={compact ? 16 : 20} className="text-amber-400 shrink-0" />
+        <p className="text-xs font-bold">{mediaState?.error || 'Media could not be loaded in preview'}</p>
+        {!compact && (
+          <p className="text-[11px] text-slate-400 max-w-[260px]">
+            The source may require sign-in, have expired, or block browser embedding. Try retrying, opening the original link, or adding an alternate preview URL.
+          </p>
+        )}
+        <div className="flex flex-wrap items-center justify-center gap-2 mt-1">
+          {mediaState?.retry && (
+            <button type="button" onClick={() => { setLoadFailed(false); mediaState.retry(); }}
+              className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-[11px] font-semibold inline-flex items-center gap-1">
+              <RefreshCw size={11} /> Retry
+            </button>
+          )}
+          {srcInfo.canOpenOriginal && (
+            <a href={srcInfo.originalUrl} target="_blank" rel="noopener noreferrer"
+              className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold inline-flex items-center gap-1">
+              Open original <ExternalLink size={11} />
+            </a>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (srcInfo.kind === 'nas_private') {
+    return (
+      <div data-testid="media-fallback-nas" className="w-full h-full flex flex-col items-center justify-center bg-slate-900 text-slate-100 p-4 text-center gap-1.5">
+        <WifiOff size={compact ? 16 : 20} className="text-amber-400 shrink-0" />
+        <p className="text-xs font-bold">{srcInfo.stateLabel}</p>
+        {!compact && <p className="text-[11px] text-slate-300 max-w-[270px]">{srcInfo.helpText}</p>}
+        {srcInfo.canOpenOriginal && (
+          <a href={srcInfo.originalUrl} target="_blank" rel="noopener noreferrer"
+            className="mt-1 px-2.5 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-[11px] font-semibold inline-flex items-center gap-1">
+            Open original (office network) <ExternalLink size={11} />
+          </a>
+        )}
+      </div>
+    );
+  }
+
+  if (srcInfo.kind === 'sharepoint_auth') {
+    return (
+      <div data-testid="media-fallback-sharepoint" className="w-full h-full flex flex-col items-center justify-center bg-slate-50 text-slate-800 p-4 text-center gap-1.5">
+        <Lock size={compact ? 16 : 20} className="text-indigo-600 shrink-0" />
+        <p className="text-xs font-bold">{srcInfo.stateLabel}</p>
+        {!compact && <p className="text-[11px] text-slate-500 max-w-[270px]">{srcInfo.helpText}</p>}
+        {srcInfo.canOpenOriginal && (
+          <a href={srcInfo.originalUrl} target="_blank" rel="noopener noreferrer"
+            className="mt-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold inline-flex items-center gap-1">
+            Open original <ExternalLink size={11} />
+          </a>
+        )}
+      </div>
+    );
+  }
+
+  if (srcInfo.kind === 'sharepoint_embed' && mediaState?.url) {
+    return (
+      <div data-testid="media-sharepoint-embed" className="w-full h-full flex flex-col bg-white">
+        <iframe
+          title={asset.label || 'SharePoint preview'}
+          src={mediaState.url}
+          sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+          className="w-full flex-1 border-0"
+        />
+        {!compact && srcInfo.canOpenOriginal && (
+          <div className="px-2.5 py-1 bg-slate-900 text-white text-[10px] flex items-center justify-between gap-2">
+            <span className="truncate">{srcInfo.stateLabel}</span>
+            <a href={srcInfo.originalUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-bold text-indigo-300 hover:text-white shrink-0">
+              Open original <ExternalLink size={10} />
+            </a>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const isPdf = srcInfo.kind === 'upload_pdf' || srcInfo.kind === 'direct_pdf' || asset.mediaKind === 'pdf' || asset.kind === 'document';
+  const isVideo = srcInfo.kind === 'upload_video' || srcInfo.kind === 'direct_video';
+  const isImage = srcInfo.kind === 'upload_image' || srcInfo.kind === 'direct_image';
+
+  if (isPdf && mediaState?.url) {
+    return (
+      <div className="w-full h-full flex flex-col bg-slate-100">
+        <iframe
+          title={asset.label || 'PDF Document'}
+          src={mediaState.url}
+          className="w-full flex-1 border-0 bg-white"
+        />
+        {!compact && (
+          <div className="px-3 py-1.5 bg-slate-900 text-white text-[11px] flex items-center justify-between gap-2">
+            <span className="truncate flex items-center gap-1.5"><FileText size={12} /> {asset.fileName || asset.label}</span>
+            <a href={mediaState.url} download={asset.fileName || 'document.pdf'} className="inline-flex items-center gap-1 font-bold text-indigo-300 hover:text-white shrink-0">
+              <Download size={11} /> PDF
+            </a>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (isVideo && mediaState?.url) {
+    return (
+      <video
+        src={mediaState.url}
+        controls={controls}
+        playsInline
+        muted={!controls}
+        loop={!controls}
+        onLoadedMetadata={(e) => {
+          const v = e.currentTarget;
+          if (v.videoWidth > 0 && v.videoHeight > 0) onDimensions?.({ width: v.videoWidth, height: v.videoHeight });
+        }}
+        onError={() => setLoadFailed(true)}
+        className={className}
+        aria-label={alt || asset.altText || asset.label}
+      />
+    );
+  }
+
+  if (isImage && mediaState?.url) {
+    return (
+      <img
+        src={mediaState.url}
+        alt={alt || asset.altText || asset.label}
+        onLoad={(e) => {
+          const img = e.currentTarget;
+          if (img.naturalWidth > 0 && img.naturalHeight > 0) onDimensions?.({ width: img.naturalWidth, height: img.naturalHeight });
+        }}
+        onError={() => setLoadFailed(true)}
+        onClick={onOpenLightbox ? () => onOpenLightbox(asset, mediaState.url) : undefined}
+        className={`${className}${onOpenLightbox ? ' cursor-zoom-in' : ''}`}
+      />
+    );
+  }
+
+  return (
+    <div data-testid="media-fallback-external" className="w-full h-full flex flex-col items-center justify-center bg-slate-50 text-slate-700 p-4 text-center gap-1.5">
+      <ExternalLink size={compact ? 16 : 20} className="text-indigo-600 shrink-0" />
+      <p className="text-xs font-bold break-words max-w-[240px]">{asset.label}</p>
+      {!compact && <p className="text-[11px] text-slate-500 max-w-[260px]">{srcInfo.helpText}</p>}
+      {srcInfo.canOpenOriginal && (
+        <a href={srcInfo.originalUrl} target="_blank" rel="noopener noreferrer"
+          className="mt-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold inline-flex items-center gap-1">
+          Open original <ExternalLink size={11} />
+        </a>
+      )}
+    </div>
+  );
+}
+
+function ThumbnailTile({ asset, api, clientId, deliverableId, active, onSelect }) {
+  const media = useAssetMediaUrl(api, clientId, deliverableId, asset);
+  const srcInfo = media.sourceInfo;
+  const isImg = (srcInfo.kind === 'upload_image' || srcInfo.kind === 'direct_image') && media.url;
+  const isVid = srcInfo.kind === 'upload_video' || srcInfo.kind === 'direct_video';
+  const isPdf = srcInfo.kind === 'upload_pdf' || srcInfo.kind === 'direct_pdf' || asset.kind === 'document';
+
+  return (
+    <button
+      type="button"
+      data-testid={`thumb-asset-${asset.id}`}
+      onClick={onSelect}
+      className={`group relative rounded-xl border overflow-hidden text-left transition-all ${
+        active ? 'border-indigo-600 ring-2 ring-indigo-500/30 bg-indigo-50/40' : 'border-slate-200 bg-white hover:border-slate-300'
+      }`}
+    >
+      <div className="aspect-square w-full bg-slate-100 flex items-center justify-center overflow-hidden relative">
+        {isImg ? (
+          <img src={media.url} alt={asset.altText || asset.label} className="w-full h-full object-cover" />
+        ) : isVid ? (
+          <div className="flex flex-col items-center justify-center text-slate-600 p-2 text-center">
+            <Film size={20} className="text-indigo-600 mb-1" />
+            <span className="text-[10px] font-bold">Video</span>
+          </div>
+        ) : isPdf ? (
+          <div className="flex flex-col items-center justify-center text-slate-600 p-2 text-center">
+            <FileText size={20} className="text-red-500 mb-1" />
+            <span className="text-[10px] font-bold">PDF</span>
+          </div>
+        ) : (
+          <div className="flex flex-col items-center justify-center text-slate-500 p-2 text-center">
+            {srcInfo.kind === 'nas_private' ? <WifiOff size={18} className="text-amber-600 mb-1" /> : <ExternalLink size={18} className="text-indigo-500 mb-1" />}
+            <span className="text-[9px] font-bold truncate max-w-full px-1">{srcInfo.kind === 'nas_private' ? 'NAS' : 'Link'}</span>
+          </div>
+        )}
+        <span className={`absolute top-1 left-1 px-1.5 py-0.5 rounded text-[8px] font-black uppercase tracking-wider ${
+          asset.phase === 'final' ? 'bg-emerald-600 text-white' : 'bg-slate-800/80 text-white'
+        }`}>
+          {asset.phase === 'final' ? 'Final' : 'Ref'}
+        </span>
+        {typeof asset.slideOrder === 'number' && (
+          <span className="absolute top-1 right-1 px-1.5 py-0.5 rounded bg-black/70 text-white text-[9px] font-bold">
+            #{asset.slideOrder}
+          </span>
+        )}
+      </div>
+      <div className="px-2 py-1.5">
+        <p className="text-[11px] font-semibold text-slate-800 truncate">{asset.label}</p>
+        <p className="text-[9px] text-slate-400 truncate">
+          {ASSET_KINDS.find(k => k.id === asset.kind)?.label || asset.kind}
+          {asset.sizeBytes ? ` · ${formatBytes(asset.sizeBytes)}` : ''}
+        </p>
+      </div>
+    </button>
+  );
+}
+
+export default function StudioAssetViewer({ item, api, isClientView = false }) {
+  const allAssets = useMemo(() => {
+    const raw = Array.isArray(item?.assets) ? item.assets : [];
+    return organizeDeliverableMedia(raw).slides.concat(
+      raw.filter(a => a.kind === 'cover' || a.kind === 'profile_photo')
+    );
+  }, [item?.assets]);
+
+  const finalAssets = useMemo(() => allAssets.filter(a => a.phase === 'final'), [allAssets]);
+  const refAssets = useMemo(() => allAssets.filter(a => a.phase === 'reference'), [allAssets]);
+  const [phaseTab, setPhaseTab] = useState(() => (finalAssets.length > 0 ? 'final' : 'all'));
+  const [idx, setIdx] = useState(0);
+  const [lightbox, setLightbox] = useState(null);
+  const touchStartX = useRef(null);
+
+  const visible = useMemo(() => {
+    if (phaseTab === 'final') return finalAssets;
+    if (phaseTab === 'reference') return refAssets;
+    return allAssets;
+  }, [phaseTab, finalAssets, refAssets, allAssets]);
+
+  const safeIdx = visible.length ? Math.min(idx, visible.length - 1) : 0;
+  const active = visible[safeIdx] || null;
+  const media = useAssetMediaUrl(api, item?.clientId, item?.id, active);
+
+  useEffect(() => {
+    if (!lightbox) return;
+    const onKey = (e) => {
+      if (e.key === 'Escape') setLightbox(null);
+      if (e.key === 'ArrowRight' && visible.length > 1) setIdx(i => Math.min(visible.length - 1, i + 1));
+      if (e.key === 'ArrowLeft' && visible.length > 1) setIdx(i => Math.max(0, i - 1));
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [lightbox, visible.length]);
+
+  if (!allAssets.length) {
+    return (
+      <div data-testid="panel-asset-viewer" className="rounded-2xl border border-dashed border-slate-200 bg-white p-6 text-center text-xs text-slate-400">
+        No assets attached to this deliverable yet.
+      </div>
+    );
+  }
+
+  return (
+    <div data-testid="panel-asset-viewer" className="space-y-3">
+      {/* Phase separation bar (Final vs Reference) */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1">
+          {[
+            ['all', `All (${allAssets.length})`],
+            ['final', `Final (${finalAssets.length})`],
+            ['reference', `Reference (${refAssets.length})`],
+          ].map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              data-testid={`button-viewer-phase-${id}`}
+              onClick={() => { setPhaseTab(id); setIdx(0); }}
+              className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors ${
+                phaseTab === id ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {visible.length > 1 && (
+          <span className="text-[11px] font-bold text-slate-500">
+            {safeIdx + 1} / {visible.length}
+          </span>
+        )}
+      </div>
+
+      {/* Main Viewer Stage with touch swipe & prev/next */}
+      {active ? (
+        <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-sm">
+          <div className="px-3 py-2 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase tracking-wider ${
+                active.phase === 'final' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-slate-100 text-slate-600 border border-slate-200'
+              }`}>
+                {active.phase === 'final' ? 'Final asset' : 'Reference asset'}
+              </span>
+              {typeof active.slideOrder === 'number' && (
+                <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[9px] font-black">Slide #{active.slideOrder}</span>
+              )}
+              <span className="text-xs font-bold text-slate-900 truncate">{active.label}</span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {(media.sourceInfo.kind === 'upload_image' || media.sourceInfo.kind === 'direct_image') && media.url && (
+                <button
+                  type="button"
+                  data-testid="button-open-lightbox"
+                  onClick={() => setLightbox({ asset: active, url: media.url })}
+                  className="px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1"
+                >
+                  <Maximize2 size={11} /> Full size
+                </button>
+              )}
+              {isHttps(active.url) && (
+                <a
+                  href={active.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold text-indigo-700 inline-flex items-center gap-1"
+                >
+                  Open original <ExternalLink size={11} />
+                </a>
+              )}
+            </div>
+          </div>
+
+          <div
+            className="relative w-full bg-slate-950 flex items-center justify-center min-h-[240px] max-h-[420px] overflow-hidden"
+            onTouchStart={(e) => { touchStartX.current = e.touches?.[0]?.clientX ?? null; }}
+            onTouchEnd={(e) => {
+              if (touchStartX.current === null || visible.length <= 1) return;
+              const dx = (e.changedTouches?.[0]?.clientX ?? touchStartX.current) - touchStartX.current;
+              touchStartX.current = null;
+              if (dx < -40) setIdx(i => Math.min(visible.length - 1, i + 1));
+              else if (dx > 40) setIdx(i => Math.max(0, i - 1));
+            }}
+          >
+            <div className="w-full h-[320px] flex items-center justify-center">
+              <MediaSurface
+                asset={active}
+                mediaState={media}
+                className="max-w-full max-h-full object-contain"
+                controls={true}
+                onOpenLightbox={(a, url) => setLightbox({ asset: a, url })}
+              />
+            </div>
+
+            {visible.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  data-testid="button-viewer-prev"
+                  disabled={safeIdx === 0}
+                  onClick={() => setIdx(i => Math.max(0, i - 1))}
+                  aria-label="Previous asset"
+                  className="absolute left-2 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-black/65 text-white flex items-center justify-center disabled:opacity-30 hover:bg-black/85"
+                >
+                  <ChevronLeft size={16} />
+                </button>
+                <button
+                  type="button"
+                  data-testid="button-viewer-next"
+                  disabled={safeIdx >= visible.length - 1}
+                  onClick={() => setIdx(i => Math.min(visible.length - 1, i + 1))}
+                  aria-label="Next asset"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-black/65 text-white flex items-center justify-center disabled:opacity-30 hover:bg-black/85"
+                >
+                  <ChevronRight size={16} />
+                </button>
+              </>
+            )}
+          </div>
+
+          {/* Asset details footer */}
+          <div className="px-3 py-2 bg-slate-50 border-t border-slate-100 space-y-1 text-[11px] text-slate-600">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-slate-700">{media.sourceInfo.stateLabel}</span>
+              {media.sourceInfo.usingAlternatePreview && (
+                <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-bold">Using alternate preview link</span>
+              )}
+              {active.width && active.height && <span>{active.width}×{active.height}px</span>}
+              {active.sizeBytes && <span>{formatBytes(active.sizeBytes)}</span>}
+            </div>
+            {active.altText && <p><span className="font-bold text-slate-400 uppercase text-[9px]">Alt text:</span> {active.altText}</p>}
+            {!isClientView && active.slideNote && (
+              <p className="text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1 flex items-center gap-1">
+                <Lock size={10} className="shrink-0" /> <b>Internal note:</b> {active.slideNote}
+              </p>
+            )}
+          </div>
+        </div>
+      ) : (
+        <p className="text-xs text-slate-400 text-center py-6">No {phaseTab} assets in this deliverable.</p>
+      )}
+
+      {/* Thumbnail strip */}
+      {visible.length > 1 && (
+        <div className="grid grid-cols-3 @xl:grid-cols-4 gap-2">
+          {visible.map((a, i) => (
+            <ThumbnailTile
+              key={a.id || i}
+              asset={a}
+              api={api}
+              clientId={item.clientId}
+              deliverableId={item.id}
+              active={i === safeIdx}
+              onSelect={() => setIdx(i)}
+            />
+          ))}
+        </div>
+      )}
+
+      {/* Full-size Image Lightbox */}
+      {lightbox && (
+        <div
+          data-testid="modal-asset-lightbox"
+          role="dialog"
+          aria-modal="true"
+          aria-label={lightbox.asset.label}
+          className="fixed inset-0 z-[150] bg-slate-950/90 flex flex-col items-center justify-center p-4"
+          onMouseDown={(e) => { if (e.target === e.currentTarget) setLightbox(null); }}
+        >
+          <div className="w-full max-w-4xl flex items-center justify-between text-white mb-3 gap-2">
+            <div className="min-w-0">
+              <p className="text-sm font-bold truncate">{lightbox.asset.label}</p>
+              {lightbox.asset.altText && <p className="text-xs text-slate-300 truncate">{lightbox.asset.altText}</p>}
+            </div>
+            <button
+              type="button"
+              data-testid="button-close-lightbox"
+              onClick={() => setLightbox(null)}
+              aria-label="Close full-size viewer"
+              className="p-2 rounded-full bg-white/10 hover:bg-white/20 text-white shrink-0"
+            >
+              <X size={18} />
+            </button>
+          </div>
+          <img
+            src={lightbox.url}
+            alt={lightbox.asset.altText || lightbox.asset.label}
+            className="max-w-full max-h-[80dvh] object-contain rounded-xl shadow-2xl"
+          />
+        </div>
+      )}
+    </div>
+  );
+}
