@@ -5,6 +5,7 @@ import {
   Plus, ChevronLeft, ChevronRight, CalendarDays, LayoutList, Eye, Users, Copy, Archive, ArchiveRestore,
   Pencil, Share2, EyeOff, CalendarCheck, Undo2, BellRing, ExternalLink, Link2, CheckCircle2,
   AlertTriangle, Sparkles, X, Clock, RefreshCw, Lock, Settings2, Upload, ArrowUp, ArrowDown, Film, FileText, Image as ImageIcon, Tag,
+  Maximize2, Minimize2,
 } from 'lucide-react';
 import {
   createStudioApi, TYPES, PLATFORMS, ASSET_KINDS, TIMEZONES, stageLabel, isHttps, localToUtc, utcToLocal,
@@ -25,7 +26,7 @@ import StudioReminderLog, { canSeeReminderLog } from './StudioReminderLog.jsx';
 import StudioRepository from './StudioRepository.jsx';
 import CampaignPicker from './CampaignPicker.jsx';
 import {
-  inputCls, btnPrimary, btnAccent, btnGhost, StageBadge, UrgencyTag, Field, Sheet, ErrorBanner,
+  inputCls, btnPrimary, btnAccent, btnGhost, StageBadge, StageStepper, UrgencyTag, Field, Sheet, ErrorBanner,
   SkeletonList, EmptyState, ThreadPanel,
 } from './StudioUI.jsx';
 
@@ -63,7 +64,13 @@ export default function StudioWorkspace({ auth, apiBase, currentUser }) {
   const [showArchived, setShowArchived] = useState(false);
   const initialLink = useRef(peekStudioLink()).current;
   const [selectedId, setSelectedId] = useState(() => initialLink?.item || null);
+  const [detailExpanded, setDetailExpanded] = useState(false);
+  const [stageNav, setStageNav] = useState(null); // { tab, stepId, seq }
   const [editing, setEditing] = useState(null); // {} for create, item for edit
+  const openAtStage = useCallback((item, step) => {
+    setSelectedId(item.id);
+    if (step?.targetTab) setStageNav({ tab: step.targetTab, stepId: step.id, seq: Date.now() });
+  }, []);
 
   // Reveal a deep-linked record: no saved filter, month or preview mode may hide it.
   const linkRevealed = useRef(!initialLink);
@@ -351,8 +358,12 @@ export default function StudioWorkspace({ auth, apiBase, currentUser }) {
           />
         </div>
       ) : (
-      <div className="@4xl:grid @4xl:grid-cols-[minmax(0,1fr)_380px] gap-4 items-start">
-        <div className="min-w-0 bg-white rounded-2xl border border-slate-200 p-2.5 @3xl:p-5">
+      <div className={
+        selected
+          ? (detailExpanded ? 'grid grid-cols-1 gap-4 items-start' : '@4xl:grid @4xl:grid-cols-[minmax(340px,42%)_minmax(0,58%)] gap-4 items-start')
+          : '@4xl:grid @4xl:grid-cols-[minmax(0,1fr)_280px] gap-4 items-start'
+      }>
+        <div className={`min-w-0 bg-white rounded-2xl border border-slate-200 p-2.5 @3xl:p-4 ${selected && detailExpanded ? 'hidden' : ''}`}>
           {activeView === 'log' ? <StudioReminderLog api={api} boot={boot} clientFilter={clientF} /> : items === null ? <SkeletonList /> : activeView === 'campaigns' ? (
             <CampaignsOverview
               api={api}
@@ -420,27 +431,57 @@ export default function StudioWorkspace({ auth, apiBase, currentUser }) {
                 <EmptyState icon={<LayoutList size={20} />} title="No deliverables match" body="Change filters, or add content to start tracking." />
               ) : (
                 <div className="rounded-2xl border border-slate-200 bg-white/70 overflow-hidden">
-                  <div className="hidden @3xl:grid grid-cols-[2fr_1fr_1fr_1fr_1.3fr] gap-2 px-3 py-2 text-[10px] font-black uppercase tracking-widest text-slate-400 border-b border-slate-200">
-                    <span>Deliverable</span><span>Owner</span><span>Production due</span><span>Posting</span><span>Stage</span>
+                  <div className={`hidden @3xl:grid gap-2 px-3 py-2 text-[10px] font-black uppercase tracking-widest text-slate-400 border-b border-slate-200 ${
+                    selected ? 'grid-cols-[minmax(0,1.2fr)_minmax(150px,1fr)]' : 'grid-cols-[1.8fr_0.9fr_0.9fr_1fr_1.4fr]'
+                  }`}>
+                    <span>Deliverable</span>
+                    {!selected && <><span>Owner</span><span>Production due</span><span>Posting</span></>}
+                    <span>Stage pipeline</span>
                   </div>
                   {[...filtered].sort((a, b) => String(a.productionDueDate || '9').localeCompare(String(b.productionDueDate || '9'))).map(i => {
                     const camp = campaignInfo(i.clientId, i.campaignId);
                     return (
-                    <button key={i.id} data-testid={`row-deliverable-${i.id}`} onClick={() => setSelectedId(i.id)}
-                      className={`w-full text-left grid grid-cols-1 @3xl:grid-cols-[2fr_1fr_1fr_1fr_1.3fr] gap-1 @3xl:gap-2 px-3 py-2.5 border-b border-slate-100 last:border-0 hover:bg-indigo-50 transition-colors ${i.id === selectedId ? 'bg-indigo-50' : ''} ${i.archived ? 'opacity-60' : ''}`}>
-                      <span className="min-w-0"><span className="block text-sm font-bold truncate">{i.title}</span><span className="text-[11px] text-slate-500">{clientName(i.clientId)} · {i.type}{camp ? ` · ${camp.name}${camp.archived ? ' (Archived)' : ''}` : ''}</span></span>
-                      <span className="text-xs text-slate-600">{mode === 'team' ? ownerName(i.ownerId) : ''}</span>
-                      <span className="text-xs text-slate-600">{mode === 'team' ? (i.productionDueDate || 'Not set') : ''}</span>
-                      <span className="text-xs text-slate-600">{i.plannedAt ? `${fmtInstant(i.plannedAt, i.timezone)} ${tzShort(i.timezone)}` : 'Unscheduled'}</span>
-                      <span className="flex items-center gap-1.5 flex-wrap"><StageBadge stage={i.stage} />{i.scheduled && <CalendarCheck size={13} className="text-emerald-600" aria-label="Scheduled" />}<UrgencyTag u={urgency(i)} /></span>
-                    </button>
+                    <div
+                      key={i.id}
+                      role="button"
+                      tabIndex={0}
+                      data-testid={`row-deliverable-${i.id}`}
+                      onClick={() => setSelectedId(i.id)}
+                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelectedId(i.id); } }}
+                      className={`w-full text-left cursor-pointer grid grid-cols-1 gap-1.5 @3xl:gap-2 px-3 py-2.5 border-b border-slate-100 last:border-0 hover:bg-indigo-50 transition-colors items-center ${
+                        selected ? '@3xl:grid-cols-[minmax(0,1.2fr)_minmax(150px,1fr)]' : '@3xl:grid-cols-[1.8fr_0.9fr_0.9fr_1fr_1.4fr]'
+                      } ${i.id === selectedId ? 'bg-indigo-50' : ''} ${i.archived ? 'opacity-60' : ''}`}
+                    >
+                      <span className="min-w-0">
+                        <span className="block text-sm font-bold truncate">{i.title}</span>
+                        <span className="block text-[11px] text-slate-500 truncate">
+                          {clientName(i.clientId)} · {i.type}{camp ? ` · ${camp.name}${camp.archived ? ' (Archived)' : ''}` : ''}
+                        </span>
+                        {selected && (
+                          <span className="block text-[10px] text-slate-400 truncate mt-0.5">
+                            {mode === 'team' ? `${ownerName(i.ownerId)} · ` : ''}{i.plannedAt ? `${fmtInstant(i.plannedAt, i.timezone)} ${tzShort(i.timezone)}` : 'Unscheduled'}
+                          </span>
+                        )}
+                      </span>
+                      {!selected && (
+                        <>
+                          <span className="text-xs text-slate-600 truncate">{mode === 'team' ? ownerName(i.ownerId) : ''}</span>
+                          <span className="text-xs text-slate-600">{mode === 'team' ? (i.productionDueDate || 'Not set') : ''}</span>
+                          <span className="text-xs text-slate-600">{i.plannedAt ? `${fmtInstant(i.plannedAt, i.timezone)} ${tzShort(i.timezone)}` : 'Unscheduled'}</span>
+                        </>
+                      )}
+                      <span className="flex items-center justify-between gap-2 flex-wrap">
+                        <StageStepper item={i} compact onSelectStage={(step) => openAtStage(i, step)} />
+                        <UrgencyTag u={urgency(i)} />
+                      </span>
+                    </div>
                   ); })}
                 </div>
               )}
               <div>
                 <h3 className="cs-display text-xl mb-2">Without a posting date <span className="text-sm text-slate-400">({unscheduled.length})</span></h3>
                 {unscheduled.length === 0 ? <p className="text-xs text-slate-400">Every deliverable has a planned post time.</p> : (
-                  <div className="space-y-1.5">{unscheduled.map(i => <Row key={i.id} i={i} active={i.id === selectedId} onOpen={() => setSelectedId(i.id)} clientName={clientName(i.clientId)} campaign={campaignInfo(i.clientId, i.campaignId)} />)}</div>
+                  <div className="space-y-1.5">{unscheduled.map(i => <Row key={i.id} i={i} active={i.id === selectedId} onOpen={() => setSelectedId(i.id)} onSelectStage={(step) => openAtStage(i, step)} clientName={clientName(i.clientId)} campaign={campaignInfo(i.clientId, i.campaignId)} />)}</div>
                 )}
               </div>
             </section>
@@ -448,11 +489,27 @@ export default function StudioWorkspace({ auth, apiBase, currentUser }) {
         </div>
 
         {selected ? (
-          <div className="fixed inset-0 z-[110] bg-white overflow-y-auto @4xl:static @4xl:z-auto @4xl:bg-transparent @4xl:overflow-visible @4xl:sticky @4xl:top-4">
-            <Detail key={selected.id} item={selected} api={api} boot={boot} mode={mode} editable={editable.has(selected.clientId)}
-              clientName={clientName(selected.clientId)} ownerName={ownerName} campaign={campaignInfo(selected.clientId, selected.campaignId)} currentUser={currentUser}
-              onClose={() => setSelectedId(null)} onChange={upsert} onEdit={() => setEditing(selected)}
-              onDuplicated={(d) => { upsert(d); setSelectedId(d.id); }} onReload={loadItems} />
+          <div className="fixed inset-0 z-[110] bg-white overflow-y-auto @4xl:static @4xl:z-auto @4xl:bg-transparent @4xl:overflow-visible @4xl:sticky @4xl:top-3">
+            <Detail
+              key={selected.id}
+              item={selected}
+              api={api}
+              boot={boot}
+              mode={mode}
+              editable={editable.has(selected.clientId)}
+              clientName={clientName(selected.clientId)}
+              ownerName={ownerName}
+              campaign={campaignInfo(selected.clientId, selected.campaignId)}
+              currentUser={currentUser}
+              stageNav={stageNav}
+              expanded={detailExpanded}
+              onToggleExpand={() => setDetailExpanded(v => !v)}
+              onClose={() => { setSelectedId(null); setDetailExpanded(false); }}
+              onChange={upsert}
+              onEdit={() => setEditing(selected)}
+              onDuplicated={(d) => { upsert(d); setSelectedId(d.id); }}
+              onReload={loadItems}
+            />
           </div>
         ) : (
           <div className="hidden @4xl:block rounded-3xl border border-dashed border-slate-200 p-8 text-center text-xs text-slate-400">
@@ -689,10 +746,16 @@ function CampaignsOverview({ api, boot, items, enabledClients, editable, clientN
   );
 }
 
-function Row({ i, active, onOpen, clientName, campaign }) {
+function Row({ i, active, onOpen, onSelectStage, clientName, campaign }) {
   return (
-    <button data-testid={`card-content-${i.id}`} onClick={onOpen}
-      className={`w-full text-left grid grid-cols-[auto_minmax(0,1fr)] @3xl:grid-cols-[auto_minmax(0,1fr)_160px_150px] items-center gap-x-3 gap-y-1 rounded-xl border px-3 py-2.5 transition-colors ${rowTone(i)} ${active ? '!bg-indigo-50 border-indigo-200' : 'hover:bg-slate-50'} ${i.archived ? 'opacity-60' : ''}`}>
+    <div
+      role="button"
+      tabIndex={0}
+      data-testid={`card-content-${i.id}`}
+      onClick={onOpen}
+      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen?.(); } }}
+      className={`w-full text-left cursor-pointer grid grid-cols-[auto_minmax(0,1fr)] @3xl:grid-cols-[auto_minmax(0,1fr)_140px_150px] items-center gap-x-3 gap-y-1 rounded-xl border px-3 py-2.5 transition-colors ${rowTone(i)} ${active ? '!bg-indigo-50 border-indigo-200' : 'hover:bg-slate-50'} ${i.archived ? 'opacity-60' : ''}`}
+    >
       <span className={`w-6 h-6 rounded-md text-[10px] font-bold flex items-center justify-center ${typeChip[i.type] || 'bg-slate-100 text-slate-600'}`}>{(i.type || '?')[0]}</span>
       <span className="min-w-0">
         <span className="block text-sm font-semibold truncate">{i.title}</span>
@@ -702,16 +765,16 @@ function Row({ i, active, onOpen, clientName, campaign }) {
         <span className="block text-xs text-slate-700 truncate">{(i.platforms || []).join(' · ') || 'No platforms'}</span>
         <span className="block text-[11px] text-slate-400">{i.plannedAt ? `${fmtInstant(i.plannedAt, i.timezone, { day: undefined, month: undefined })} ${tzShort(i.timezone)}` : 'No posting date'}</span>
       </span>
-      <span className="col-start-2 @3xl:col-start-auto flex @3xl:flex-col items-start gap-1">
-        <StatusPill i={i} />
-        <span className={`inline-flex items-center gap-1 text-[10px] ${i.scheduled ? 'text-blue-600 font-semibold' : 'text-slate-400'}`}><Clock size={10} />{i.scheduled ? 'Scheduled' : 'Not scheduled'}</span>
+      <span className="col-start-2 @3xl:col-start-auto flex items-center justify-between gap-1.5">
+        <StageStepper item={i} compact onSelectStage={(step) => (onSelectStage ? onSelectStage(step) : onOpen?.())} />
       </span>
-    </button>
+    </div>
   );
 }
 
-function Detail({ item, api, boot, mode, editable, clientName, ownerName, campaign, currentUser, onClose, onChange, onEdit, onDuplicated, onReload }) {
-  const [tab, setTab] = useState('overview');
+function Detail({ item, api, boot, mode, editable, clientName, ownerName, campaign, currentUser, stageNav, expanded, onToggleExpand, onClose, onChange, onEdit, onDuplicated, onReload }) {
+  const [tab, setTab] = useState(() => stageNav?.tab || 'preview');
+  const [activeStepId, setActiveStepId] = useState(() => stageNav?.stepId || null);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -720,6 +783,13 @@ function Detail({ item, api, boot, mode, editable, clientName, ownerName, campai
   const preview = mode === 'client';
   const canAct = editable && !preview;
   const visibleToClient = clientVisible(item);
+
+  useEffect(() => {
+    if (stageNav?.tab) {
+      setTab(stageNav.tab);
+      setActiveStepId(stageNav.stepId || null);
+    }
+  }, [stageNav?.seq, stageNav?.tab, stageNav?.stepId]);
 
   const run = async (label, body, after) => {
     setBusy(label); setError(''); setNotice(''); setWarning('');
@@ -741,50 +811,84 @@ function Detail({ item, api, boot, mode, editable, clientName, ownerName, campai
     ? [['overview', 'Overview'], ['preview', 'Preview'], ['assets', 'Assets'], ['approvals', 'Approvals'], ['chat', 'Client chat']]
     : [['overview', 'Overview'], ['preview', 'Preview'], ['assets', 'Assets'], ['approvals', 'Approvals'], ['chat', 'Chat'], ['history', 'History']];
 
+  const compactActionCls = 'inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 bg-white text-slate-700 text-[11px] font-semibold hover:bg-slate-50 disabled:opacity-50 transition-colors';
+
   return (
     <article data-testid="panel-deliverable-detail" className="cs-rise @4xl:rounded-2xl @4xl:border border-slate-200 bg-white @4xl:shadow-sm min-h-full @4xl:min-h-0">
-      <header className="p-4 border-b border-slate-200">
-        <div className="flex items-start gap-2">
-          <button data-testid="button-close-detail" onClick={onClose} className="p-1.5 -ml-1 rounded-full hover:bg-slate-100" aria-label="Close detail"><X size={16} /></button>
-          <div className="flex-1 min-w-0">
-            <p className="text-[10px] font-black uppercase tracking-[0.16em] text-slate-400">{item.type} · {clientName} · rev {item.revision}</p>
-            <h3 data-testid="text-detail-title" className="cs-display text-2xl leading-tight break-words">{item.title}</h3>
-            <div className="flex flex-wrap items-center gap-1.5 mt-2">
-              <StageBadge stage={item.stage} testid="status-detail-stage" />
-              {item.archived && <span className="text-[10px] font-bold uppercase text-slate-500">Archived</span>}
-              {item.shared ? <span className="text-[10px] font-bold uppercase text-slate-900">Shared</span> : <span className="text-[10px] font-bold uppercase text-slate-400">Not shared</span>}
-              <UrgencyTag u={urgency(item)} />
+      <header className="px-4 py-3 border-b border-slate-200 space-y-2.5">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="flex items-start gap-2 min-w-0 flex-1">
+            <button data-testid="button-close-detail" onClick={onClose} className="p-1 -ml-1 mt-0.5 rounded-full hover:bg-slate-100 shrink-0" aria-label="Close detail"><X size={15} /></button>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 flex-wrap text-[10px] font-black uppercase tracking-[0.14em] text-slate-400">
+                <span>{item.type} · {clientName} · rev {item.revision}</span>
+                {item.archived && <span className="text-slate-500">· Archived</span>}
+                <span className={item.shared ? 'text-slate-800' : 'text-slate-400'}>· {item.shared ? 'Shared' : 'Not shared'}</span>
+                <UrgencyTag u={urgency(item)} />
+              </div>
+              <h3 data-testid="text-detail-title" className="cs-display text-lg leading-snug break-words mt-0.5">{item.title}</h3>
             </div>
           </div>
-        </div>
-        {preview && !visibleToClient && (
-          <p data-testid="status-hidden-from-client" className="mt-3 text-xs rounded-xl bg-slate-100 text-slate-600 px-3 py-2 flex gap-2 items-center"><EyeOff size={13} /> Client members cannot see this record.</p>
-        )}
-        {canAct && (
-          <div className="flex flex-wrap gap-1.5 mt-3">
-            {!item.archived && <button data-testid="button-edit-deliverable" onClick={onEdit} className={btnGhost}><Pencil size={12} /> Edit</button>}
-            <button data-testid="button-duplicate-deliverable" disabled={!!busy} onClick={() => run('dup', { action: 'duplicate' })} className={btnGhost}><Copy size={12} /> Duplicate</button>
-            {!item.archived && (item.shared
-              ? <button data-testid="button-unshare" disabled={!!busy} onClick={() => setDialog('unshare')} className={btnGhost}><EyeOff size={12} /> Unshare</button>
-              : <button data-testid="button-share" disabled={!!busy} onClick={() => run('share', { action: 'share' })} className={btnGhost}><Share2 size={12} /> Share</button>)}
-            {item.archived
-              ? <button data-testid="button-restore" disabled={!!busy} onClick={() => run('restore', { action: 'restore' })} className={btnGhost}><ArchiveRestore size={12} /> Restore</button>
-              : <button data-testid="button-archive" disabled={!!busy} onClick={() => setDialog('archive')} className={btnGhost}><Archive size={12} /> Archive</button>}
+
+          <div className="flex flex-wrap items-center gap-1 shrink-0">
+            {canAct && (
+              <>
+                {!item.archived && <button data-testid="button-edit-deliverable" onClick={onEdit} className={compactActionCls}><Pencil size={11} /> Edit</button>}
+                <button data-testid="button-duplicate-deliverable" disabled={!!busy} onClick={() => run('dup', { action: 'duplicate' })} className={compactActionCls}><Copy size={11} /> Duplicate</button>
+                {!item.archived && (item.shared
+                  ? <button data-testid="button-unshare" disabled={!!busy} onClick={() => setDialog('unshare')} className={compactActionCls}><EyeOff size={11} /> Unshare</button>
+                  : <button data-testid="button-share" disabled={!!busy} onClick={() => run('share', { action: 'share' })} className={compactActionCls}><Share2 size={11} /> Share</button>)}
+                {item.archived
+                  ? <button data-testid="button-restore" disabled={!!busy} onClick={() => run('restore', { action: 'restore' })} className={compactActionCls}><ArchiveRestore size={11} /> Restore</button>
+                  : <button data-testid="button-archive" disabled={!!busy} onClick={() => setDialog('archive')} className={compactActionCls}><Archive size={11} /> Archive</button>}
+              </>
+            )}
+            <button
+              type="button"
+              data-testid="button-toggle-detail-expand"
+              onClick={onToggleExpand}
+              title={expanded ? 'Return to split view' : 'Expand viewer to full width'}
+              aria-label={expanded ? 'Return to split view' : 'Expand viewer to full width'}
+              className={`hidden @4xl:inline-flex ${compactActionCls}`}
+            >
+              {expanded ? <Minimize2 size={11} /> : <Maximize2 size={11} />}
+            </button>
           </div>
+        </div>
+
+        {/* Clickable Stage Pipeline */}
+        <div className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 flex flex-col gap-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <StageBadge stage={item.stage} testid="status-detail-stage" />
+            <span className="text-[10px] font-semibold text-slate-400">Click any stage to inspect</span>
+          </div>
+          <StageStepper
+            item={item}
+            activeStepId={activeStepId}
+            testid="stage-stepper-detail"
+            onSelectStage={(step) => {
+              setActiveStepId(step.id);
+              setTab(step.targetTab);
+            }}
+          />
+        </div>
+
+        {preview && !visibleToClient && (
+          <p data-testid="status-hidden-from-client" className="text-xs rounded-xl bg-slate-100 text-slate-600 px-3 py-2 flex gap-2 items-center"><EyeOff size={13} /> Client members cannot see this record.</p>
         )}
-        {error && <div className="mt-3"><ErrorBanner message={error} /></div>}
-        {warning && <p data-testid="status-email-warning" role="status" className="mt-3 text-xs font-semibold text-amber-800 rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 flex gap-2"><AlertTriangle size={13} className="mt-0.5 shrink-0" />{warning} Do not repeat the action; check the delivery log in Control Center.</p>}
-        {notice && !warning && <p data-testid="status-detail-notice" className="mt-3 text-xs font-semibold text-emerald-700">{notice}</p>}
+        {error && <ErrorBanner message={error} />}
+        {warning && <p data-testid="status-email-warning" role="status" className="text-xs font-semibold text-amber-800 rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 flex gap-2"><AlertTriangle size={13} className="mt-0.5 shrink-0" />{warning} Do not repeat the action; check the delivery log in Control Center.</p>}
+        {notice && !warning && <p data-testid="status-detail-notice" className="text-xs font-semibold text-emerald-700">{notice}</p>}
       </header>
 
-      <nav className="flex gap-1 px-3 pt-3 overflow-x-auto" role="tablist">
+      <nav className="flex items-center gap-1 px-3 pt-2.5 pb-1 border-b border-slate-100 overflow-x-auto" role="tablist">
         {tabs.map(([id, label]) => (
           <button key={id} role="tab" aria-selected={tab === id} data-testid={`tab-detail-${id}`} onClick={() => setTab(id)}
-            className={`px-3 py-1.5 rounded-full text-[11px] font-bold whitespace-nowrap ${tab === id ? 'bg-indigo-50 text-indigo-700' : 'text-slate-500 hover:bg-slate-100'}`}>{label}</button>
+            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap transition-colors ${tab === id ? 'bg-indigo-50 text-indigo-700' : 'text-slate-500 hover:bg-slate-100'}`}>{label}</button>
         ))}
       </nav>
 
-      <div className="p-4 space-y-4">
+      <div className="p-3.5 space-y-4">
         {tab === 'overview' && (
           <div className="space-y-4">
             <dl className="grid grid-cols-2 gap-3 text-xs">

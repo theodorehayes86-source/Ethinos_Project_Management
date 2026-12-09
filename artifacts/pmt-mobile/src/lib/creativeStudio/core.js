@@ -357,6 +357,58 @@ export const STAGES = {
 };
 export const stageLabel = (s) => STAGES[s]?.label || s || 'Unknown';
 
+export const STAGE_PIPELINE = [
+  { id: 'draft', label: 'Internal draft', shortLabel: 'Draft', targetTab: 'overview' },
+  { id: 'reference', label: 'Reference review', shortLabel: 'Ref', targetTab: 'approvals' },
+  { id: 'production', label: 'In production', shortLabel: 'Prod', targetTab: 'assets' },
+  { id: 'final', label: 'Final approval', shortLabel: 'Final', targetTab: 'preview' },
+  { id: 'scheduled', label: 'Scheduled', shortLabel: 'Sched', targetTab: 'overview' },
+];
+
+/**
+ * Map a deliverable's current stage & schedule flag into 5 clickable pipeline nodes
+ * (done | active | waiting | changes | upcoming) plus remaining step count.
+ */
+export function computeStageSteps(item) {
+  const stage = item?.stage || 'internal_draft';
+  const isScheduled = Boolean(item?.scheduled);
+  let statuses;
+  if (stage === 'final_approved' && isScheduled) {
+    statuses = ['done', 'done', 'done', 'done', 'done'];
+  } else if (stage === 'final_approved') {
+    statuses = ['done', 'done', 'done', 'done', 'active'];
+  } else if (stage === 'final_changes') {
+    statuses = ['done', 'done', 'done', 'changes', 'upcoming'];
+  } else if (stage === 'awaiting_final' || stage === 'final_review') {
+    statuses = ['done', 'done', 'done', 'waiting', 'upcoming'];
+  } else if (stage === 'in_production') {
+    statuses = ['done', 'done', 'active', 'upcoming', 'upcoming'];
+  } else if (stage === 'reference_changes') {
+    statuses = ['done', 'changes', 'upcoming', 'upcoming', 'upcoming'];
+  } else if (stage === 'awaiting_reference' || stage === 'reference_review') {
+    statuses = ['done', 'waiting', 'upcoming', 'upcoming', 'upcoming'];
+  } else {
+    statuses = ['active', 'upcoming', 'upcoming', 'upcoming', 'upcoming'];
+  }
+
+  const statusTextFor = (status) => {
+    if (status === 'done') return 'Completed';
+    if (status === 'waiting') return 'Awaiting client approval';
+    if (status === 'changes') return 'Changes requested';
+    if (status === 'active') return 'Current stage';
+    return 'Remaining';
+  };
+
+  const steps = STAGE_PIPELINE.map((step, idx) => ({
+    ...step,
+    status: statuses[idx],
+    statusText: `${step.label}: ${statusTextFor(statuses[idx])}`,
+  }));
+  const remainingCount = steps.filter(s => s.status === 'upcoming').length;
+  const activeStep = steps.find(s => ['changes', 'waiting', 'active'].includes(s.status)) || steps[steps.length - 1];
+  return { steps, remainingCount, activeStep, allDone: steps.every(s => s.status === 'done') };
+}
+
 export const newKey = () => (globalThis.crypto?.randomUUID ? crypto.randomUUID()
   : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
 
