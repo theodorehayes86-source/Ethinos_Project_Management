@@ -43,10 +43,79 @@ export function formatBytes(bytes) {
   return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
+export const ALWAYS_ON_CAMPAIGN_ID = '__always_on__';
+export const ALWAYS_ON_CAMPAIGN_LABEL = 'Always-on / Brand-wide';
+
 export function campaignFor(boot, clientId, campaignId) {
   if (!campaignId) return null;
+  if (campaignId === ALWAYS_ON_CAMPAIGN_ID) {
+    return { id: ALWAYS_ON_CAMPAIGN_ID, clientId, name: ALWAYS_ON_CAMPAIGN_LABEL, archived: false, isAlwaysOn: true, defaults: null };
+  }
   const list = boot?.campaigns?.[clientId] || [];
   return list.find(c => c.id === campaignId) || null;
+}
+
+export function applyCampaignDefaultsToForm(form, defaults, { overwrite = false } = {}) {
+  if (!defaults || typeof defaults !== 'object') return form;
+  const next = { ...form };
+  if (Array.isArray(defaults.platforms) && defaults.platforms.length > 0 && (overwrite || !form.platforms?.length)) {
+    next.platforms = [...defaults.platforms];
+  }
+  if (Array.isArray(defaults.hashtags) && defaults.hashtags.length > 0 && (overwrite || !String(form.hashtagsText || '').trim())) {
+    next.hashtagsText = defaults.hashtags.join(' ');
+  }
+  if (defaults.previewSpecId && (overwrite || !form.previewSpecId)) {
+    next.previewSpecId = defaults.previewSpecId;
+  }
+  if (defaults.profileHandle && (overwrite || !String(form.profileHandle || '').trim())) {
+    next.profileHandle = defaults.profileHandle;
+  }
+  if (defaults.profileName && (overwrite || !String(form.profileName || '').trim())) {
+    next.profileName = defaults.profileName;
+  }
+  return next;
+}
+
+export function groupDeliverablesByCampaign(items, boot, clientNames) {
+  const map = new Map();
+  for (const item of items || []) {
+    const isAlwaysOn = item.campaignId === ALWAYS_ON_CAMPAIGN_ID;
+    const camp = !isAlwaysOn && item.campaignId ? campaignFor(boot, item.clientId, item.campaignId) : null;
+    const campaignId = isAlwaysOn ? ALWAYS_ON_CAMPAIGN_ID : (camp ? camp.id : null);
+    const key = `${item.clientId}::${campaignId || 'unassigned'}`;
+    if (!map.has(key)) {
+      map.set(key, {
+        key,
+        clientId: item.clientId,
+        clientName: clientNames?.[item.clientId] || item.clientId,
+        campaignId,
+        campaignName: isAlwaysOn ? ALWAYS_ON_CAMPAIGN_LABEL : (camp ? camp.name : 'Unassigned'),
+        isAlwaysOn,
+        archived: camp?.archived === true,
+        defaults: camp?.defaults || null,
+        items: [],
+        counts: { total: 0, draft: 0, review: 0, approved: 0, scheduled: 0, shared: 0, archived: 0 },
+      });
+    }
+    const g = map.get(key);
+    g.items.push(item);
+    g.counts.total += 1;
+    if (item.archived) {
+      g.counts.archived += 1;
+    } else {
+      if (item.shared) g.counts.shared += 1;
+      if (item.scheduled) g.counts.scheduled += 1;
+      if (item.stage === 'final_approved') g.counts.approved += 1;
+      else if (['awaiting_reference', 'awaiting_final', 'reference_review', 'final_review'].includes(item.stage)) g.counts.review += 1;
+      else g.counts.draft += 1;
+    }
+  }
+  const rank = (g) => (g.campaignId === null ? 3 : g.isAlwaysOn ? 1 : g.archived ? 2 : 0);
+  return [...map.values()].sort((a, b) => {
+    const r = rank(a) - rank(b);
+    if (r !== 0) return r;
+    return a.campaignName.localeCompare(b.campaignName, undefined, { sensitivity: 'base' });
+  });
 }
 
 export function createStudioApi({ base, getToken }) {
@@ -155,6 +224,7 @@ export function createStudioApi({ base, getToken }) {
     campaigns: (clientId) => call(`/clients/${enc(clientId)}/campaigns`),
     createCampaign: (clientId, body) => call(`/clients/${enc(clientId)}/campaigns`, { method: 'POST', body }),
     updateCampaign: (clientId, campaignId, body) => call(`/clients/${enc(clientId)}/campaigns/${enc(campaignId)}`, { method: 'PATCH', body }),
+    campaignBulkAction: (clientId, campaignId, body) => call(`/clients/${enc(clientId)}/campaigns/${enc(campaignId)}/bulk-action`, { method: 'POST', body }),
     // Repository (staff-only)
     repository: (clientId, opts = {}) => call(`/clients/${enc(clientId)}/repository${opts.includeTrashed ? '?includeTrashed=1' : ''}`),
     createRepoLink: (clientId, body) => call(`/clients/${enc(clientId)}/repository/links`, { method: 'POST', body }),

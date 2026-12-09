@@ -203,10 +203,12 @@ describe("Creative Studio multi-format uploads, carousels, redaction & streaming
         .post("/api/creative-studio/clients/cA/repository/files")
         .set(asUser("staff"))
         .field("title", c.name)
+        .field("campaignId", "__always_on__")
         .attach("file", c.buf, { filename: c.name, contentType: c.ct });
       expect(res.status, c.name).toBe(201);
       expect(res.body.entry.kind).toBe(c.expectedKind);
       expect(res.body.entry.mimeType).toBe(c.ct);
+      expect(res.body.entry.campaignId).toBe("__always_on__");
       expect(res.body.entry.objectPath).toBeUndefined();
     }
 

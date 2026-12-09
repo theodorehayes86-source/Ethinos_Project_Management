@@ -100,6 +100,58 @@ export function isStoredRepoFile(entry: RecordData | null | undefined): boolean 
   return ["pdf", "image", "video"].includes(String(entry.kind)) && Boolean(entry.objectPath);
 }
 
+export const ALWAYS_ON_CAMPAIGN_ID = "__always_on__";
+export const ALWAYS_ON_CAMPAIGN_LABEL = "Always-on / Brand-wide";
+export const EMPTY_CAMPAIGN_DEFAULTS = {
+  platforms: [] as string[],
+  hashtags: [] as string[],
+  previewSpecId: null as string | null,
+  profileHandle: null as string | null,
+  profileName: null as string | null,
+};
+
+export function parseCampaignDefaults(raw: any): RecordData {
+  if (raw === null || raw === undefined) return { ...EMPTY_CAMPAIGN_DEFAULTS, platforms: [], hashtags: [] };
+  strict(raw, ["platforms", "hashtags", "previewSpecId", "profileHandle", "profileName"]);
+  const out: RecordData = { platforms: [], hashtags: [], previewSpecId: null, profileHandle: null, profileName: null };
+  if (raw.platforms !== undefined) {
+    if (!Array.isArray(raw.platforms) || raw.platforms.length > SUPPORTED_PLATFORMS.length || raw.platforms.some((p: any) => !SUPPORTED_PLATFORMS.includes(p))) {
+      fail(400, "Invalid default platforms.");
+    }
+    out.platforms = [...new Set(raw.platforms)];
+  }
+  if (raw.hashtags !== undefined) {
+    if (!Array.isArray(raw.hashtags) || raw.hashtags.length > MAX_HASHTAGS) fail(400, `Provide up to ${MAX_HASHTAGS} default hashtags.`);
+    const cleaned: string[] = [];
+    for (const rawTag of raw.hashtags) {
+      if (typeof rawTag !== "string") fail(400, "Default hashtags must be text.");
+      const trimmed = rawTag.trim();
+      if (!trimmed) continue;
+      if (trimmed.length > 100) fail(400, "Each default hashtag must be 100 characters or fewer.");
+      cleaned.push(trimmed.startsWith("#") ? trimmed : `#${trimmed}`);
+    }
+    out.hashtags = [...new Set(cleaned)];
+  }
+  if (raw.previewSpecId !== undefined) {
+    if (raw.previewSpecId !== null && raw.previewSpecId !== "" && (typeof raw.previewSpecId !== "string" || !/^[a-z0-9_-]{1,64}$/i.test(raw.previewSpecId))) {
+      fail(400, "Invalid default preview format.");
+    }
+    out.previewSpecId = raw.previewSpecId || null;
+  }
+  if (raw.profileHandle !== undefined) {
+    if (raw.profileHandle !== null && raw.profileHandle !== "") {
+      const handle = text(raw.profileHandle, 64, false);
+      out.profileHandle = handle ? (handle.startsWith("@") ? handle : `@${handle}`) : null;
+    } else {
+      out.profileHandle = null;
+    }
+  }
+  if (raw.profileName !== undefined) {
+    out.profileName = raw.profileName !== null && raw.profileName !== "" ? text(raw.profileName, 100, false) || null : null;
+  }
+  return out;
+}
+
 export const normalizeCampaignName = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
 export function sanitizeCreativeFileName(raw: string, ext = "pdf"): string {
   const safeExt = ext.replace(/[^a-z0-9]/gi, "").toLowerCase() || "bin";
@@ -113,12 +165,20 @@ export function sanitizePdfFileName(raw: string): string {
   return sanitizeCreativeFileName(raw || "document.pdf", "pdf");
 }
 export function projectCampaign(raw: RecordData): RecordData {
+  const rawDef = raw.defaults && typeof raw.defaults === "object" ? raw.defaults : {};
   return {
     id: String(raw.id),
     clientId: String(raw.clientId),
     name: String(raw.name ?? ""),
     archived: raw.archived === true,
     archivedAt: typeof raw.archivedAt === "number" ? raw.archivedAt : null,
+    defaults: {
+      platforms: Array.isArray(rawDef.platforms) ? rawDef.platforms.filter((p: any) => SUPPORTED_PLATFORMS.includes(p)) : [],
+      hashtags: Array.isArray(rawDef.hashtags) ? rawDef.hashtags.map(String) : [],
+      previewSpecId: typeof rawDef.previewSpecId === "string" && rawDef.previewSpecId ? rawDef.previewSpecId : null,
+      profileHandle: typeof rawDef.profileHandle === "string" && rawDef.profileHandle ? rawDef.profileHandle : null,
+      profileName: typeof rawDef.profileName === "string" && rawDef.profileName ? rawDef.profileName : null,
+    },
     revision: Number(raw.revision ?? 1),
     createdAt: Number(raw.createdAt ?? 0),
     createdBy: String(raw.createdBy ?? ""),

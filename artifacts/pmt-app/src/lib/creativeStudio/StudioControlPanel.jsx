@@ -2,7 +2,8 @@
 // previews; delivery log lives in StudioReminderLog. Server enforces scope. Duplicated in pmt-mobile.
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Settings2, Mail, Eye, Save, Power, Search, Clock, Tag, Plus, Pencil, Archive, ArchiveRestore, HardDrive, Check, X } from 'lucide-react';
-import { createStudioApi, TIMEZONES } from './core.js';
+import { createStudioApi, MAX_HASHTAGS, PLATFORMS, TIMEZONES } from './core.js';
+import { PREVIEW_PLATFORMS, specsForPlatform } from './previewSpecs.js';
 import { inputCls, btnPrimary, btnGhost, Field, ErrorBanner, SkeletonList, EmptyState, Sheet } from './StudioUI.jsx';
 import StudioStoragePanel from './StudioStoragePanel.jsx';
 
@@ -336,8 +337,49 @@ function ClientCampaigns({ api, client, initial = [], onChanged }) {
   const [newName, setNewName] = useState('');
   const [editingId, setEditingId] = useState(null);
   const [editName, setEditName] = useState('');
+  const [defaultsId, setDefaultsId] = useState(null);
+  const [defForm, setDefForm] = useState({ platforms: [], hashtagsText: '', previewSpecId: '', profileHandle: '', profileName: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  const openDefaults = (c) => {
+    const d = c.defaults || {};
+    setDefaultsId(c.id);
+    setEditingId(null);
+    setDefForm({
+      platforms: Array.isArray(d.platforms) ? d.platforms : [],
+      hashtagsText: Array.isArray(d.hashtags) ? d.hashtags.join(' ') : '',
+      previewSpecId: d.previewSpecId || '',
+      profileHandle: d.profileHandle || '',
+      profileName: d.profileName || '',
+    });
+    setError('');
+  };
+
+  const saveDefaults = async (c) => {
+    const hashtags = String(defForm.hashtagsText || '').split(/[\s,]+/).map(s => s.trim()).filter(Boolean).map(s => (s.startsWith('#') ? s : `#${s}`));
+    if (hashtags.length > MAX_HASHTAGS) { setError(`Use at most ${MAX_HASHTAGS} default hashtags.`); return; }
+    setBusy(true); setError('');
+    try {
+      const res = await api.updateCampaign(client.id, c.id, {
+        revision: c.revision,
+        defaults: {
+          platforms: defForm.platforms,
+          hashtags,
+          previewSpecId: defForm.previewSpecId || null,
+          profileHandle: defForm.profileHandle.trim() || null,
+          profileName: defForm.profileName.trim() || null,
+        },
+      });
+      const next = sort(list.map(x => (x.id === c.id ? res.campaign : x)));
+      setList(next);
+      onChanged?.(next);
+      setDefaultsId(null);
+    } catch (err) {
+      setError(err.message || 'Could not save campaign defaults.');
+      if (err.status === 409) reload();
+    } finally { setBusy(false); }
+  };
 
   useEffect(() => { setList(initial); }, [initial, client.id]);
 
@@ -463,9 +505,18 @@ function ClientCampaigns({ api, client, initial = [], onChanged }) {
                   )}
                   <button
                     type="button"
+                    data-testid={`button-defaults-campaign-${c.id}`}
+                    disabled={busy}
+                    onClick={() => (defaultsId === c.id ? setDefaultsId(null) : openDefaults(c))}
+                    className={`${btnGhost} !py-1`}
+                  >
+                    <Settings2 size={11} /> Defaults
+                  </button>
+                  <button
+                    type="button"
                     data-testid={`button-rename-campaign-${c.id}`}
                     disabled={busy}
-                    onClick={() => { setEditingId(c.id); setEditName(c.name); setError(''); }}
+                    onClick={() => { setEditingId(c.id); setDefaultsId(null); setEditName(c.name); setError(''); }}
                     className={`${btnGhost} !py-1`}
                   >
                     <Pencil size={11} /> Rename
@@ -480,6 +531,87 @@ function ClientCampaigns({ api, client, initial = [], onChanged }) {
                     {c.archived ? <><ArchiveRestore size={11} /> Restore</> : <><Archive size={11} /> Archive</>}
                   </button>
                 </>
+              )}
+              {defaultsId === c.id && (
+                <div data-testid={`panel-campaign-defaults-${c.id}`} className="w-full mt-2 rounded-xl border border-indigo-100 bg-indigo-50/40 p-3 space-y-2.5 text-xs">
+                  <p className="font-bold text-slate-700">Shared defaults for {c.name}</p>
+                  <div>
+                    <span className="block text-[11px] font-semibold text-slate-500 mb-1">Default platforms</span>
+                    <div className="flex flex-wrap gap-1">
+                      {PLATFORMS.map(p => {
+                        const on = defForm.platforms.includes(p);
+                        return (
+                          <button
+                            key={p}
+                            type="button"
+                            onClick={() => setDefForm(prev => ({ ...prev, platforms: on ? prev.platforms.filter(x => x !== p) : [...prev.platforms, p] }))}
+                            className={`px-2 py-1 rounded-lg text-[11px] font-semibold border ${on ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-200'}`}
+                          >
+                            {p}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">Default preview format</label>
+                      <select
+                        data-testid={`select-campaign-default-spec-${c.id}`}
+                        value={defForm.previewSpecId}
+                        onChange={e => setDefForm(prev => ({ ...prev, previewSpecId: e.target.value }))}
+                        className={`${inputCls} !py-1.5 text-xs`}
+                      >
+                        <option value="">Auto-detect</option>
+                        {PREVIEW_PLATFORMS.map(p => (
+                          <optgroup key={p.id} label={p.label}>
+                            {specsForPlatform(p.id).map(s => (
+                              <option key={s.id} value={s.id}>{s.label} ({s.w}×{s.h})</option>
+                            ))}
+                          </optgroup>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">Default preview handle</label>
+                      <input
+                        data-testid={`input-campaign-default-handle-${c.id}`}
+                        value={defForm.profileHandle}
+                        maxLength={64}
+                        onChange={e => setDefForm(prev => ({ ...prev, profileHandle: e.target.value }))}
+                        placeholder="@brand.handle"
+                        className={`${inputCls} !py-1.5 text-xs`}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">Default display name</label>
+                      <input
+                        data-testid={`input-campaign-default-name-${c.id}`}
+                        value={defForm.profileName}
+                        maxLength={100}
+                        onChange={e => setDefForm(prev => ({ ...prev, profileName: e.target.value }))}
+                        placeholder="Brand Name"
+                        className={`${inputCls} !py-1.5 text-xs`}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">Default hashtags</label>
+                      <input
+                        data-testid={`input-campaign-default-hashtags-${c.id}`}
+                        value={defForm.hashtagsText}
+                        onChange={e => setDefForm(prev => ({ ...prev, hashtagsText: e.target.value }))}
+                        placeholder="#brand #campaign"
+                        className={`${inputCls} !py-1.5 text-xs`}
+                      />
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-end gap-1.5">
+                    <button type="button" onClick={() => setDefaultsId(null)} className={`${btnGhost} !py-1`}>Cancel</button>
+                    <button type="button" data-testid={`button-save-campaign-defaults-${c.id}`} disabled={busy} onClick={() => saveDefaults(c)} className={`${btnPrimary} !py-1`}>
+                      <Save size={11} /> Save defaults
+                    </button>
+                  </div>
+                </div>
               )}
             </li>
           ))}

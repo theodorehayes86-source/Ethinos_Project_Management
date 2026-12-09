@@ -299,23 +299,37 @@ describe("Repository links, private PDF uploads, validation, downloads & isolati
     expect(link.status).toBe(201);
     const id = link.body.entry.id;
 
-    // Unassigned link
-    await api("post", "/clients/a/repository/links", {
+    // Missing campaignId rejected with 400 CAMPAIGN_REQUIRED
+    const missingCamp = await api("post", "/clients/a/repository/links", {
+      title: "No Campaign",
+      url: "https://example.test/no-camp",
+    });
+    expect(missingCamp.status).toBe(400);
+    expect(missingCamp.body.code).toBe("CAMPAIGN_REQUIRED");
+
+    // Always-on / Brand-wide link
+    const alwaysOn = await api("post", "/clients/a/repository/links", {
       title: "General Reference",
       url: "https://example.test/general",
+      campaignId: "__always_on__",
     });
+    expect(alwaysOn.status).toBe(201);
+    expect(alwaysOn.body.entry.campaignId).toBe("__always_on__");
 
     // Search & filter
     const filteredCamp = await api("get", `/clients/a/repository?campaignId=${camp.id}`);
     expect(filteredCamp.body.entries).toHaveLength(1);
     expect(filteredCamp.body.entries[0].id).toBe(id);
 
-    const unassigned = await api("get", "/clients/a/repository?campaignId=unassigned");
-    expect(unassigned.body.entries).toHaveLength(1);
-    expect(unassigned.body.entries[0].title).toBe("General Reference");
+    const alwaysOnList = await api("get", "/clients/a/repository?campaignId=__always_on__");
+    expect(alwaysOnList.body.entries).toHaveLength(1);
+    expect(alwaysOnList.body.entries[0].title).toBe("General Reference");
 
     const searched = await api("get", "/clients/a/repository?q=typography");
     expect(searched.body.entries).toHaveLength(1);
+
+    // Clearing campaignId on edit is rejected
+    expect((await api("patch", `/clients/a/repository/${id}`, { revision: 1, campaignId: null })).status).toBe(400);
 
     // Edit metadata & stale revision conflict
     const edited = await api("patch", `/clients/a/repository/${id}`, { revision: 1, title: "Brand Guidelines v2" });
@@ -363,11 +377,12 @@ describe("Repository links, private PDF uploads, validation, downloads & isolati
       .set("Authorization", "Bearer test")
       .field("title", "Q4 Media Deck")
       .field("description", "Approved internal deck")
+      .field("campaignId", "__always_on__")
       .field("idempotencyKey", "idem-upload-1")
       .attach("file", VALID_PDF, { filename: "q4-deck.pdf", contentType: "application/pdf" });
     expect(uploaded.status).toBe(201);
     const entry = uploaded.body.entry;
-    expect(entry).toMatchObject({ kind: "pdf", title: "Q4 Media Deck", fileName: "q4-deck.pdf", sizeBytes: VALID_PDF.length });
+    expect(entry).toMatchObject({ kind: "pdf", title: "Q4 Media Deck", fileName: "q4-deck.pdf", sizeBytes: VALID_PDF.length, campaignId: "__always_on__" });
     expect(entry).not.toHaveProperty("objectPath");
     expect(state.objects.size).toBe(1);
 
@@ -376,6 +391,7 @@ describe("Repository links, private PDF uploads, validation, downloads & isolati
       .post("/studio/clients/a/repository/files")
       .set("Authorization", "Bearer test")
       .field("title", "Q4 Media Deck")
+      .field("campaignId", "__always_on__")
       .field("idempotencyKey", "idem-upload-1")
       .attach("file", VALID_PDF, { filename: "q4-deck.pdf", contentType: "application/pdf" });
     expect(retry.status).toBe(200);
@@ -423,6 +439,7 @@ describe("Storage controls, quota admission, outages, trash/restore/purge, reten
       .post("/studio/clients/a/repository/files")
       .set("Authorization", "Bearer test")
       .field("title", "First PDF")
+      .field("campaignId", "__always_on__")
       .attach("file", VALID_PDF, { filename: "first.pdf", contentType: "application/pdf" });
     expect(first.status).toBe(201);
     const firstId = first.body.entry.id;
@@ -441,12 +458,13 @@ describe("Storage controls, quota admission, outages, trash/restore/purge, reten
       .post("/studio/clients/a/repository/files")
       .set("Authorization", "Bearer test")
       .field("title", "Blocked PDF")
+      .field("campaignId", "__always_on__")
       .attach("file", VALID_PDF, { filename: "second.pdf", contentType: "application/pdf" });
     expect(blocked.status).toBe(507);
     expect(blocked.body.code).toBe("APP_CAPACITY_EXCEEDED");
 
     // HTTPS links and existing downloads still work
-    const link = await api("post", "/clients/a/repository/links", { title: "Still works", url: "https://example.test/ok" });
+    const link = await api("post", "/clients/a/repository/links", { title: "Still works", url: "https://example.test/ok", campaignId: "__always_on__" });
     expect(link.status).toBe(201);
     const dl = await api("get", `/clients/a/repository/${firstId}/download`);
     expect(dl.status).toBe(200);
@@ -457,6 +475,7 @@ describe("Storage controls, quota admission, outages, trash/restore/purge, reten
       .post("/studio/clients/a/repository/files")
       .set("Authorization", "Bearer test")
       .field("title", "Saved PDF")
+      .field("campaignId", "__always_on__")
       .attach("file", VALID_PDF, { filename: "saved.pdf", contentType: "application/pdf" });
 
     state.bucketAvailable = false;
@@ -472,6 +491,7 @@ describe("Storage controls, quota admission, outages, trash/restore/purge, reten
       .post("/studio/clients/a/repository/files")
       .set("Authorization", "Bearer test")
       .field("title", "During Outage")
+      .field("campaignId", "__always_on__")
       .attach("file", VALID_PDF, { filename: "outage.pdf", contentType: "application/pdf" });
     expect(upload.status).toBe(503);
     expect(upload.body.code).toBe("STORAGE_UNAVAILABLE");
@@ -487,6 +507,7 @@ describe("Storage controls, quota admission, outages, trash/restore/purge, reten
       .post("/studio/clients/a/repository/files")
       .set("Authorization", "Bearer test")
       .field("title", "Deck A")
+      .field("campaignId", "__always_on__")
       .attach("file", VALID_PDF, { filename: "deck-a.pdf", contentType: "application/pdf" });
     const id = uploaded.body.entry.id;
 
@@ -644,5 +665,83 @@ describe("Storage controls, quota admission, outages, trash/restore/purge, reten
     expect(state.data.creativeStudio.repository.a[expireRes.body.entry.id]).toBeUndefined();
     expect(state.data.creativeStudio.repository.a[keepRes.body.entry.id]).toBeDefined();
     expect(state.objects.size).toBe(1);
+  });
+
+  it("supports shared campaign defaults and campaign-wide bulk actions (share, unshare, apply_defaults, archive, restore)", async () => {
+    const created = await api("post", "/clients/a/campaigns", {
+      name: "Diwali Launch 2026",
+      defaults: {
+        platforms: ["Instagram", "Facebook"],
+        hashtags: ["Diwali2026", "#AcmeBrand"],
+        previewSpecId: "ig_feed_portrait",
+        profileHandle: "acmebrand",
+        profileName: "Acme India",
+      },
+    });
+    expect(created.status).toBe(201);
+    const camp = created.body.campaign;
+    expect(camp.defaults).toEqual({
+      platforms: ["Instagram", "Facebook"],
+      hashtags: ["#Diwali2026", "#AcmeBrand"],
+      previewSpecId: "ig_feed_portrait",
+      profileHandle: "@acmebrand",
+      profileName: "Acme India",
+    });
+
+    // Update campaign defaults via PATCH
+    const updatedCamp = await api("patch", `/clients/a/campaigns/${camp.id}`, {
+      revision: camp.revision,
+      defaults: {
+        platforms: ["Instagram"],
+        hashtags: ["#Festive"],
+        previewSpecId: "ig_reel",
+        profileHandle: "@acme_official",
+        profileName: "Acme Official",
+      },
+    });
+    expect(updatedCamp.status).toBe(200);
+    expect(updatedCamp.body.campaign.defaults.profileHandle).toBe("@acme_official");
+
+    // Seed two deliverables in this campaign (one with empty platforms/hashtags, one with existing)
+    const d1 = await api("post", "/clients/a/deliverables", {
+      title: "Teaser Reel", type: "Reel", ownerId: "staff", brief: "Brief 1", campaignId: camp.id,
+    });
+    const d2 = await api("post", "/clients/a/deliverables", {
+      title: "Launch Post", type: "Post", ownerId: "staff", brief: "Brief 2", campaignId: camp.id,
+      platforms: ["LinkedIn"], hashtags: ["#Custom"],
+    });
+    expect(d1.status).toBe(201);
+    expect(d2.status).toBe(201);
+
+    // Bulk apply_defaults (fill missing only)
+    const applyFill = await api("post", `/clients/a/campaigns/${camp.id}/bulk-action`, { action: "apply_defaults" });
+    expect(applyFill.status).toBe(200);
+    expect(applyFill.body.updatedCount).toBe(2);
+    const d1After = applyFill.body.updated.find((x: any) => x.id === d1.body.deliverable.id);
+    const d2After = applyFill.body.updated.find((x: any) => x.id === d2.body.deliverable.id);
+    expect(d1After.platforms).toEqual(["Instagram"]);
+    expect(d1After.hashtags).toEqual(["#Festive"]);
+    expect(d2After.platforms).toEqual(["LinkedIn"]); // preserved existing
+    expect(d2After.profileHandle).toBe("@acme_official"); // filled missing
+
+    // Bulk share
+    const bulkShare = await api("post", `/clients/a/campaigns/${camp.id}/bulk-action`, { action: "share" });
+    expect(bulkShare.status).toBe(200);
+    expect(bulkShare.body.updatedCount).toBe(2);
+    expect(bulkShare.body.updated.every((x: any) => x.shared === true)).toBe(true);
+
+    // Bulk unshare
+    const bulkUnshare = await api("post", `/clients/a/campaigns/${camp.id}/bulk-action`, { action: "unshare" });
+    expect(bulkUnshare.status).toBe(200);
+    expect(bulkUnshare.body.updatedCount).toBe(2);
+    expect(bulkUnshare.body.updated.every((x: any) => x.shared === false)).toBe(true);
+
+    // Bulk archive then restore
+    const bulkArchive = await api("post", `/clients/a/campaigns/${camp.id}/bulk-action`, { action: "archive" });
+    expect(bulkArchive.status).toBe(200);
+    expect(bulkArchive.body.updatedCount).toBe(2);
+    const bulkRestore = await api("post", `/clients/a/campaigns/${camp.id}/bulk-action`, { action: "restore" });
+    expect(bulkRestore.status).toBe(200);
+    expect(bulkRestore.body.updatedCount).toBe(2);
   });
 });

@@ -4,8 +4,8 @@ import Busboy from "busboy";
 import { getAdminAuth, getAdminDatabase } from "../lib/firebase-admin";
 import { isStaffEmail, membershipAllows, normalizeMembership, safeKey } from "../lib/client-portal";
 import {
-  audit, automation, automationSettings, detectCreativeUploadFormat, editable, fail, hasStudioDepartmentAccess, https, ids, invalidate,
-  isStoredRepoFile, MAX_CAROUSEL_SLIDES, MAX_CREATIVE_UPLOAD_BYTES, normalizeCampaignName, permissions, project, projectAsset, projectCampaign, projectRepoEntry,
+  ALWAYS_ON_CAMPAIGN_ID, audit, automation, automationSettings, detectCreativeUploadFormat, editable, fail, hasStudioDepartmentAccess, https, ids, invalidate,
+  isStoredRepoFile, MAX_CAROUSEL_SLIDES, MAX_CREATIVE_UPLOAD_BYTES, normalizeCampaignName, parseCampaignDefaults, permissions, project, projectAsset, projectCampaign, projectRepoEntry,
   sanitizeCreativeFileName, strict, StudioError, SUPPORTED_ASSET_KINDS, text, timezone, validateCreativeMagic, values, type CreativeFormatSpec, type RecordData,
 } from "../lib/creative-studio";
 import { deliveryEnabled, queueStudioEmail, renderStudioEmail, studioDeliveries } from "../lib/creative-studio-email";
@@ -89,8 +89,17 @@ async function staffScope(req: Request, requireManager = false, allowDisabledFor
   }
   return { client: client!, config, clientId, permission };
 }
-async function validateCampaignRef(clientId: string, campaignId: unknown, currentCampaignId: string | null = null): Promise<string | null> {
-  if (campaignId === null || campaignId === undefined || campaignId === "") return null;
+async function validateCampaignRef(
+  clientId: string,
+  campaignId: unknown,
+  currentCampaignId: string | null = null,
+  required = false
+): Promise<string | null> {
+  if (campaignId === null || campaignId === undefined || campaignId === "") {
+    if (required) fail(400, "Choose a campaign or Always-on / Brand-wide for this asset.", "CAMPAIGN_REQUIRED");
+    return null;
+  }
+  if (campaignId === ALWAYS_ON_CAMPAIGN_ID) return ALWAYS_ON_CAMPAIGN_ID;
   if (typeof campaignId !== "string" || !safeKey(campaignId)) fail(400, "Invalid campaign.");
   const cid = campaignId as string;
   const campaign = await read(`creativeStudio/campaigns/${clientId}/${cid}`);
@@ -730,7 +739,9 @@ router.post("/clients/:clientId/deliverables/:id/actions", route(async (req, res
     const original = await itemFor(req);
     if (original.revision !== b.revision) fail(409, "Reload the current revision.");
     let duplicatedCampaignId: string | null = null;
-    if (original.campaignId) {
+    if (original.campaignId === ALWAYS_ON_CAMPAIGN_ID) {
+      duplicatedCampaignId = ALWAYS_ON_CAMPAIGN_ID;
+    } else if (original.campaignId) {
       const camp = await read(`creativeStudio/campaigns/${original.clientId}/${original.campaignId}`);
       if (camp && camp.archived !== true) duplicatedCampaignId = original.campaignId;
     }
@@ -881,8 +892,9 @@ router.get("/clients/:clientId/campaigns", route(async (req, res) => {
 
 router.post("/clients/:clientId/campaigns", route(async (req, res) => {
   const { clientId } = await staffScope(req, false, true);
-  strict(req.body, ["name"]);
+  strict(req.body, ["name", "defaults"]);
   const name = text(req.body.name, 120, true);
+  const defaults = parseCampaignDefaults(req.body.defaults);
   const normalizedName = normalizeCampaignName(name);
   const existing = values(await read(`creativeStudio/campaigns/${clientId}`));
   const dup = existing.find(c => normalizeCampaignName(String(c.name ?? "")) === normalizedName);
@@ -896,7 +908,7 @@ router.post("/clients/:clientId/campaigns", route(async (req, res) => {
     );
   }
   const now = Date.now(), id = randomUUID(), uid = ctx(req).uid;
-  const record = { id, clientId, name, normalizedName, archived: false, archivedAt: null, revision: 1, createdAt: now, createdBy: uid, updatedAt: now, updatedBy: uid };
+  const record = { id, clientId, name, normalizedName, archived: false, archivedAt: null, defaults, revision: 1, createdAt: now, createdBy: uid, updatedAt: now, updatedBy: uid };
   await db().ref(`creativeStudio/campaigns/${clientId}/${id}`).set(record);
   res.status(201).json({ campaign: projectCampaign(record) });
 }));
@@ -905,11 +917,14 @@ router.patch("/clients/:clientId/campaigns/:campaignId", route(async (req, res) 
   const { clientId } = await staffScope(req, true, true);
   const campaignId = String(req.params.campaignId);
   if (!safeKey(campaignId)) fail(400, "Invalid campaign.");
-  strict(req.body, ["revision", "name", "archived"]);
+  strict(req.body, ["revision", "name", "archived", "defaults"]);
   if (!Number.isInteger(req.body.revision) || req.body.revision < 1) fail(400, "Current revision required.");
   const nextName = req.body.name !== undefined ? text(req.body.name, 120, true) : undefined;
   if (req.body.archived !== undefined && typeof req.body.archived !== "boolean") fail(400, "archived must be a boolean.");
-  if (nextName === undefined && req.body.archived === undefined) fail(400, "Provide a name or archived state to update.");
+  const nextDefaults = req.body.defaults !== undefined ? parseCampaignDefaults(req.body.defaults) : undefined;
+  if (nextName === undefined && req.body.archived === undefined && nextDefaults === undefined) {
+    fail(400, "Provide a name, archived state, or defaults to update.");
+  }
 
   if (nextName !== undefined) {
     const normalized = normalizeCampaignName(nextName);
@@ -940,6 +955,9 @@ router.patch("/clients/:clientId/campaigns/:campaignId", route(async (req, res) 
         updated.archived = req.body.archived;
         updated.archivedAt = req.body.archived ? (raw.archived ? raw.archivedAt ?? now : now) : null;
       }
+      if (nextDefaults !== undefined) {
+        updated.defaults = nextDefaults;
+      }
       return updated;
     }, undefined, false);
     if (notFound) fail(404, "Campaign not found.");
@@ -948,6 +966,180 @@ router.patch("/clients/:clientId/campaigns/:campaignId", route(async (req, res) 
   } finally {
     ref.off("value", retain);
   }
+}));
+
+router.post("/clients/:clientId/campaigns/:campaignId/bulk-action", route(async (req, res) => {
+  const { clientId } = await staffScope(req, false, false);
+  const campaignId = String(req.params.campaignId);
+  const isAlwaysOn = campaignId === ALWAYS_ON_CAMPAIGN_ID;
+  if (!isAlwaysOn && !safeKey(campaignId)) fail(400, "Invalid campaign.");
+  strict(req.body, ["action", "overwrite", "phase", "approverUid"]);
+  const action = String(req.body.action || "");
+  if (!["share", "unshare", "archive", "restore", "apply_defaults", "request_approval"].includes(action)) {
+    fail(400, "Unsupported bulk action.");
+  }
+  const overwrite = req.body.overwrite === true;
+  if (action === "request_approval") {
+    if (!["reference", "final"].includes(req.body.phase)) fail(400, "Invalid approval phase.");
+    await checkApprover(clientId, req.body.approverUid);
+  }
+
+  let campaign: RecordData | null = null;
+  if (!isAlwaysOn) {
+    campaign = await read(`creativeStudio/campaigns/${clientId}/${campaignId}`);
+    if (!campaign) fail(404, "Campaign not found.");
+  }
+  if (action === "apply_defaults") {
+    if (!campaign) fail(400, "Shared defaults are only available on named campaigns.");
+  }
+
+  const allItems = values(await read(`creativeStudio/items/${clientId}`))
+    .filter(item => item.campaignId === campaignId);
+
+  const now = Date.now();
+  const uid = ctx(req).uid;
+  const updated: RecordData[] = [];
+  const skipped: { id: string; title: string; reason: string }[] = [];
+  const defaults = campaign ? projectCampaign(campaign).defaults : null;
+
+  for (const item of allItems) {
+    if (action !== "restore" && item.archived) {
+      skipped.push({ id: item.id, title: item.title || "Untitled", reason: "Archived" });
+      continue;
+    }
+    if (action === "restore" && !item.archived) {
+      skipped.push({ id: item.id, title: item.title || "Untitled", reason: "Not archived" });
+      continue;
+    }
+    if (action === "share" && item.shared) {
+      skipped.push({ id: item.id, title: item.title || "Untitled", reason: "Already shared" });
+      continue;
+    }
+    if (action === "unshare" && !item.shared) {
+      skipped.push({ id: item.id, title: item.title || "Untitled", reason: "Not shared" });
+      continue;
+    }
+    if (action === "request_approval") {
+      if (req.body.phase === "final" && item.approvals?.reference?.status !== "approved") {
+        skipped.push({ id: item.id, title: item.title || "Untitled", reason: "Needs reference approval first" });
+        continue;
+      }
+      const phaseAssets = values(item.assets).filter(a => a.phase === req.body.phase);
+      if (!phaseAssets.length) {
+        skipped.push({ id: item.id, title: item.title || "Untitled", reason: `No ${req.body.phase} assets yet` });
+        continue;
+      }
+    }
+
+    const ref = db().ref(`creativeStudio/items/${clientId}/${item.id}`);
+    const retain = () => {};
+    ref.on("value", retain, () => {});
+    try {
+      await ref.once("value");
+      let skipReason: string | null = null;
+      const result = await ref.transaction(raw => {
+        if (!raw) { skipReason = "Not found"; return; }
+        if (action !== "restore" && raw.archived) { skipReason = "Archived"; return; }
+        const next: RecordData = { ...raw };
+        if (action === "share") {
+          if (next.shared) { skipReason = "Already shared"; return; }
+          next.shared = true;
+        } else if (action === "unshare") {
+          if (!next.shared) { skipReason = "Not shared"; return; }
+          next.shared = false;
+          invalidate(next);
+        } else if (action === "archive") {
+          next.archived = true;
+          next.scheduled = null;
+          next.reminderEpoch = now;
+        } else if (action === "restore") {
+          if (!next.archived) { skipReason = "Not archived"; return; }
+          next.archived = false;
+          next.reminderEpoch = now;
+        } else if (action === "apply_defaults" && defaults) {
+          let changed = false;
+          let hashtagsChanged = false;
+          if (defaults.platforms.length && (overwrite || !Array.isArray(next.platforms) || next.platforms.length === 0)) {
+            if (JSON.stringify(next.platforms || []) !== JSON.stringify(defaults.platforms)) {
+              next.platforms = [...defaults.platforms];
+              changed = true;
+            }
+          }
+          if (defaults.hashtags.length && (overwrite || !Array.isArray(next.hashtags) || next.hashtags.length === 0)) {
+            if (JSON.stringify(next.hashtags || []) !== JSON.stringify(defaults.hashtags)) {
+              next.hashtags = [...defaults.hashtags];
+              changed = true;
+              hashtagsChanged = true;
+            }
+          }
+          if (defaults.previewSpecId && (overwrite || !next.previewSpecId)) {
+            if (next.previewSpecId !== defaults.previewSpecId) {
+              next.previewSpecId = defaults.previewSpecId;
+              changed = true;
+            }
+          }
+          if (defaults.profileHandle && (overwrite || !next.profileHandle)) {
+            if (next.profileHandle !== defaults.profileHandle) {
+              next.profileHandle = defaults.profileHandle;
+              changed = true;
+            }
+          }
+          if (defaults.profileName && (overwrite || !next.profileName)) {
+            if (next.profileName !== defaults.profileName) {
+              next.profileName = defaults.profileName;
+              changed = true;
+            }
+          }
+          if (!changed) { skipReason = "Already matches defaults"; return; }
+          if (hashtagsChanged && next.approvals?.final?.status === "approved") {
+            invalidate(next, "final");
+          }
+        } else if (action === "request_approval") {
+          const phase = req.body.phase as "reference" | "final";
+          if (phase === "final" && next.approvals?.reference?.status !== "approved") {
+            skipReason = "Needs reference approval first"; return;
+          }
+          const phaseAssets = values(next.assets).filter(a => a.phase === phase);
+          if (!phaseAssets.length) {
+            skipReason = `No ${phase} assets yet`; return;
+          }
+          if (phase === "reference") invalidate(next);
+          next.shared = true;
+          next.scheduled = null;
+          next.approvals ??= {};
+          next.approvals[phase] = {
+            revision: (next.revision ?? 1) + 1,
+            approverUid: req.body.approverUid,
+            status: "pending",
+            requestedAt: now,
+            requestedBy: uid,
+            snapshot: {
+              title: next.title, type: next.type, caption: next.caption ?? "", description: next.description ?? "",
+              hashtags: Array.isArray(next.hashtags) ? next.hashtags : [],
+              platforms: next.platforms ?? [], plannedAt: next.plannedAt ?? null, timezone: next.timezone ?? "Asia/Kolkata",
+              assets: Object.fromEntries(phaseAssets.map(a => [a.id, a])),
+            },
+          };
+          next.stage = phase === "reference" ? "reference_review" : "final_review";
+          next.reminderEpoch = now;
+        }
+        next.revision = (next.revision ?? 1) + 1;
+        next.updatedAt = now;
+        audit(next, uid, `campaign_bulk_${action}`, now, { campaignId });
+        return next;
+      }, undefined, false);
+
+      if (result.committed && result.snapshot.val()) {
+        updated.push(project(result.snapshot.val(), false));
+      } else {
+        skipped.push({ id: item.id, title: item.title || "Untitled", reason: skipReason || "Conflict" });
+      }
+    } finally {
+      ref.off("value", retain);
+    }
+  }
+
+  res.json({ action, campaignId, updatedCount: updated.length, skippedCount: skipped.length, updated, skipped });
 }));
 
 // ── Repository (staff-only) ────────────────────────────────────────────────
@@ -995,7 +1187,7 @@ router.post("/clients/:clientId/repository/links", route(async (req, res) => {
   const title = text(req.body.title, 200, true);
   const url = https(req.body.url);
   const description = req.body.description === undefined ? "" : text(req.body.description, 2000, false);
-  const campaignId = await validateCampaignRef(clientId, req.body.campaignId ?? null, null);
+  const campaignId = await validateCampaignRef(clientId, req.body.campaignId ?? null, null, true);
   const now = Date.now(), id = randomUUID(), uid = ctx(req).uid;
   const entry = {
     id, clientId, kind: "link", title, description, campaignId, url,
@@ -1039,7 +1231,7 @@ router.post("/clients/:clientId/repository/files", route(async (req, res) => {
     const description = uploaded.fields.description ? text(uploaded.fields.description, 2000, false) : "";
     const width = parseOptionalInt(uploaded.fields.width, 1, 20000, "Width");
     const height = parseOptionalInt(uploaded.fields.height, 1, 20000, "Height");
-    const campaignId = await validateCampaignRef(clientId, uploaded.fields.campaignId || null, null);
+    const campaignId = await validateCampaignRef(clientId, uploaded.fields.campaignId || null, null, true);
 
     // Live re-authorization before committing metadata
     await staffScope(req, false, false);
@@ -1093,7 +1285,7 @@ router.patch("/clients/:clientId/repository/:id", route(async (req, res) => {
   }
   let nextCampaignId: string | null | undefined;
   if ("campaignId" in req.body) {
-    nextCampaignId = await validateCampaignRef(clientId, req.body.campaignId, current.campaignId ?? null);
+    nextCampaignId = await validateCampaignRef(clientId, req.body.campaignId, current.campaignId ?? null, true);
   }
 
   const now = Date.now(), uid = ctx(req).uid;

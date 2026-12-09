@@ -479,6 +479,26 @@ paths:
                   type: string
                   minLength: 1
                   maxLength: 120
+                defaults:
+                  type: object
+                  properties:
+                    platforms:
+                      type: array
+                      items:
+                        type: string
+                    hashtags:
+                      type: array
+                      items:
+                        type: string
+                    previewSpecId:
+                      type: string
+                      nullable: true
+                    profileHandle:
+                      type: string
+                      nullable: true
+                    profileName:
+                      type: string
+                      nullable: true
       responses:
         "201":
           description: Campaign created
@@ -514,6 +534,26 @@ paths:
                   maxLength: 120
                 archived:
                   type: boolean
+                defaults:
+                  type: object
+                  properties:
+                    platforms:
+                      type: array
+                      items:
+                        type: string
+                    hashtags:
+                      type: array
+                      items:
+                        type: string
+                    previewSpecId:
+                      type: string
+                      nullable: true
+                    profileHandle:
+                      type: string
+                      nullable: true
+                    profileName:
+                      type: string
+                      nullable: true
       responses:
         "200":
           description: Campaign updated
@@ -525,6 +565,56 @@ paths:
                 properties:
                   campaign:
                     $ref: "#/components/schemas/StudioCampaign"
+  /creative-studio/clients/{clientId}/campaigns/{campaignId}/bulk-action:
+    parameters:
+      - $ref: "#/components/parameters/StudioClientId"
+      - $ref: "#/components/parameters/StudioCampaignId"
+    post:
+      operationId: bulkActionCreativeStudioCampaign
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action]
+              properties:
+                action:
+                  type: string
+                  enum: [share, unshare, archive, restore, apply_defaults, request_approval]
+                overwrite:
+                  type: boolean
+                phase:
+                  type: string
+                  enum: [reference, final]
+                approverUid:
+                  type: string
+      responses:
+        "200":
+          description: Campaign bulk action summary
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [action, campaignId, updatedCount, skippedCount, updated, skipped]
+                properties:
+                  action:
+                    type: string
+                  campaignId:
+                    type: string
+                  updatedCount:
+                    type: integer
+                  skippedCount:
+                    type: integer
+                  updated:
+                    type: array
+                    items:
+                      type: object
+                  skipped:
+                    type: array
+                    items:
+                      type: object
   /creative-studio/clients/{clientId}/repository:
     parameters:
       - $ref: "#/components/parameters/StudioClientId"

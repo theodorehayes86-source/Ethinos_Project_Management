@@ -4,12 +4,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Plus, ChevronLeft, ChevronRight, CalendarDays, LayoutList, Eye, Users, Copy, Archive, ArchiveRestore,
   Pencil, Share2, EyeOff, CalendarCheck, Undo2, BellRing, ExternalLink, Link2, CheckCircle2,
-  AlertTriangle, Sparkles, X, Clock, RefreshCw, Lock, Settings2, Upload, ArrowUp, ArrowDown, Film, FileText, Image as ImageIcon,
+  AlertTriangle, Sparkles, X, Clock, RefreshCw, Lock, Settings2, Upload, ArrowUp, ArrowDown, Film, FileText, Image as ImageIcon, Tag,
 } from 'lucide-react';
 import {
   createStudioApi, TYPES, PLATFORMS, ASSET_KINDS, TIMEZONES, stageLabel, isHttps, localToUtc, utcToLocal,
   dayKey, monthKey, urgency, relativeDay, fmtInstant, fmtStamp, tzShort, clientVisible, STAGES, peekStudioLink, writeStudioLink,
   campaignFor, CREATIVE_ACCEPT, MAX_CAROUSEL_SLIDES, MAX_HASHTAGS, validateCreativeFile, formatBytes,
+  ALWAYS_ON_CAMPAIGN_ID, ALWAYS_ON_CAMPAIGN_LABEL, applyCampaignDefaultsToForm, groupDeliverablesByCampaign,
 } from './core.js';
 import { STUDIO_CONFIG_CHANGED } from './access.js';
 import ClientSelect from './ClientSelect.jsx';
@@ -105,7 +106,7 @@ export default function StudioWorkspace({ auth, apiBase, currentUser }) {
     }
   }, [boot, enabledClients, clientF]);
   useEffect(() => {
-    if (campaignF !== 'all' && campaignF !== 'unassigned' && !visibleCampaigns.some(c => c.id === campaignF)) {
+    if (campaignF !== 'all' && campaignF !== 'unassigned' && campaignF !== ALWAYS_ON_CAMPAIGN_ID && !visibleCampaigns.some(c => c.id === campaignF)) {
       setCampaignF('all');
     }
   }, [campaignF, visibleCampaigns]);
@@ -252,7 +253,7 @@ export default function StudioWorkspace({ auth, apiBase, currentUser }) {
       <div className="flex flex-col @3xl:flex-row @3xl:flex-wrap @3xl:items-center gap-2.5 @3xl:gap-3 @3xl:justify-between mb-4 @3xl:mb-5">
         <div className="flex items-baseline gap-2 min-w-0 flex-wrap">
           <h2 className="text-lg font-black tracking-tight uppercase">Creative Studio</h2>
-          <span className="text-xs text-slate-400">/ {activeView === 'plan' ? 'Content calendar' : activeView === 'repository' ? 'Asset repository' : activeView === 'log' ? 'Reminder log' : 'Deliverables tracker'}</span>
+          <span className="text-xs text-slate-400">/ {activeView === 'plan' ? 'Content calendar' : activeView === 'campaigns' ? 'Campaigns overview' : activeView === 'repository' ? 'Asset repository' : activeView === 'log' ? 'Reminder log' : 'Deliverables tracker'}</span>
         </div>
         <ClientSelect clients={enabledClients} value={clientF} onChange={selectClient} />
         <div role="tablist" aria-label="Viewing as" className="flex items-center gap-1 p-1 rounded-xl bg-white border border-slate-200 w-full @3xl:w-auto">
@@ -284,7 +285,7 @@ export default function StudioWorkspace({ auth, apiBase, currentUser }) {
 
       <div className="grid grid-cols-2 @3xl:flex @3xl:flex-wrap items-center gap-2 mb-4">
         <div className="col-span-2 flex p-1 rounded-xl bg-white border border-slate-200 overflow-x-auto">
-          {[['plan', 'Content plan'], ['tracker', 'Deliverables'], ['repository', 'Repository'], ...(showLog ? [['log', 'Reminder log']] : [])].map(([id, label]) => (
+          {[['plan', 'Content plan'], ['tracker', 'Deliverables'], ['campaigns', 'Campaigns'], ['repository', 'Repository'], ...(showLog ? [['log', 'Reminder log']] : [])].map(([id, label]) => (
             <button key={id} data-testid={`button-view-${id}`} onClick={() => setView(id)} className={seg(activeView === id)}>{label}</button>
           ))}
         </div>
@@ -296,6 +297,7 @@ export default function StudioWorkspace({ auth, apiBase, currentUser }) {
         </div>
         <select data-testid="select-filter-campaign" value={campaignF} onChange={e => setCampaignF(e.target.value)} className={`${inputCls} @3xl:!w-auto !py-2 min-w-0`} aria-label="Campaign filter">
           <option value="all">All campaigns</option>
+          <option value={ALWAYS_ON_CAMPAIGN_ID}>{ALWAYS_ON_CAMPAIGN_LABEL}</option>
           <option value="unassigned">Unassigned</option>
           {visibleCampaigns.map(c => (
             <option key={c.id} value={c.id}>
@@ -351,7 +353,27 @@ export default function StudioWorkspace({ auth, apiBase, currentUser }) {
       ) : (
       <div className="@4xl:grid @4xl:grid-cols-[minmax(0,1fr)_380px] gap-4 items-start">
         <div className="min-w-0 bg-white rounded-2xl border border-slate-200 p-2.5 @3xl:p-5">
-          {activeView === 'log' ? <StudioReminderLog api={api} boot={boot} clientFilter={clientF} /> : items === null ? <SkeletonList /> : activeView === 'plan' ? (
+          {activeView === 'log' ? <StudioReminderLog api={api} boot={boot} clientFilter={clientF} /> : items === null ? <SkeletonList /> : activeView === 'campaigns' ? (
+            <CampaignsOverview
+              api={api}
+              boot={boot}
+              items={filtered}
+              enabledClients={enabledClients}
+              editable={editable}
+              clientName={clientName}
+              selectedId={selectedId}
+              onOpen={setSelectedId}
+              onFilterCampaign={(cid) => { setCampaignF(cid || 'unassigned'); setView('tracker'); }}
+              onItemsUpdated={(updatedList) => {
+                if (updatedList?.length) {
+                  setItems(prev => {
+                    const byId = new Map(updatedList.map(u => [u.id, u]));
+                    return (prev || []).map(x => byId.get(x.id) || x);
+                  });
+                }
+              }}
+            />
+          ) : activeView === 'plan' ? (
             <section aria-label="Content calendar">
               <div className="flex flex-wrap items-center gap-x-1 gap-y-2 mb-4">
                 <button data-testid="button-month-prev" onClick={() => setMonth(m => shiftMonth(m, -1))} className="p-2.5 @3xl:p-1.5 rounded-lg hover:bg-slate-100" aria-label="Previous month"><ChevronLeft size={16} /></button>
@@ -486,6 +508,185 @@ function StatusPill({ i }) {
   if (i.stage === 'final_approved') return <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-emerald-200 bg-white text-[10px] font-semibold text-emerald-600"><i className="w-1.5 h-1.5 rounded-full bg-emerald-500" />Approved</span>;
   if (i.stage === 'internal_draft') return <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-slate-200 bg-white text-[10px] font-semibold text-slate-500"><i className="w-1.5 h-1.5 rounded-full bg-slate-400" />Draft</span>;
   return <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-amber-200 bg-white text-[10px] font-semibold text-amber-600"><i className="w-1.5 h-1.5 rounded-full bg-amber-500" />WIP / Awaiting</span>;
+}
+
+function CampaignsOverview({ api, boot, items, enabledClients, editable, clientName, selectedId, onOpen, onFilterCampaign, onItemsUpdated }) {
+  const [busyKey, setBusyKey] = useState(null);
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+  const [confirming, setConfirming] = useState(null); // { key, clientId, campaignId, campaignName, action }
+
+  const clientNames = useMemo(() => Object.fromEntries((enabledClients || []).map(c => [c.id, c.name])), [enabledClients]);
+  const groups = useMemo(() => groupDeliverablesByCampaign(items, boot, clientNames), [items, boot, clientNames]);
+  const multiClient = enabledClients.length > 1;
+
+  const hasDefaults = (d) => !!(d && ((d.platforms?.length) || (d.hashtags?.length) || d.previewSpecId || d.profileHandle || d.profileName));
+
+  const runBulk = async (group, action) => {
+    if (!group.campaignId) return;
+    setBusyKey(`${group.key}:${action}`);
+    setError('');
+    setNotice('');
+    setConfirming(null);
+    try {
+      const res = await api.campaignBulkAction(group.clientId, group.campaignId, { action });
+      if (res.updated?.length) onItemsUpdated?.(res.updated);
+      const label = action === 'share' ? 'Shared' : action === 'unshare' ? 'Unshared' : action === 'archive' ? 'Archived' : action === 'restore' ? 'Restored' : 'Applied defaults to';
+      setNotice(`${label} ${res.updatedCount} deliverable${res.updatedCount === 1 ? '' : 's'} in ${group.campaignName}${res.skippedCount ? ` (${res.skippedCount} skipped)` : ''}.`);
+    } catch (err) {
+      setError(err.message || 'Bulk action failed.');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  if (groups.length === 0) {
+    return <EmptyState icon={<Tag size={20} />} title="No campaigns match" body="Adjust filters or add content to see deliverables grouped by campaign." />;
+  }
+
+  return (
+    <section aria-label="Campaigns overview" data-testid="panel-campaigns-overview" className="space-y-4">
+      {notice && (
+        <div data-testid="status-campaign-bulk-notice" className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 flex items-center justify-between gap-2">
+          <span>{notice}</span>
+          <button type="button" onClick={() => setNotice('')} className="text-emerald-700 hover:underline">Dismiss</button>
+        </div>
+      )}
+      {error && <ErrorBanner message={error} />}
+
+      {groups.map(g => {
+        const canEditGroup = !!g.campaignId && editable.has(g.clientId);
+        const defs = g.defaults;
+        const showDefaultsBtn = canEditGroup && !g.isAlwaysOn && hasDefaults(defs);
+        const isConfirm = confirming?.key === g.key;
+        return (
+          <div key={g.key} data-testid={`card-campaign-group-${g.campaignId || 'unassigned'}`} className="rounded-2xl border border-slate-200 bg-slate-50/50 p-3.5 space-y-3">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Tag size={14} className={g.campaignId ? 'text-indigo-600 shrink-0' : 'text-slate-400 shrink-0'} />
+                  <h3 className="text-sm font-black text-slate-900 truncate">
+                    {multiClient ? `${g.clientName} · ` : ''}{g.campaignName}
+                  </h3>
+                  {g.archived && <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-slate-200 text-slate-600">Archived</span>}
+                  {g.isAlwaysOn && <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-indigo-100 text-indigo-700">Brand-wide</span>}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 mt-1.5 text-[11px] font-semibold">
+                  <span className="px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-700">{g.counts.total} total</span>
+                  {g.counts.draft > 0 && <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">{g.counts.draft} draft</span>}
+                  {g.counts.review > 0 && <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800">{g.counts.review} in review</span>}
+                  {g.counts.approved > 0 && <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">{g.counts.approved} approved</span>}
+                  {g.counts.scheduled > 0 && <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">{g.counts.scheduled} scheduled</span>}
+                  {g.counts.shared > 0 && <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700">{g.counts.shared} shared</span>}
+                  {g.counts.archived > 0 && <span className="px-2 py-0.5 rounded-full bg-slate-200 text-slate-600">{g.counts.archived} archived</span>}
+                </div>
+                {hasDefaults(defs) && (
+                  <div className="flex flex-wrap items-center gap-1.5 mt-1.5 text-[11px] text-slate-500">
+                    <span className="font-bold text-slate-600">Defaults:</span>
+                    {defs.platforms?.length > 0 && <span>{defs.platforms.join(', ')}</span>}
+                    {defs.profileHandle && <span>· {defs.profileHandle}</span>}
+                    {defs.hashtags?.length > 0 && <span>· {defs.hashtags.slice(0, 4).join(' ')}{defs.hashtags.length > 4 ? ` +${defs.hashtags.length - 4}` : ''}</span>}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid={`button-filter-campaign-${g.campaignId || 'unassigned'}`}
+                  onClick={() => onFilterCampaign(g.campaignId)}
+                  className={`${btnGhost} !py-1 !px-2 text-[11px]`}
+                >
+                  Open in tracker
+                </button>
+                {canEditGroup && (
+                  <>
+                    <button
+                      type="button"
+                      data-testid={`button-bulk-share-${g.campaignId}`}
+                      disabled={!!busyKey}
+                      onClick={() => runBulk(g, 'share')}
+                      className={`${btnGhost} !py-1 !px-2 text-[11px]`}
+                    >
+                      <Share2 size={11} /> Share all
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`button-bulk-unshare-${g.campaignId}`}
+                      disabled={!!busyKey}
+                      onClick={() => setConfirming({ key: g.key, group: g, action: 'unshare' })}
+                      className={`${btnGhost} !py-1 !px-2 text-[11px]`}
+                    >
+                      <EyeOff size={11} /> Unshare
+                    </button>
+                    {showDefaultsBtn && (
+                      <button
+                        type="button"
+                        data-testid={`button-bulk-defaults-${g.campaignId}`}
+                        disabled={!!busyKey}
+                        onClick={() => runBulk(g, 'apply_defaults')}
+                        className={`${btnGhost} !py-1 !px-2 text-[11px]`}
+                      >
+                        <Sparkles size={11} /> Apply defaults
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      data-testid={`button-bulk-archive-${g.campaignId}`}
+                      disabled={!!busyKey}
+                      onClick={() => setConfirming({ key: g.key, group: g, action: 'archive' })}
+                      className={`${btnGhost} !py-1 !px-2 text-[11px]`}
+                    >
+                      <Archive size={11} /> Archive all
+                    </button>
+                    {g.counts.archived > 0 && (
+                      <button
+                        type="button"
+                        data-testid={`button-bulk-restore-${g.campaignId}`}
+                        disabled={!!busyKey}
+                        onClick={() => runBulk(g, 'restore')}
+                        className={`${btnGhost} !py-1 !px-2 text-[11px]`}
+                      >
+                        <ArchiveRestore size={11} /> Restore
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+
+            {isConfirm && (
+              <div data-testid={`confirm-bulk-${g.campaignId}`} className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  {confirming.action === 'archive'
+                    ? `Archive all active deliverables in "${g.campaignName}"?`
+                    : `Unshare all shared deliverables in "${g.campaignName}" and reset pending approvals?`}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button type="button" onClick={() => setConfirming(null)} className={`${btnGhost} !py-1 !px-2 text-[11px]`}>Cancel</button>
+                  <button
+                    type="button"
+                    data-testid={`button-confirm-bulk-${g.campaignId}`}
+                    disabled={!!busyKey}
+                    onClick={() => runBulk(g, confirming.action)}
+                    className={`${btnPrimary} !py-1 !px-2.5 text-[11px]`}
+                  >
+                    Confirm
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              {g.items.map(i => (
+                <Row key={i.id} i={i} active={i.id === selectedId} onOpen={() => onOpen(i.id)} clientName={clientName(i.clientId)} campaign={null} />
+              ))}
+            </div>
+          </div>
+        );
+      })}
+    </section>
+  );
 }
 
 function Row({ i, active, onOpen, clientName, campaign }) {
@@ -1128,6 +1329,27 @@ function Editor({ api, boot, item, clients, defaultClient, onCampaignCreated, on
     () => String(f.hashtagsText || '').split(/[\s,]+/).map(s => s.trim()).filter(Boolean).map(s => (s.startsWith('#') ? s : `#${s}`)),
     [f.hashtagsText]
   );
+  const selectedCampaign = useMemo(
+    () => (f.campaignId && f.campaignId !== ALWAYS_ON_CAMPAIGN_ID ? (boot?.campaigns?.[f.clientId] || []).find(c => c.id === f.campaignId) || null : null),
+    [boot, f.clientId, f.campaignId]
+  );
+  const selectedCampaignHasDefaults = !!(
+    selectedCampaign?.defaults &&
+    (selectedCampaign.defaults.platforms?.length ||
+      selectedCampaign.defaults.hashtags?.length ||
+      selectedCampaign.defaults.previewSpecId ||
+      selectedCampaign.defaults.profileHandle ||
+      selectedCampaign.defaults.profileName)
+  );
+  const handleCampaignChange = (nextId) => {
+    setF(prev => {
+      const base = { ...prev, campaignId: nextId };
+      const camp = nextId && nextId !== ALWAYS_ON_CAMPAIGN_ID
+        ? (boot?.campaigns?.[prev.clientId] || []).find(c => c.id === nextId)
+        : null;
+      return camp?.defaults ? applyCampaignDefaultsToForm(base, camp.defaults, { overwrite: false }) : base;
+    });
+  };
 
   const save = async (e) => {
     e.preventDefault();
@@ -1173,16 +1395,26 @@ function Editor({ api, boot, item, clients, defaultClient, onCampaignCreated, on
             {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         </Field>
-        <Field label="Campaign (optional)" hint="Changing campaign alone does not reset approvals or scheduling.">
+        <Field label="Campaign (optional)" hint="Changing campaign alone does not reset approvals or scheduling. Empty fields inherit campaign defaults.">
           <CampaignPicker
             api={api}
             clientId={f.clientId}
             campaigns={boot?.campaigns?.[f.clientId] || []}
             value={f.campaignId}
-            onChange={v => set('campaignId', v)}
+            onChange={handleCampaignChange}
             onCreated={onCampaignCreated}
             testid="select-deliverable-campaign"
           />
+          {selectedCampaignHasDefaults && (
+            <button
+              type="button"
+              data-testid="button-apply-campaign-defaults"
+              onClick={() => setF(prev => applyCampaignDefaultsToForm(prev, selectedCampaign.defaults, { overwrite: true }))}
+              className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-bold text-indigo-600 hover:text-indigo-700"
+            >
+              <Sparkles size={11} /> Apply campaign defaults to all fields
+            </button>
+          )}
         </Field>
         <Field label="Type">
           <div className="flex flex-wrap gap-1">{TYPES.map(t => <button type="button" key={t} data-testid={`button-type-${t}`} onClick={() => set('type', t)} className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border ${f.type === t ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'bg-white border-slate-200'}`}>{t}</button>)}</div>

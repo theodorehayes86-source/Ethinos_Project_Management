@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { Plus, Check, X } from 'lucide-react';
 import { inputCls, btnPrimary, btnGhost } from './StudioUI.jsx';
+import { ALWAYS_ON_CAMPAIGN_ID, ALWAYS_ON_CAMPAIGN_LABEL } from './core.js';
 
 export default function CampaignPicker({
   api,
@@ -13,6 +14,8 @@ export default function CampaignPicker({
   onCreated,
   allowCreate = true,
   disabled = false,
+  required = false,
+  includeAlwaysOn = true,
   unassignedLabel = 'Unassigned (client-wide)',
   testid = 'select-campaign',
 }) {
@@ -51,11 +54,15 @@ export default function CampaignPicker({
         <select
           data-testid={testid}
           disabled={disabled || !clientId}
+          required={required}
           value={value || ''}
           onChange={e => onChange?.(e.target.value || '')}
           className={`${inputCls} flex-1 min-w-0`}
         >
-          <option value="">{unassignedLabel}</option>
+          <option value="">{required ? 'Choose a campaign' : unassignedLabel}</option>
+          {includeAlwaysOn && (
+            <option value={ALWAYS_ON_CAMPAIGN_ID}>{ALWAYS_ON_CAMPAIGN_LABEL}</option>
+          )}
           {currentArchived && (
             <option value={currentArchived.id}>{currentArchived.name} (Archived)</option>
           )}

@@ -6,7 +6,7 @@ import {
   Pencil, Trash2, RotateCcw, Plus, Tag, AlertTriangle, CheckCircle2, Archive, Shield, ShieldOff, Clock,
   Eye, Film, Image as ImageIcon,
 } from 'lucide-react';
-import { CREATIVE_ACCEPT, formatBytes, fmtStamp, isHttps, MAX_PDF_BYTES, newKey, validateCreativeFile } from './core.js';
+import { ALWAYS_ON_CAMPAIGN_ID, ALWAYS_ON_CAMPAIGN_LABEL, CREATIVE_ACCEPT, formatBytes, fmtStamp, isHttps, MAX_PDF_BYTES, newKey, validateCreativeFile } from './core.js';
 import CampaignPicker from './CampaignPicker.jsx';
 import { inputCls, btnPrimary, btnAccent, btnGhost, Field, Sheet, ErrorBanner, SkeletonList, EmptyState } from './StudioUI.jsx';
 
@@ -27,16 +27,22 @@ export function filterRepoEntries(entries, { query = '', campaignFilter = 'all',
 export function groupRepoByCampaign(entries, campaignsByClient, clientNames) {
   const groups = new Map();
   for (const entry of entries || []) {
+    const isAlwaysOn = entry.campaignId === ALWAYS_ON_CAMPAIGN_ID;
     const camps = campaignsByClient?.[entry.clientId] || [];
-    const camp = entry.campaignId ? camps.find(c => c.id === entry.campaignId) : null;
-    const key = camp ? `${entry.clientId}::${camp.id}` : `${entry.clientId}::unassigned`;
+    const camp = !isAlwaysOn && entry.campaignId ? camps.find(c => c.id === entry.campaignId) : null;
+    const key = isAlwaysOn
+      ? `${entry.clientId}::${ALWAYS_ON_CAMPAIGN_ID}`
+      : camp
+        ? `${entry.clientId}::${camp.id}`
+        : `${entry.clientId}::unassigned`;
     if (!groups.has(key)) {
       groups.set(key, {
         key,
         clientId: entry.clientId,
         clientName: clientNames.get(entry.clientId) || 'Client',
-        campaignId: camp ? camp.id : null,
-        campaignName: camp ? camp.name : 'Unassigned',
+        campaignId: isAlwaysOn ? ALWAYS_ON_CAMPAIGN_ID : (camp ? camp.id : null),
+        campaignName: isAlwaysOn ? ALWAYS_ON_CAMPAIGN_LABEL : (camp ? camp.name : 'Unassigned'),
+        isAlwaysOn,
         archived: camp ? camp.archived === true : false,
         entries: [],
       });
@@ -44,8 +50,8 @@ export function groupRepoByCampaign(entries, campaignsByClient, clientNames) {
     groups.get(key).entries.push(entry);
   }
   return [...groups.values()].sort((a, b) => {
-    // Active campaigns first, then archived, then Unassigned last
-    const rank = (g) => (g.campaignId === null ? 2 : g.archived ? 1 : 0);
+    // Active campaigns first, then Always-on, then archived, then legacy Unassigned last
+    const rank = (g) => (g.campaignId === null ? 3 : g.isAlwaysOn ? 1 : g.archived ? 2 : 0);
     if (rank(a) !== rank(b)) return rank(a) - rank(b);
     return a.campaignName.localeCompare(b.campaignName, undefined, { sensitivity: 'base' });
   });
@@ -98,7 +104,7 @@ export default function StudioRepository({
   }, [visibleClients, boot]);
 
   useEffect(() => {
-    if (campaignF !== 'all' && campaignF !== 'unassigned' && !filterCampaigns.some(c => c.id === campaignF)) {
+    if (campaignF !== 'all' && campaignF !== 'unassigned' && campaignF !== ALWAYS_ON_CAMPAIGN_ID && !filterCampaigns.some(c => c.id === campaignF)) {
       setCampaignF('all');
     }
   }, [campaignF, filterCampaigns]);
@@ -233,7 +239,8 @@ export default function StudioRepository({
           aria-label="Filter repository by campaign"
         >
           <option value="all">All campaigns</option>
-          <option value="unassigned">Unassigned (client-wide)</option>
+          <option value={ALWAYS_ON_CAMPAIGN_ID}>{ALWAYS_ON_CAMPAIGN_LABEL}</option>
+          <option value="unassigned">Unassigned (legacy)</option>
           {filterCampaigns.map(c => (
             <option key={c.id} value={c.id}>
               {multiClient ? `${c.clientName} · ` : ''}{c.name}{c.archived ? ' (Archived)' : ''}
@@ -536,6 +543,7 @@ function RepoLinkDialog({ api, boot, clients, defaultClientId, onCampaignCreated
   const submit = async (e) => {
     e.preventDefault();
     if (!clientId) { setError('Choose a client for this repository entry.'); return; }
+    if (!campaignId) { setError('Choose a campaign or Always-on / Brand-wide.'); return; }
     if (!title.trim()) { setError('Enter a title.'); return; }
     if (!isHttps(url.trim())) { setError('Enter a valid https:// link without embedded credentials.'); return; }
     setBusy(true);
@@ -545,7 +553,7 @@ function RepoLinkDialog({ api, boot, clients, defaultClientId, onCampaignCreated
         title: title.trim(),
         url: url.trim(),
         description: description.trim(),
-        campaignId: campaignId || null,
+        campaignId,
       });
       onSaved(res.entry);
     } catch (err) {
@@ -570,9 +578,10 @@ function RepoLinkDialog({ api, boot, clients, defaultClientId, onCampaignCreated
       }
     >
       <form id="repo-link-form" onSubmit={submit} className="space-y-3">
-        <Field label="Client">
+        <Field label="Client *">
           <select
             data-testid="select-repo-link-client"
+            required
             value={clientId}
             onChange={e => { setClientId(e.target.value); setCampaignId(''); }}
             className={inputCls}
@@ -581,13 +590,7 @@ function RepoLinkDialog({ api, boot, clients, defaultClientId, onCampaignCreated
             {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         </Field>
-        <Field label="Title">
-          <input data-testid="input-repo-link-title" value={title} maxLength={200} onChange={e => setTitle(e.target.value)} className={inputCls} placeholder="e.g. Q3 Brand Guidelines Deck" />
-        </Field>
-        <Field label="HTTPS URL" error={url && !isHttps(url.trim()) ? 'Use an https:// URL.' : ''}>
-          <input data-testid="input-repo-link-url" value={url} maxLength={2048} onChange={e => setUrl(e.target.value)} className={inputCls} placeholder="https://" />
-        </Field>
-        <Field label="Campaign (optional)">
+        <Field label="Campaign *">
           <CampaignPicker
             api={api}
             clientId={clientId}
@@ -595,8 +598,15 @@ function RepoLinkDialog({ api, boot, clients, defaultClientId, onCampaignCreated
             value={campaignId}
             onChange={setCampaignId}
             onCreated={onCampaignCreated}
+            required
             testid="select-repo-link-campaign"
           />
+        </Field>
+        <Field label="Title">
+          <input data-testid="input-repo-link-title" value={title} maxLength={200} onChange={e => setTitle(e.target.value)} className={inputCls} placeholder="e.g. Q3 Brand Guidelines Deck" />
+        </Field>
+        <Field label="HTTPS URL" error={url && !isHttps(url.trim()) ? 'Use an https:// URL.' : ''}>
+          <input data-testid="input-repo-link-url" value={url} maxLength={2048} onChange={e => setUrl(e.target.value)} className={inputCls} placeholder="https://" />
         </Field>
         <Field label="Description (optional)">
           <textarea data-testid="input-repo-link-desc" rows={3} maxLength={2000} value={description} onChange={e => setDescription(e.target.value)} className={inputCls} />
@@ -641,6 +651,7 @@ function RepoPdfDialog({ api, boot, clients, defaultClientId, onCampaignCreated,
   const doUpload = async (e) => {
     if (e) e.preventDefault();
     if (!clientId) { setError('Choose a client for this file.'); return; }
+    if (!campaignId) { setError('Choose a campaign or Always-on / Brand-wide.'); return; }
     if (!file) { setError('Choose a creative file to upload.'); return; }
     if (!title.trim()) { setError('Enter a title.'); return; }
     setBusy(true);
@@ -654,7 +665,7 @@ function RepoPdfDialog({ api, boot, clients, defaultClientId, onCampaignCreated,
           file,
           title: title.trim(),
           description: description.trim(),
-          campaignId: campaignId || '',
+          campaignId,
           idempotencyKey: retryKeyRef.current,
         },
         (pct) => setProgress(pct)
@@ -696,10 +707,11 @@ function RepoPdfDialog({ api, boot, clients, defaultClientId, onCampaignCreated,
       }
     >
       <form id="repo-pdf-form" onSubmit={doUpload} className="space-y-3">
-        <Field label="Client">
+        <Field label="Client *">
           <select
             data-testid="select-repo-pdf-client"
             disabled={busy}
+            required
             value={clientId}
             onChange={e => { setClientId(e.target.value); setCampaignId(''); }}
             className={inputCls}
@@ -707,6 +719,19 @@ function RepoPdfDialog({ api, boot, clients, defaultClientId, onCampaignCreated,
             <option value="">Choose a client</option>
             {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
+        </Field>
+        <Field label="Campaign *">
+          <CampaignPicker
+            api={api}
+            clientId={clientId}
+            campaigns={boot?.campaigns?.[clientId] || []}
+            value={campaignId}
+            onChange={setCampaignId}
+            onCreated={onCampaignCreated}
+            disabled={busy}
+            required
+            testid="select-repo-pdf-campaign"
+          />
         </Field>
         <Field label="Creative file (PNG/JPG/PDF max 20 MB · MP4/WebM max 100 MB)">
           <input
@@ -721,18 +746,6 @@ function RepoPdfDialog({ api, boot, clients, defaultClientId, onCampaignCreated,
         </Field>
         <Field label="Title">
           <input data-testid="input-repo-pdf-title" disabled={busy} value={title} maxLength={200} onChange={e => setTitle(e.target.value)} className={inputCls} />
-        </Field>
-        <Field label="Campaign (optional)">
-          <CampaignPicker
-            api={api}
-            clientId={clientId}
-            campaigns={boot?.campaigns?.[clientId] || []}
-            value={campaignId}
-            onChange={setCampaignId}
-            onCreated={onCampaignCreated}
-            disabled={busy}
-            testid="select-repo-pdf-campaign"
-          />
         </Field>
         <Field label="Description (optional)">
           <textarea data-testid="input-repo-pdf-desc" disabled={busy} rows={2} maxLength={2000} value={description} onChange={e => setDescription(e.target.value)} className={inputCls} />
@@ -769,6 +782,7 @@ function RepoEditDialog({ api, boot, entry, onCampaignCreated, onClose, onSaved,
   const submit = async (e) => {
     e.preventDefault();
     if (!title.trim()) { setError('Title is required.'); return; }
+    if (!campaignId) { setError('Choose a campaign or Always-on / Brand-wide.'); return; }
     if (entry.kind === 'link' && !isHttps(url.trim())) { setError('Enter a valid https:// URL.'); return; }
     setBusy(true);
     setError('');
@@ -777,7 +791,7 @@ function RepoEditDialog({ api, boot, entry, onCampaignCreated, onClose, onSaved,
         revision: entry.revision,
         title: title.trim(),
         description: description.trim(),
-        campaignId: campaignId || null,
+        campaignId,
         ...(entry.kind === 'link' ? { url: url.trim() } : {}),
       };
       const res = await api.updateRepoEntry(entry.clientId, entry.id, body);
@@ -813,7 +827,7 @@ function RepoEditDialog({ api, boot, entry, onCampaignCreated, onClose, onSaved,
             <input data-testid="input-repo-edit-url" value={url} maxLength={2048} onChange={e => setUrl(e.target.value)} className={inputCls} />
           </Field>
         )}
-        <Field label="Campaign">
+        <Field label="Campaign *">
           <CampaignPicker
             api={api}
             clientId={entry.clientId}
@@ -821,6 +835,7 @@ function RepoEditDialog({ api, boot, entry, onCampaignCreated, onClose, onSaved,
             value={campaignId}
             onChange={setCampaignId}
             onCreated={onCampaignCreated}
+            required
             testid="select-repo-edit-campaign"
           />
         </Field>
