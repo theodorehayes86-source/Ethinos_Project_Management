@@ -776,6 +776,7 @@ function Row({ i, active, onOpen, onSelectStage, clientName, campaign }) {
 function Detail({ item, api, boot, mode, editable, clientName, ownerName, campaign, currentUser, stageNav, expanded, onToggleExpand, onClose, onChange, onEdit, onDuplicated, onReload }) {
   const [tab, setTab] = useState(() => stageNav?.tab || 'preview');
   const [activeStepId, setActiveStepId] = useState(() => stageNav?.stepId || null);
+  const [seekRequest, setSeekRequest] = useState(null);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -950,7 +951,7 @@ function Detail({ item, api, boot, mode, editable, clientName, ownerName, campai
           </div>
         )}
 
-        {tab === 'preview' && <StudioCreativePreview item={item} api={api} clientName={clientName} isClientView={preview} />}
+        {tab === 'preview' && <StudioCreativePreview item={item} api={api} clientName={clientName} isClientView={preview} seekRequest={seekRequest} />}
 
         {tab === 'assets' && <Assets item={item} api={api} canAct={canAct && !item.archived} onChange={onChange} onReload={onReload} ownerName={ownerName} preview={preview} />}
 
@@ -997,6 +998,10 @@ function Detail({ item, api, boot, mode, editable, clientName, ownerName, campai
               owners={boot.owners || []}
               onChange={onChange}
               onReload={onReload}
+              onJumpToAnnotation={(target) => {
+                setSeekRequest({ ...target, seq: Date.now() });
+                setTab('preview');
+              }}
             />
             <p className="text-[11px] text-slate-400 flex items-center gap-1.5"><Clock size={11} /> Automatic reminders follow Control Center settings (default daily 9:00 AM IST). Only the assigned approver can decide.</p>
           </div>

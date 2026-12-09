@@ -60,6 +60,7 @@ export function MediaSurface({
   onDimensions,
   onOpenLightbox,
   compact = false,
+  videoRef = null,
 }) {
   const [loadFailed, setLoadFailed] = useState(false);
   const srcInfo = mediaState?.sourceInfo || classifyAssetSource(asset);
@@ -194,6 +195,7 @@ export function MediaSurface({
   if (isVideo && mediaState?.url) {
     return (
       <video
+        ref={videoRef}
         src={mediaState.url}
         controls={controls}
         playsInline

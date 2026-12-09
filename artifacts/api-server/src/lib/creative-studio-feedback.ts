@@ -4,6 +4,12 @@ export type ReviewAction = "approved" | "approved_with_minor_changes" | "changes
 export type FeedbackPriority = "mandatory" | "suggestion" | "question";
 export type ResolutionStatus = "open" | "in_progress" | "addressed" | "clarification_required" | "not_implemented";
 
+export interface AnnotationPin {
+  xPct: number;
+  yPct: number;
+  number?: number;
+}
+
 export interface StructuredFeedbackItem {
   id: string;
   categoryId: string;
@@ -15,6 +21,10 @@ export interface StructuredFeedbackItem {
   replacementCopy: string;
   priority: FeedbackPriority;
   assetId: string | null;
+  slideNumber?: number | null;
+  pin?: AnnotationPin | null;
+  timestampSec?: number | null;
+  timestampEndSec?: number | null;
   resolutionStatus: ResolutionStatus;
   implementationNote: string;
   assigneeUid: string | null;
@@ -62,6 +72,19 @@ const REVIEW_ACTION_LABELS: Record<ReviewAction, string> = {
 
 const cleanStr = (v: unknown, max: number): string =>
   typeof v === "string" ? v.trim().slice(0, max) : "";
+
+const clampNum = (v: unknown, min: number, max: number): number | null => {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return null;
+  return Math.round(Math.min(max, Math.max(min, n)) * 10) / 10;
+};
+
+export function formatTimestampSec(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const mins = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${mins}:${String(rem).padStart(2, "0")}`;
+}
 
 const cleanStrArray = (v: unknown, maxItems: number, maxLen: number): string[] => {
   if (!Array.isArray(v)) return [];
@@ -123,6 +146,22 @@ export function normalizeStructuredReview(input: {
     const instructions = cleanStr(obj.instructions, 1500);
     const replacementCopy = cleanStr(obj.replacementCopy, 2000);
     const assetId = cleanStr(obj.assetId, 100) || null;
+    const rawSlide = Number(obj.slideNumber);
+    const slideNumber = Number.isInteger(rawSlide) && rawSlide >= 1 && rawSlide <= 20 ? rawSlide : null;
+    let pin: AnnotationPin | null = null;
+    if (obj.pin && typeof obj.pin === "object" && !Array.isArray(obj.pin)) {
+      const p = obj.pin as Record<string, unknown>;
+      const xPct = clampNum(p.xPct, 0, 100);
+      const yPct = clampNum(p.yPct, 0, 100);
+      if (xPct !== null && yPct !== null) {
+        const num = Number(p.number);
+        pin = { xPct, yPct, ...(Number.isInteger(num) && num > 0 ? { number: num } : {}) };
+      }
+    }
+    const timestampSec = obj.timestampSec !== undefined && obj.timestampSec !== null ? clampNum(obj.timestampSec, 0, 36000) : null;
+    const timestampEndSec = timestampSec !== null && obj.timestampEndSec !== undefined && obj.timestampEndSec !== null
+      ? clampNum(obj.timestampEndSec, timestampSec, 36000)
+      : null;
 
     if (optionId.endsWith("_other") && !instructions && !replacementCopy) {
       return { ok: false, error: `Additional instructions are required for "${categoryLabel}: Other".` };
@@ -139,6 +178,10 @@ export function normalizeStructuredReview(input: {
       replacementCopy,
       priority,
       assetId,
+      ...(slideNumber !== null ? { slideNumber } : {}),
+      ...(pin ? { pin } : {}),
+      ...(timestampSec !== null ? { timestampSec } : {}),
+      ...(timestampEndSec !== null ? { timestampEndSec } : {}),
       resolutionStatus: "open",
       implementationNote: "",
       assigneeUid: null,
@@ -195,6 +238,14 @@ export function formatReviewChatSummary(round: StructuredReviewRound): string {
     lines.push("", `${heading}:`);
     for (const item of group) {
       const details: string[] = [];
+      if (item.slideNumber) details.push(`Card #${item.slideNumber}`);
+      if (item.pin) details.push(`Pin${item.pin.number ? ` #${item.pin.number}` : ""} (${item.pin.xPct}%, ${item.pin.yPct}%)`);
+      if (typeof item.timestampSec === "number") {
+        const ts = typeof item.timestampEndSec === "number" && item.timestampEndSec > item.timestampSec
+          ? `@ ${formatTimestampSec(item.timestampSec)}–${formatTimestampSec(item.timestampEndSec)}`
+          : `@ ${formatTimestampSec(item.timestampSec)}`;
+        details.push(ts);
+      }
       if (item.followUps.length) details.push(`Focus: ${item.followUps.join(", ")}`);
       if (item.instructions) details.push(item.instructions);
       if (item.replacementCopy) details.push(`Suggested copy: "${item.replacementCopy}"`);

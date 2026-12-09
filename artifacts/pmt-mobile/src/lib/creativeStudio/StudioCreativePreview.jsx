@@ -7,6 +7,7 @@ import {
   AlertTriangle, Bookmark, ChevronLeft, ChevronRight, Eye, Film, Globe, Grid3X3, Heart,
   Images, Info, Layers, Lock, MessageCircle, Monitor, MoreHorizontal, Play, Repeat2,
   Send, Share2, ShieldAlert, Smartphone, Sparkles, ThumbsDown, ThumbsUp, Volume2,
+  MapPin, Clock, Columns2,
 } from 'lucide-react';
 import {
   CTA_LABELS, PLACEMENT_BY_ID, PLACEMENT_GROUPS, computeCropRect, computeSafeZoneInsets,
@@ -136,6 +137,103 @@ function CarouselControls({ count, index, onPrev, onNext, onSelect, showDots = t
   );
 }
 
+function formatTs(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function AnnotationPinsOverlay({ pins = [], pinMode = false, onDropPin }) {
+  if (!pinMode && !pins.length) return null;
+  const handleClick = (e) => {
+    if (!pinMode || !onDropPin) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (!(rect.width > 0 && rect.height > 0)) return;
+    const xPct = Math.round(Math.min(100, Math.max(0, ((e.clientX - rect.left) / rect.width) * 100)) * 10) / 10;
+    const yPct = Math.round(Math.min(100, Math.max(0, ((e.clientY - rect.top) / rect.height) * 100)) * 10) / 10;
+    onDropPin({ xPct, yPct });
+  };
+  return (
+    <div
+      data-testid="overlay-annotation-pins"
+      onClick={handleClick}
+      className={`absolute inset-0 z-40 ${pinMode ? 'cursor-crosshair bg-indigo-500/10' : 'pointer-events-none'}`}
+    >
+      {pins.map((p, idx) => {
+        const tone = p.isDraft
+          ? 'bg-indigo-600 text-white border-white'
+          : p.resolutionStatus === 'addressed'
+            ? 'bg-emerald-600 text-white border-white'
+            : 'bg-amber-500 text-white border-white';
+        return (
+          <div
+            key={p.key || idx}
+            data-testid={`annotation-pin-${p.number || idx + 1}`}
+            title={`${p.label || 'Feedback pin'}${p.instructions ? ` — ${p.instructions}` : ''} (${p.xPct}%, ${p.yPct}%)`}
+            style={{ left: `${p.xPct}%`, top: `${p.yPct}%` }}
+            className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 w-6 h-6 rounded-full border-2 shadow-md text-[10px] font-black flex items-center justify-center ${tone}`}
+          >
+            {p.number || idx + 1}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function VersionCompareView({ api, item, activeAsset, previousVersions = [], placement }) {
+  const [compareIdx, setCompareIdx] = useState(0);
+  const prev = previousVersions[compareIdx] || previousVersions[0] || null;
+  const currentMedia = useAssetMediaUrl(api, item?.clientId, item?.id, activeAsset);
+  const prevMedia = useAssetMediaUrl(api, item?.clientId, item?.id, prev);
+
+  if (!prev) {
+    return (
+      <div data-testid="panel-version-compare-empty" className="rounded-2xl border border-dashed border-slate-200 bg-white p-6 text-center text-xs text-slate-500">
+        No previous revision is available to compare yet. Once a revised asset is uploaded, previous versions appear here side-by-side.
+      </div>
+    );
+  }
+
+  return (
+    <div data-testid="panel-version-compare" className="space-y-3">
+      {previousVersions.length > 1 && (
+        <div className="flex items-center gap-2 text-xs">
+          <span className="font-bold text-slate-600">Compare against:</span>
+          <select
+            value={compareIdx}
+            onChange={e => setCompareIdx(Number(e.target.value))}
+            className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-800"
+          >
+            {previousVersions.map((v, idx) => (
+              <option key={idx} value={idx}>{v.compareLabel || `Revision ${v.revision ?? idx + 1}`}</option>
+            ))}
+          </select>
+        </div>
+      )}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+          <div className="px-3 py-1.5 border-b border-slate-100 flex items-center justify-between text-[11px]">
+            <span className="font-bold text-slate-600">Previous · {prev.compareLabel || `rev ${prev.revision ?? '?'}`}</span>
+            {prev.width > 0 && prev.height > 0 && <span className="text-slate-400">{prev.width}×{prev.height}</span>}
+          </div>
+          <div className="relative w-full bg-slate-950 aspect-square overflow-hidden">
+            <MediaSurface asset={prev} mediaState={prevMedia} spec={placement} compact />
+          </div>
+        </div>
+        <div className="rounded-2xl border border-indigo-200 bg-white overflow-hidden">
+          <div className="px-3 py-1.5 border-b border-indigo-100 flex items-center justify-between text-[11px]">
+            <span className="font-bold text-indigo-700">Current · rev {activeAsset?.revision ?? item?.revision ?? 1}</span>
+            {activeAsset?.width > 0 && activeAsset?.height > 0 && <span className="text-slate-400">{activeAsset.width}×{activeAsset.height}</span>}
+          </div>
+          <div className="relative w-full bg-slate-950 aspect-square overflow-hidden">
+            <MediaSurface asset={activeAsset} mediaState={currentMedia} spec={placement} compact />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function StudioCreativePreview({
   item,
   api,
@@ -144,9 +242,16 @@ export default function StudioCreativePreview({
   isSubmittedSnapshot = false,
   snapshotPhase = null,
   selectedAssetId = null,
+  canAnnotate = false,
+  draftPins = [],
+  onAddAnnotation = null,
+  seekRequest = null,
+  onActiveAssetChange = null,
 }) {
   const deliverablePlacements = useMemo(() => resolveDeliverablePlacements(item), [item]);
-  const [viewMode, setViewMode] = useState('platform'); // 'platform' | 'assets'
+  const [viewMode, setViewMode] = useState('platform'); // 'platform' | 'assets' | 'compare'
+  const [pinMode, setPinMode] = useState(false);
+  const videoRef = useRef(null);
   const [placementId, setPlacementId] = useState(() => deliverablePlacements[0]?.id || 'meta_ig_feed_portrait');
   const [requestedDevice, setRequestedDevice] = useState('mobile');
   const [igGridMode, setIgGridMode] = useState(false);
@@ -190,6 +295,110 @@ export default function StudioCreativePreview({
   }, [selectedAssetId, slides]);
   const clampedIdx = slides.length ? Math.min(slideIdx, slides.length - 1) : 0;
   const activeAsset = slides[clampedIdx] || reelCover || profilePhoto || null;
+  const activeIsVideo = Boolean(
+    activeAsset && (
+      activeAsset.mediaKind === 'video'
+      || String(activeAsset.mimeType || '').startsWith('video/')
+      || /\.(mp4|webm)(\?|$)/i.test(String(activeAsset.url || activeAsset.fileName || ''))
+    )
+  );
+
+  useEffect(() => {
+    onActiveAssetChange?.({
+      assetId: activeAsset?.id || null,
+      slideNumber: slides.length > 1 ? clampedIdx + 1 : null,
+      totalSlides: slides.length,
+      isVideo: activeIsVideo,
+    });
+  }, [activeAsset?.id, clampedIdx, slides.length, activeIsVideo, onActiveAssetChange]);
+
+  useEffect(() => {
+    if (!seekRequest) return;
+    if (seekRequest.assetId) {
+      const idx = slides.findIndex(s => s.id === seekRequest.assetId);
+      if (idx >= 0) setSlideIdx(idx);
+    } else if (seekRequest.slideNumber >= 1 && seekRequest.slideNumber <= slides.length) {
+      setSlideIdx(seekRequest.slideNumber - 1);
+    }
+    setViewMode('platform');
+    if (typeof seekRequest.timestampSec === 'number') {
+      const seek = () => {
+        if (videoRef.current) {
+          try {
+            videoRef.current.currentTime = Math.max(0, seekRequest.timestampSec);
+            videoRef.current.pause();
+          } catch { /* ignore */ }
+        }
+      };
+      setTimeout(seek, 120);
+    }
+  }, [seekRequest?.seq]);
+
+  const submittedPins = useMemo(() => {
+    const out = [];
+    for (const round of item?.feedbackRounds || []) {
+      for (const fb of round.items || []) {
+        if (!fb?.pin) continue;
+        if (fb.assetId && activeAsset?.id && fb.assetId !== activeAsset.id) continue;
+        if (fb.slideNumber && slides.length > 1 && fb.slideNumber !== clampedIdx + 1) continue;
+        out.push({
+          key: `sub-${fb.id}`,
+          xPct: fb.pin.xPct,
+          yPct: fb.pin.yPct,
+          number: fb.pin.number,
+          label: `${fb.categoryLabel}: ${fb.optionLabel}`,
+          instructions: fb.instructions,
+          resolutionStatus: fb.resolutionStatus,
+          isDraft: false,
+        });
+      }
+    }
+    return out;
+  }, [item?.feedbackRounds, activeAsset?.id, slides.length, clampedIdx]);
+
+  const visibleDraftPins = useMemo(() => {
+    return (draftPins || []).filter(p => {
+      if (p.assetId && activeAsset?.id && p.assetId !== activeAsset.id) return false;
+      if (p.slideNumber && slides.length > 1 && p.slideNumber !== clampedIdx + 1) return false;
+      return true;
+    }).map((p, idx) => ({ ...p, key: `draft-${p.optionId || idx}`, isDraft: true }));
+  }, [draftPins, activeAsset?.id, slides.length, clampedIdx]);
+
+  const allOverlayPins = useMemo(() => [...submittedPins, ...visibleDraftPins], [submittedPins, visibleDraftPins]);
+
+  const previousVersions = useMemo(() => {
+    const list = [];
+    if (Array.isArray(activeAsset?.history)) {
+      for (const h of [...activeAsset.history].reverse()) {
+        if (h.url || h.source === 'upload') {
+          list.push({ ...activeAsset, ...h, compareLabel: `Previous rev ${h.revision ?? '?'}` });
+        }
+      }
+    }
+    for (const ph of ['reference', 'final']) {
+      const snapAssets = item?.approvals?.[ph]?.snapshot?.assets || [];
+      const match = snapAssets.find(a => a.id === activeAsset?.id && a.revision !== activeAsset?.revision);
+      if (match && !list.some(v => v.revision === match.revision)) {
+        list.push({ ...match, compareLabel: `${ph === 'reference' ? 'Reference' : 'Final'} snapshot rev ${match.revision}` });
+      }
+    }
+    return list;
+  }, [activeAsset, item?.approvals]);
+
+  const handleCaptureTimestamp = () => {
+    if (!onAddAnnotation) return;
+    let sec = 0;
+    if (videoRef.current) {
+      sec = Math.round((Number(videoRef.current.currentTime) || 0) * 10) / 10;
+      try { videoRef.current.pause(); } catch { /* ignore */ }
+    }
+    onAddAnnotation({
+      kind: 'timestamp',
+      timestampSec: sec,
+      assetId: activeAsset?.id || null,
+      slideNumber: slides.length > 1 ? clampedIdx + 1 : null,
+    });
+  };
 
   const primaryMedia = useAssetMediaUrl(api, item?.clientId, item?.id, activeAsset);
   const coverMedia = useAssetMediaUrl(api, item?.clientId, item?.id, reelCover);
@@ -244,10 +453,25 @@ export default function StudioCreativePreview({
         spec={placement}
         compact={compact}
         onDimensions={setMeasuredDims}
+        videoRef={videoRef}
       />
       {extraOverlay}
       {showSafeZone && placement.safeZone && <SafeZoneOverlay spec={placement} />}
       {showCropGuides && placement.crops?.length > 0 && <CropGuidesOverlay spec={placement} />}
+      <AnnotationPinsOverlay
+        pins={allOverlayPins}
+        pinMode={canAnnotate && pinMode && !activeIsVideo}
+        onDropPin={({ xPct, yPct }) => {
+          onAddAnnotation?.({
+            kind: 'pin',
+            xPct,
+            yPct,
+            assetId: activeAsset?.id || null,
+            slideNumber: slides.length > 1 ? clampedIdx + 1 : null,
+          });
+          setPinMode(false);
+        }}
+      />
       {slides.length > 1 && (
         <CarouselControls
           count={slides.length}
@@ -817,11 +1041,25 @@ export default function StudioCreativePreview({
           >
             <Images size={11} /> Assets ({(item?.assets || []).length})
           </button>
+          {previousVersions.length > 0 && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'compare'}
+              data-testid="button-mode-version-compare"
+              onClick={() => setViewMode('compare')}
+              className={`px-2.5 py-1 rounded-lg inline-flex items-center gap-1 ${viewMode === 'compare' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'}`}
+            >
+              <Columns2 size={11} /> Compare
+            </button>
+          )}
         </div>
       </div>
 
       {viewMode === 'assets' ? (
         <StudioAssetViewer item={item} api={api} isClientView={isClientView} />
+      ) : viewMode === 'compare' ? (
+        <VersionCompareView api={api} item={item} activeAsset={activeAsset} previousVersions={previousVersions} placement={placement} />
       ) : (
         <>
           {/* Selected placements pills + full catalog dropdown */}
@@ -931,6 +1169,29 @@ export default function StudioCreativePreview({
                   className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border ${showCropGuides ? 'bg-cyan-50 text-cyan-800 border-cyan-300' : 'bg-white text-slate-600 border-slate-200'}`}
                 >
                   Crop guides {showCropGuides ? 'ON' : 'OFF'}
+                </button>
+              )}
+
+              {canAnnotate && !activeIsVideo && !igGridMode && (
+                <button
+                  type="button"
+                  data-testid="button-toggle-pin-mode"
+                  aria-pressed={pinMode}
+                  onClick={() => setPinMode(v => !v)}
+                  className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border inline-flex items-center gap-1 ${pinMode ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-50'}`}
+                >
+                  <MapPin size={11} /> {pinMode ? 'Click image to pin...' : 'Pin feedback'}
+                </button>
+              )}
+
+              {canAnnotate && activeIsVideo && !igGridMode && (
+                <button
+                  type="button"
+                  data-testid="button-capture-video-timestamp"
+                  onClick={handleCaptureTimestamp}
+                  className="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-50 inline-flex items-center gap-1"
+                >
+                  <Clock size={11} /> Tag timestamp
                 </button>
               )}
 

@@ -4,7 +4,7 @@
 // Duplicated in pmt-mobile; keep in sync.
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  CheckCircle2, ChevronDown, ChevronRight, AlertTriangle, RotateCcw, Sparkles, X, ShieldCheck,
+  CheckCircle2, ChevronDown, ChevronRight, AlertTriangle, RotateCcw, Sparkles, X, ShieldCheck, MapPin, Clock, Layers,
 } from 'lucide-react';
 import {
   categoriesForDeliverable, ELEMENTS_TO_RETAIN, FEEDBACK_PRIORITIES, guidedFollowUpFor, REVIEW_ACTION_META,
@@ -21,7 +21,25 @@ function loadDraft(key) {
   } catch { return null; }
 }
 
-export default function StudioReviewPanel({ item, phase, busy, error, onSubmit }) {
+function fmtTs(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+export default function StudioReviewPanel({
+  item,
+  phase,
+  busy,
+  error,
+  onSubmit,
+  pendingAnnotation = null,
+  onAnnotationConsumed = null,
+  onDraftPinsChange = null,
+  activeAssetId = null,
+  activeSlideNumber = null,
+  totalSlides = 1,
+  onJumpToAnnotation = null,
+}) {
   const storageKey = draftKey(item, phase);
   const saved = useMemo(() => loadDraft(storageKey), [storageKey]);
 
@@ -44,6 +62,81 @@ export default function StudioReviewPanel({ item, phase, busy, error, onSubmit }
     } catch { /* ignore */ }
   }, [storageKey, action, requiresReReview, comment, selectedItems, retain]);
 
+  // Sync live draft pins back to StudioCreativePreview overlay.
+  useEffect(() => {
+    if (!onDraftPinsChange) return;
+    const pins = selectedItems
+      .filter(i => i.pin)
+      .map(i => ({
+        optionId: i.optionId,
+        assetId: i.assetId || null,
+        slideNumber: i.slideNumber || null,
+        xPct: i.pin.xPct,
+        yPct: i.pin.yPct,
+        number: i.pin.number,
+        label: `${i.categoryLabel}: ${i.optionLabel}`,
+        instructions: i.instructions,
+      }));
+    onDraftPinsChange(pins);
+  }, [selectedItems, onDraftPinsChange]);
+
+  // Accept incoming pin or video timestamp annotation from StudioCreativePreview.
+  useEffect(() => {
+    if (!pendingAnnotation) return;
+    setLocalError('');
+    setAction(prev => (prev && prev !== 'approved' ? prev : 'changes_requested'));
+    setSelectedItems(prev => {
+      const pinCount = prev.filter(x => x.pin).length;
+      const uid = `ann_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      if (pendingAnnotation.kind === 'pin') {
+        const number = pinCount + 1;
+        return [
+          ...prev,
+          {
+            categoryId: 'visual_design',
+            categoryLabel: 'Visual Design & Layout',
+            optionId: uid,
+            optionLabel: `Visual annotation #${number}`,
+            followUps: [],
+            instructions: '',
+            replacementCopy: '',
+            priority: 'mandatory',
+            assetId: pendingAnnotation.assetId || activeAssetId || null,
+            slideNumber: pendingAnnotation.slideNumber || null,
+            pin: { xPct: pendingAnnotation.xPct, yPct: pendingAnnotation.yPct, number },
+            requiresInstructions: false,
+            allowReplacementCopy: false,
+            followUpKey: null,
+          },
+        ];
+      }
+      if (pendingAnnotation.kind === 'timestamp') {
+        return [
+          ...prev,
+          {
+            categoryId: 'video_pacing',
+            categoryLabel: 'Editing, Pacing & Audio',
+            optionId: uid,
+            optionLabel: `Video feedback at ${fmtTs(pendingAnnotation.timestampSec)}`,
+            followUps: [],
+            instructions: '',
+            replacementCopy: '',
+            priority: 'mandatory',
+            assetId: pendingAnnotation.assetId || activeAssetId || null,
+            slideNumber: pendingAnnotation.slideNumber || null,
+            timestampSec: pendingAnnotation.timestampSec,
+            timestampEndSec: null,
+            requiresInstructions: false,
+            allowReplacementCopy: false,
+            followUpKey: null,
+          },
+        ];
+      }
+      return prev;
+    });
+    onAnnotationConsumed?.();
+  }, [pendingAnnotation, activeAssetId, onAnnotationConsumed]);
+
   const toggleOption = (cat, opt) => {
     setLocalError('');
     setSelectedItems(prev => {
@@ -59,7 +152,9 @@ export default function StudioReviewPanel({ item, phase, busy, error, onSubmit }
           followUps: [],
           instructions: '',
           replacementCopy: '',
-          priority: action === 'approved_with_minor_changes' ? 'mandatory' : 'mandatory',
+          priority: 'mandatory',
+          assetId: activeAssetId || null,
+          slideNumber: totalSlides > 1 && cat.id === 'carousel_flow' ? activeSlideNumber : null,
           requiresInstructions: Boolean(opt.requiresInstructions),
           allowReplacementCopy: Boolean(opt.allowReplacementCopy),
           followUpKey: opt.followUpKey || null,
@@ -127,6 +222,11 @@ export default function StudioReviewPanel({ item, phase, busy, error, onSubmit }
           instructions: i.instructions.trim(),
           replacementCopy: i.replacementCopy.trim(),
           priority: i.priority,
+          ...(i.assetId ? { assetId: i.assetId } : {}),
+          ...(i.slideNumber ? { slideNumber: i.slideNumber } : {}),
+          ...(i.pin ? { pin: i.pin } : {}),
+          ...(typeof i.timestampSec === 'number' ? { timestampSec: i.timestampSec } : {}),
+          ...(typeof i.timestampEndSec === 'number' ? { timestampEndSec: i.timestampEndSec } : {}),
         })),
       },
     });
@@ -352,7 +452,7 @@ export default function StudioReviewPanel({ item, phase, busy, error, onSubmit }
                       </button>
                     </div>
 
-                    {/* Priority Selector */}
+                    {/* Priority Selector + Annotation & Carousel Scope badges */}
                     <div className="flex flex-wrap items-center gap-1">
                       {FEEDBACK_PRIORITIES.map(p => (
                         <button
@@ -366,6 +466,32 @@ export default function StudioReviewPanel({ item, phase, busy, error, onSubmit }
                           {p.label}
                         </button>
                       ))}
+                      {sel.pin && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
+                          <MapPin size={9} /> Pin #{sel.pin.number} ({sel.pin.xPct}%, {sel.pin.yPct}%)
+                        </span>
+                      )}
+                      {typeof sel.timestampSec === 'number' && (
+                        <button
+                          type="button"
+                          onClick={() => onJumpToAnnotation?.({ assetId: sel.assetId, slideNumber: sel.slideNumber, timestampSec: sel.timestampSec })}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-bold hover:bg-blue-100"
+                        >
+                          <Clock size={9} /> @{fmtTs(sel.timestampSec)}
+                        </button>
+                      )}
+                      {totalSlides > 1 && (
+                        <button
+                          type="button"
+                          data-testid={`button-scope-slide-${sel.optionId}`}
+                          onClick={() => updateItem(sel.optionId, { slideNumber: sel.slideNumber ? null : (activeSlideNumber || 1) })}
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                            sel.slideNumber ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'bg-white text-slate-500 border-slate-200'
+                          }`}
+                        >
+                          <Layers size={9} /> {sel.slideNumber ? `Card #${sel.slideNumber}` : 'Entire carousel'}
+                        </button>
+                      )}
                     </div>
 
                     {/* Conditional Guided Follow-up for Subjective Feedback */}

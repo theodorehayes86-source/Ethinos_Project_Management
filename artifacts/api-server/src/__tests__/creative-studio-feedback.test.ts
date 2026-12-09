@@ -155,4 +155,51 @@ describe("Creative Studio structured review feedback", () => {
     expect(text).toContain('Suggested copy: "Book a free demo"');
     expect(text).toContain("Elements to Retain: Typography");
   });
+
+  it("normalizes and formats relative image pins, video timestamps, and carousel card numbers", () => {
+    const res = normalizeStructuredReview({
+      rawReview: {
+        reviewAction: "changes_requested",
+        items: [
+          {
+            categoryId: "visual_design",
+            categoryLabel: "Visual Design & Layout",
+            optionId: "visual_reposition",
+            optionLabel: "Reposition design elements",
+            priority: "mandatory",
+            assetId: "asset-1",
+            slideNumber: 2,
+            pin: { xPct: 42.34, yPct: 68.76, number: 1 },
+            instructions: "Move badge left",
+          },
+          {
+            categoryId: "video_pacing",
+            categoryLabel: "Editing, Pacing & Audio",
+            optionId: "vid_transitions",
+            optionLabel: "Change transitions",
+            priority: "suggestion",
+            assetId: "asset-2",
+            timestampSec: 14.2,
+            timestampEndSec: 19.8,
+            instructions: "Smooth cut here",
+          },
+        ],
+      },
+      decision: "changes_requested",
+      feedbackText: "",
+      phase: "final",
+      revision: 3,
+      uid: "client-1",
+      reviewerName: "Asha",
+      now: 1700000000000,
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.round.items[0].slideNumber).toBe(2);
+    expect(res.round.items[0].pin).toEqual({ xPct: 42.3, yPct: 68.8, number: 1 });
+    expect(res.round.items[1].timestampSec).toBe(14.2);
+    expect(res.round.items[1].timestampEndSec).toBe(19.8);
+    expect(res.summaryText).toContain("Card #2 | Pin #1 (42.3%, 68.8%)");
+    expect(res.summaryText).toContain("@ 0:14–0:19");
+  });
 });

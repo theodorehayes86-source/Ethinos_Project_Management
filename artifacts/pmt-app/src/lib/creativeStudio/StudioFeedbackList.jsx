@@ -3,10 +3,15 @@
 // and in read-only mode in PortalStudio so clients see prior feedback resolution.
 // Duplicated in pmt-mobile; keep in sync.
 import React, { useState } from 'react';
-import { CheckCircle2, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, ShieldCheck, MapPin, Clock, Layers } from 'lucide-react';
 import { FEEDBACK_PRIORITIES, RESOLUTION_STATUSES, REVIEW_ACTION_META } from './feedbackTaxonomy.js';
 import { fmtStamp } from './core.js';
 import { ErrorBanner } from './StudioUI.jsx';
+
+function fmtSec(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
 
 export default function StudioFeedbackList({
   item,
@@ -15,6 +20,7 @@ export default function StudioFeedbackList({
   owners = [],
   onChange,
   onReload,
+  onJumpToAnnotation = null,
 }) {
   const rounds = Array.isArray(item?.feedbackRounds) ? item.feedbackRounds : [];
   const [savingId, setSavingId] = useState('');
@@ -107,6 +113,38 @@ export default function StudioFeedbackList({
                         </span>
                       </div>
                       <p className="text-xs font-bold text-slate-900">{fb.optionLabel}</p>
+                      {(fb.slideNumber || fb.pin || typeof fb.timestampSec === 'number') && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {fb.slideNumber && (
+                            <button
+                              type="button"
+                              onClick={() => onJumpToAnnotation?.({ assetId: fb.assetId, slideNumber: fb.slideNumber })}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold hover:bg-indigo-100"
+                            >
+                              <Layers size={10} /> Card #{fb.slideNumber}
+                            </button>
+                          )}
+                          {fb.pin && (
+                            <button
+                              type="button"
+                              onClick={() => onJumpToAnnotation?.({ assetId: fb.assetId, slideNumber: fb.slideNumber })}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold hover:bg-amber-100"
+                            >
+                              <MapPin size={10} /> Pin{fb.pin.number ? ` #${fb.pin.number}` : ''} ({fb.pin.xPct}%, {fb.pin.yPct}%)
+                            </button>
+                          )}
+                          {typeof fb.timestampSec === 'number' && (
+                            <button
+                              type="button"
+                              data-testid={`button-seek-ts-${fb.id}`}
+                              onClick={() => onJumpToAnnotation?.({ assetId: fb.assetId, slideNumber: fb.slideNumber, timestampSec: fb.timestampSec })}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-bold hover:bg-blue-100"
+                            >
+                              <Clock size={10} /> @{fmtSec(fb.timestampSec)}{typeof fb.timestampEndSec === 'number' && fb.timestampEndSec > fb.timestampSec ? `–${fmtSec(fb.timestampEndSec)}` : ''}
+                            </button>
+                          )}
+                        </div>
+                      )}
                       {fb.followUps?.length > 0 && (
                         <p className="text-[11px] text-slate-600"><span className="font-semibold">Focus:</span> {fb.followUps.join(', ')}</p>
                       )}

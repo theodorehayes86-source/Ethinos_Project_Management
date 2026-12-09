@@ -282,7 +282,15 @@ function PortalDetail({ item, api, uid, readOnly, clientName, onBack, onMinimise
   const [done, setDone] = useState('');
   const [previewCollapsed, setPreviewCollapsed] = useState(false);
   const [selectedAssetId, setSelectedAssetId] = useState(null);
+  const [pendingAnnotation, setPendingAnnotation] = useState(null);
+  const [draftPins, setDraftPins] = useState([]);
+  const [seekRequest, setSeekRequest] = useState(null);
+  const [activeSlideInfo, setActiveSlideInfo] = useState({ assetId: null, slideNumber: null, totalSlides: 1, isVideo: false });
   const decisionRef = useRef(null);
+  const handleJumpToAnnotation = useCallback((target) => {
+    setPreviewCollapsed(false);
+    setSeekRequest({ ...target, seq: Date.now() });
+  }, []);
   const phase = pendingActionPhase(item, uid, readOnly);
   const submitReview = async ({ decision, feedback, structuredReview, idempotencyKey }) => {
     if (readOnly) return;
@@ -415,6 +423,14 @@ function PortalDetail({ item, api, uid, readOnly, clientName, onBack, onMinimise
                 isSubmittedSnapshot={Boolean(snapshot)}
                 snapshotPhase={phase || null}
                 selectedAssetId={selectedAssetId}
+                canAnnotate={Boolean(phase && !readOnly)}
+                draftPins={draftPins}
+                onAddAnnotation={(ann) => {
+                  setPendingAnnotation(ann);
+                  decisionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                }}
+                seekRequest={seekRequest}
+                onActiveAssetChange={setActiveSlideInfo}
               />
             </div>
           )}
@@ -483,7 +499,20 @@ function PortalDetail({ item, api, uid, readOnly, clientName, onBack, onMinimise
             <p className="text-xs text-slate-500">Requested {fmtStamp(item.approvals[phase].requestedAt)}. Awaiting the assigned client approver; structured review and approval controls are shown only to them.</p>
           </div>
         ) : phase ? (
-          <StudioReviewPanel item={item} phase={phase} busy={busy} error={error} onSubmit={submitReview} />
+          <StudioReviewPanel
+            item={item}
+            phase={phase}
+            busy={busy}
+            error={error}
+            onSubmit={submitReview}
+            pendingAnnotation={pendingAnnotation}
+            onAnnotationConsumed={() => setPendingAnnotation(null)}
+            onDraftPinsChange={setDraftPins}
+            activeAssetId={activeSlideInfo.assetId}
+            activeSlideNumber={activeSlideInfo.slideNumber}
+            totalSlides={activeSlideInfo.totalSlides}
+            onJumpToAnnotation={handleJumpToAnnotation}
+          />
         ) : (
           <>
             {done && <p data-testid="status-portal-decision" className="text-sm font-bold text-emerald-700">{done}</p>}
@@ -493,7 +522,7 @@ function PortalDetail({ item, api, uid, readOnly, clientName, onBack, onMinimise
         </div>
 
         {/* Previous structured feedback & agency resolution notes */}
-        <StudioFeedbackList item={item} api={api} canEdit={false} />
+        <StudioFeedbackList item={item} api={api} canEdit={false} onJumpToAnnotation={handleJumpToAnnotation} />
       </div>
       <div>
         <p className="cs-display text-xl mb-2 flex items-center gap-2"><MessageSquare size={16} /> Conversation</p>
