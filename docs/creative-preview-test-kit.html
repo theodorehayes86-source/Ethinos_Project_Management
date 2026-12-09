@@ -1,0 +1,557 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Creative preview test kit — Meta first, all platforms</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<style>
+:root{
+  --paper:#EEF0F3; --sheet:#FFFFFF; --ink:#18202E; --soft:#5A6475; --rule:#C7CDD6;
+  --mag:#C8006A; --cyan:#007FB3; --yel:#E0C400; --ok:#1F7A4D;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --paper:#12161D; --sheet:#1A2029; --ink:#E7EAF0; --soft:#9AA4B4; --rule:#343C49;
+    --mag:#FF4DA6; --cyan:#4CC3F0; --yel:#F2DC3A; --ok:#5BD498; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"]{
+  --paper:#12161D; --sheet:#1A2029; --ink:#E7EAF0; --soft:#9AA4B4; --rule:#343C49;
+  --mag:#FF4DA6; --cyan:#4CC3F0; --yel:#F2DC3A; --ok:#5BD498; color-scheme: dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--paper);color:var(--ink);font-family:Archivo,"Helvetica Neue",Arial,sans-serif;font-size:15px;line-height:1.5}
+.wrap{max-width:1320px;margin:0 auto;padding:28px 24px 80px}
+header.top{display:grid;grid-template-columns:1fr auto;gap:24px;align-items:end;border-bottom:2px solid var(--ink);padding-bottom:18px}
+h1{font-stretch:75%;font-weight:800;font-size:clamp(34px,5vw,58px);line-height:.95;margin:0;letter-spacing:-.01em}
+.lede{max-width:62ch;color:var(--soft);margin:10px 0 0}
+.reg{width:64px;height:64px;position:relative;flex:none}
+.reg::before,.reg::after{content:"";position:absolute;background:var(--ink)}
+.reg::before{left:50%;top:0;bottom:0;width:2px;transform:translateX(-50%)}
+.reg::after{top:50%;left:0;right:0;height:2px;transform:translateY(-50%)}
+.reg span{position:absolute;inset:14px;border:2px solid var(--ink);border-radius:50%}
+.controls{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center;padding:14px 0;border-bottom:1px solid var(--rule)}
+.controls label{display:flex;gap:8px;align-items:center;font-weight:600}
+select,button{font:inherit;color:inherit}
+select{background:var(--sheet);border:1px solid var(--rule);border-radius:4px;padding:4px 8px}
+.codec{font-size:13px;color:var(--soft);flex-basis:100%}
+.codec code{background:var(--sheet);padding:1px 5px;border-radius:3px;border:1px solid var(--rule);font-size:12px}
+nav.tabs{display:flex;flex-wrap:wrap;gap:4px;margin:18px 0 0;border-bottom:1px solid var(--rule)}
+nav.tabs button{background:none;border:0;border-bottom:3px solid transparent;padding:8px 12px;font-weight:600;color:var(--soft);cursor:pointer}
+nav.tabs button[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--mag)}
+nav.tabs .sep{width:1px;background:var(--rule);margin:8px 6px}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--cyan);outline-offset:2px}
+.panelhead{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:baseline;justify-content:space-between;margin:22px 0 6px}
+.panelhead h2{font-stretch:80%;font-size:30px;margin:0;font-weight:800}
+.phase{color:var(--soft);margin:0 0 18px;max-width:80ch}
+.btn{background:var(--ink);color:var(--paper);border:0;border-radius:4px;padding:8px 14px;font-weight:700;cursor:pointer}
+.btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--ink)}
+.btn:disabled{opacity:.45;cursor:progress}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:28px 22px}
+.item{display:flex;flex-direction:column;gap:6px}
+.proof{position:relative;height:280px;display:grid;place-items:center;background:var(--sheet);padding:22px}
+.proof::before,.proof::after,.proof i::before,.proof i::after{content:"";position:absolute;width:14px;height:14px;border-color:var(--soft);border-style:solid}
+.proof::before{left:6px;top:6px;border-width:1px 0 0 1px}
+.proof::after{right:6px;top:6px;border-width:1px 1px 0 0}
+.proof i::before{left:6px;bottom:6px;border-width:0 0 1px 1px}
+.proof i::after{right:6px;bottom:6px;border-width:0 1px 1px 0}
+.proof canvas{max-width:100%;max-height:236px;display:block;box-shadow:0 0 0 1px var(--rule)}
+.chip{position:absolute;top:10px;left:26px;font-size:12px;font-weight:700;color:var(--mag)}
+.item h3{margin:6px 0 0;font-size:17px;font-stretch:90%}
+.dims{margin:0;font-weight:600;font-variant-numeric:tabular-nums}
+.note{margin:0;color:var(--soft);font-size:13.5px}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.status{margin:0;font-size:13px;color:var(--ok);min-height:1.2em}
+table{border-collapse:collapse;width:100%;background:var(--sheet);font-size:14px}
+.tablewrap{overflow-x:auto;border:1px solid var(--rule)}
+th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--rule);vertical-align:top}
+th{font-stretch:85%;background:var(--paper)}
+td code{font-size:12.5px}
+.callout{border-left:4px solid var(--yel);background:var(--sheet);padding:12px 16px;margin:0 0 18px;max-width:90ch}
+.callout p{margin:0 0 6px}.callout p:last-child{margin:0}
+@media (prefers-reduced-motion: reduce){*{transition:none!important}}
+@media (max-width:640px){header.top{grid-template-columns:1fr}.reg{display:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1>Creative preview<br>test kit</h1>
+      <p class="lede">One test creative for every format and placement, generated at exact pixel size. Each card shows its corners, a circle that should never turn oval, and where each platform crops it — so the preview tool can be checked against the real app.</p>
+    </div>
+    <div class="reg" aria-hidden="true"><span></span></div>
+  </header>
+
+  <div class="controls">
+    <label><input type="checkbox" id="guides" checked> Show crop and safe-zone guides on creatives</label>
+    <label>Video length
+      <select id="dur"><option>5</option><option selected>10</option><option>15</option><option>30</option></select> s
+    </label>
+    <label><input type="checkbox" id="audio" checked> Beep each second (A/V sync check)</label>
+    <label>Image format
+      <select id="fmt"><option value="png">PNG</option><option value="jpeg">JPG</option></select>
+    </label>
+    <p class="codec" id="codec"></p>
+  </div>
+
+  <nav class="tabs" id="tabs" role="tablist"></nav>
+  <main id="panel"></main>
+</div>
+
+<script>
+const FONT = 'Archivo, "Helvetica Neue", Arial, sans-serif';
+const PLAT = {
+  ig:{label:'Instagram', phase:'Start here. These cover the Instagram preview tab: stories, reels with covers, static posts, carousels.'},
+  fb:{label:'Facebook', phase:'Start here alongside Instagram (Meta).'},
+  yt:{label:'YouTube', phase:'Later phase.'},
+  li:{label:'LinkedIn', phase:'Later phase.'},
+  x:{label:'X', phase:'Later phase.'},
+  pin:{label:'Pinterest', phase:'Later phase.'},
+  snap:{label:'Snapchat', phase:'Later phase. UI safe zones are approximate.'},
+  th:{label:'Threads', phase:'Later phase.'},
+  tt:{label:'TikTok', phase:'Not available in India. Only needed if a client runs it in other markets.'}
+};
+const SAFE_STORY = {t:.14,b:.20,l:0,r:0};
+const SAFE_REEL  = {t:.14,b:.35,l:.06,r:.06};
+const SAFE_SHORT = {t:.12,b:.30,l:.06,r:.16};
+const GRID34 = {r:[3,4], label:'IG profile grid crop 3:4'};
+const FEED45 = {r:[4,5], label:'IG feed crop 4:5'};
+const FAM = {story:'#4B2C83', vert:'#93195F', post:'#1D4E89', land:'#0E6655', brand:'#7A4416', thumb:'#8A1C1C'};
+
+const SPECS = [
+ // Instagram
+ {id:'ig_story-image', p:'ig', name:'Story — image', w:1080,h:1920, ar:'9:16', kind:'image', fam:'story', safe:SAFE_STORY, note:'Yellow bands: profile bar at top, reply bar at bottom.'},
+ {id:'ig_story-video', p:'ig', name:'Story — video', w:1080,h:1920, ar:'9:16', kind:'video', fam:'story', safe:SAFE_STORY, note:'Tests playback, autoplay and the progress bar of each story frame.'},
+ {id:'ig_reel', p:'ig', name:'Reel — video', w:1080,h:1920, ar:'9:16', kind:'video', fam:'vert', safe:SAFE_REEL, crops:[FEED45,GRID34], note:'Shown three ways: full screen 9:16, feed 4:5, profile grid 3:4.'},
+ {id:'ig_reel-cover', p:'ig', name:'Reel — cover image', w:1080,h:1920, ar:'9:16', kind:'image', fam:'thumb', crops:[FEED45,GRID34], note:'Upload at 9:16; the grid shows only the centre 3:4.'},
+ {id:'ig_post-4x5', p:'ig', name:'Static post 4:5', w:1080,h:1350, ar:'4:5', kind:'image', fam:'post', crops:[GRID34], note:'Default feed size. Thin side strips are lost in the grid.'},
+ {id:'ig_post-3x4', p:'ig', name:'Static post 3:4', w:1080,h:1440, ar:'3:4', kind:'image', fam:'post', note:'Matches the profile grid tile exactly, so no crop.'},
+ {id:'ig_post-1x1', p:'ig', name:'Static post 1:1', w:1080,h:1080, ar:'1:1', kind:'image', fam:'post', crops:[GRID34], note:'Sides cropped in the grid.'},
+ {id:'ig_post-landscape', p:'ig', name:'Static post 1.91:1', w:1080,h:566, ar:'1.91:1', kind:'image', fam:'land', crops:[GRID34], note:'Worst case for the grid. Good for testing crop logic.'},
+ {id:'ig_post-video-4x5', p:'ig', name:'Static post — short video 4:5', w:1080,h:1350, ar:'4:5', kind:'video', fam:'post', crops:[GRID34], note:'The "4:5 short video" format from the brief.'},
+ {id:'ig_carousel-4x5', p:'ig', name:'Carousel 4:5 — 20 slides', w:1080,h:1350, ar:'4:5', kind:'carousel', slides:20, fam:'post', crops:[GRID34], note:'Each slide has a new colour and number so swipe order is obvious. The first slide sets the ratio for all.'},
+ {id:'ig_carousel-1x1', p:'ig', name:'Carousel 1:1 — 20 slides', w:1080,h:1080, ar:'1:1', kind:'carousel', slides:20, fam:'post', crops:[GRID34], note:'Same test at square ratio.'},
+ {id:'ig_carousel-video-slide-4x5', p:'ig', name:'Carousel — video slide 4:5', w:1080,h:1350, ar:'4:5', kind:'video', fam:'vert', note:'Drop into a carousel to test mixed image and video slides.'},
+ {id:'ig_profile-photo', p:'ig', name:'Profile photo', w:320,h:320, ar:'1:1', kind:'image', fam:'brand', circle:true, note:'Displayed as a circle above the grid.'},
+ // Facebook
+ {id:'fb_post-4x5', p:'fb', name:'Feed post 4:5', w:1080,h:1350, ar:'4:5', kind:'image', fam:'post'},
+ {id:'fb_post-1x1', p:'fb', name:'Feed post 1:1', w:1080,h:1080, ar:'1:1', kind:'image', fam:'post'},
+ {id:'fb_link-landscape', p:'fb', name:'Link / landscape image', w:1200,h:628, ar:'1.91:1', kind:'image', fam:'land', note:'Link-share previews and landscape feed images.'},
+ {id:'fb_story-image', p:'fb', name:'Story — image', w:1080,h:1920, ar:'9:16', kind:'image', fam:'story', safe:SAFE_STORY},
+ {id:'fb_reel', p:'fb', name:'Reel — video', w:1080,h:1920, ar:'9:16', kind:'video', fam:'vert', safe:SAFE_REEL},
+ {id:'fb_video-16x9', p:'fb', name:'Landscape video 16:9', w:1920,h:1080, ar:'16:9', kind:'video', fam:'land', note:'Feed video and in-stream placements.'},
+ {id:'fb_page-cover', p:'fb', name:'Page cover', w:851,h:315, ar:'≈2.7:1', kind:'image', fam:'brand', note:'Desktop display size. Mobile crops the sides, so watch TL/TR labels.'},
+ {id:'fb_profile-photo', p:'fb', name:'Profile photo', w:320,h:320, ar:'1:1', kind:'image', fam:'brand', circle:true},
+ // YouTube
+ {id:'yt_video-16x9', p:'yt', name:'Video 16:9', w:1920,h:1080, ar:'16:9', kind:'video', fam:'land'},
+ {id:'yt_short', p:'yt', name:'Short 9:16', w:1080,h:1920, ar:'9:16', kind:'video', fam:'vert', safe:SAFE_SHORT, note:'Safe zone is approximate; right side holds the action buttons.'},
+ {id:'yt_thumbnail', p:'yt', name:'Video thumbnail', w:1280,h:720, ar:'16:9', kind:'image', fam:'thumb', note:'Keep the exported file under 2 MB (use JPG if PNG is larger).'},
+ // LinkedIn
+ {id:'li_image-landscape', p:'li', name:'Image post 1.91:1', w:1200,h:627, ar:'1.91:1', kind:'image', fam:'land'},
+ {id:'li_image-1x1', p:'li', name:'Image post 1:1', w:1080,h:1080, ar:'1:1', kind:'image', fam:'post'},
+ {id:'li_image-vertical', p:'li', name:'Image post 4:5', w:1080,h:1350, ar:'4:5', kind:'image', fam:'post'},
+ {id:'li_document-carousel', p:'li', name:'Document carousel (PDF)', w:1080,h:1350, ar:'4:5', kind:'pdf', slides:10, fam:'post', note:'LinkedIn carousels are uploaded as a PDF, one page per slide.'},
+ {id:'li_video-16x9', p:'li', name:'Video 16:9', w:1920,h:1080, ar:'16:9', kind:'video', fam:'land'},
+ {id:'li_video-vertical', p:'li', name:'Video 9:16', w:1080,h:1920, ar:'9:16', kind:'video', fam:'vert'},
+ // X
+ {id:'x_image-16x9', p:'x', name:'Image post 16:9', w:1600,h:900, ar:'16:9', kind:'image', fam:'land'},
+ {id:'x_image-1x1', p:'x', name:'Image post 1:1', w:1080,h:1080, ar:'1:1', kind:'image', fam:'post'},
+ {id:'x_video-16x9', p:'x', name:'Video 16:9', w:1920,h:1080, ar:'16:9', kind:'video', fam:'land'},
+ {id:'x_header', p:'x', name:'Profile header', w:1500,h:500, ar:'3:1', kind:'image', fam:'brand'},
+ // Pinterest
+ {id:'pin_standard', p:'pin', name:'Standard pin 2:3', w:1000,h:1500, ar:'2:3', kind:'image', fam:'post'},
+ {id:'pin_video', p:'pin', name:'Video pin 9:16', w:1080,h:1920, ar:'9:16', kind:'video', fam:'vert'},
+ // Snapchat
+ {id:'snap_story-image', p:'snap', name:'Story / Spotlight image', w:1080,h:1920, ar:'9:16', kind:'image', fam:'story', safe:SAFE_STORY},
+ {id:'snap_video', p:'snap', name:'Story / Spotlight video', w:1080,h:1920, ar:'9:16', kind:'video', fam:'vert', safe:SAFE_STORY},
+ // Threads
+ {id:'th_post-4x5', p:'th', name:'Image post 4:5', w:1080,h:1350, ar:'4:5', kind:'image', fam:'post'},
+ {id:'th_carousel-4x5', p:'th', name:'Carousel 4:5 — 10 slides', w:1080,h:1350, ar:'4:5', kind:'carousel', slides:10, fam:'post', note:'Check the current Threads slide limit before testing above 10.'},
+ // TikTok
+ {id:'tt_video', p:'tt', name:'Video 9:16', w:1080,h:1920, ar:'9:16', kind:'video', fam:'vert', safe:SAFE_SHORT},
+];
+
+const META_PLACEMENTS = [
+ ['Facebook Feed','1:1, 4:5 (1.91:1 for links)','fb_post-4x5, fb_post-1x1, fb_link-landscape'],
+ ['Instagram Feed and profile feed','1:1, 4:5','ig_post-4x5, ig_post-1x1, ig_carousel-*'],
+ ['Instagram Explore / Explore home','1:1, 4:5','ig_post-4x5, ig_post-1x1'],
+ ['Facebook video feeds','4:5, 1:1','ig_post-video-4x5'],
+ ['Facebook Marketplace','1:1','fb_post-1x1'],
+ ['Facebook right column','1:1','fb_post-1x1'],
+ ['Facebook Business Explore','1:1','fb_post-1x1'],
+ ['Messenger inbox','1:1','fb_post-1x1'],
+ ['Threads feed','1:1, 4:5','th_post-4x5'],
+ ['Instagram / Facebook / Messenger Stories','9:16','ig_story-image, ig_story-video, fb_story-image'],
+ ['Instagram / Facebook Reels','9:16','ig_reel, fb_reel'],
+ ['Facebook in-stream video','16:9, 1:1','fb_video-16x9'],
+ ['Facebook / Instagram search results','1:1','fb_post-1x1'],
+ ['Audience Network (native, banner, interstitial)','1:1, 9:16','fb_post-1x1, ig_story-image'],
+ ['Audience Network rewarded video','9:16','ig_reel'],
+];
+
+// ---------- drawing ----------
+function bg(s, slide){
+  if (s.kind==='carousel' || s.kind==='pdf'){
+    const hue = (205 + (slide-1)*(360/s.slides)) % 360;
+    return `hsl(${hue} 55% 33%)`;
+  }
+  return FAM[s.fam] || '#24324A';
+}
+function fit(ctx, text, maxW, size, weight){
+  let px = size;
+  do { ctx.font = `${weight} ${Math.round(px)}px ${FONT}`; px *= .94; } while (ctx.measureText(text).width > maxW && px > 6);
+}
+function drawCard(ctx, s, o){
+  o = o || {};
+  const w=s.w, h=s.h, m=Math.min(w,h), u=m/1080;
+  const slide=o.slide||1, video=s.kind==='video', t=o.t||0;
+  ctx.save();
+  ctx.fillStyle = bg(s, slide); ctx.fillRect(0,0,w,h);
+  // 10% grid + diagonals
+  ctx.strokeStyle='rgba(255,255,255,0.13)'; ctx.lineWidth=Math.max(1,2*u);
+  ctx.beginPath();
+  for (let i=1;i<10;i++){ ctx.moveTo(w*i/10,0); ctx.lineTo(w*i/10,h); ctx.moveTo(0,h*i/10); ctx.lineTo(w,h*i/10); }
+  ctx.moveTo(0,0); ctx.lineTo(w,h); ctx.moveTo(w,0); ctx.lineTo(0,h);
+  ctx.stroke();
+  // edge border + corner labels
+  const bw=Math.max(2,12*u), pad=bw+18*u;
+  ctx.strokeStyle='#fff'; ctx.lineWidth=bw; ctx.strokeRect(bw/2,bw/2,w-bw,h-bw);
+  ctx.fillStyle='#fff'; ctx.font=`800 ${Math.round(34*u)}px ${FONT}`;
+  ctx.textBaseline='top'; ctx.textAlign='left'; ctx.fillText('TL',pad,pad);
+  ctx.textAlign='right'; ctx.fillText('TR',w-pad,pad);
+  ctx.textBaseline='alphabetic'; ctx.fillText('BR',w-pad,h-pad);
+  ctx.textAlign='left'; ctx.fillText('BL',pad,h-pad);
+  // file name on bottom edge
+  const tag=fileName(s, slide, 'x').slice(0,-2);
+  ctx.textAlign='center'; fit(ctx, tag, w-2*pad-180*u, 24*u, 600);
+  ctx.globalAlpha=.85; ctx.fillText(tag, w/2, h-pad); ctx.globalAlpha=1;
+  // centre circle + cross
+  const cx=w/2, cy=h/2, R=m*0.2;
+  if (video && (t%1) < 0.1){ ctx.fillStyle='rgba(255,255,255,.55)'; ctx.beginPath(); ctx.arc(cx,cy,R,0,Math.PI*2); ctx.fill(); }
+  ctx.lineWidth=Math.max(2,6*u); ctx.strokeStyle='rgba(255,255,255,.95)';
+  ctx.beginPath(); ctx.arc(cx,cy,R,0,Math.PI*2); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(cx-R*1.25,cy); ctx.lineTo(cx+R*1.25,cy); ctx.moveTo(cx,cy-R*1.25); ctx.lineTo(cx,cy+R*1.25); ctx.stroke();
+  // titles above circle
+  ctx.fillStyle='#fff'; ctx.textAlign='center'; ctx.textBaseline='alphabetic';
+  const maxW = w - 2*pad - 40*u;
+  fit(ctx, PLAT[s.p].label, maxW, 78*u, 800); ctx.fillText(PLAT[s.p].label, cx, cy - R*1.25 - 70*u);
+  fit(ctx, s.name, maxW, 52*u, 600); ctx.fillText(s.name, cx, cy - R*1.25 - 18*u);
+  // dims below circle
+  const dims = `${s.w} × ${s.h} px    ${s.ar}`;
+  fit(ctx, dims, maxW, 50*u, 700); ctx.fillText(dims, cx, cy + R*1.25 + 62*u);
+  // inside circle
+  ctx.textBaseline='middle';
+  if (s.kind==='carousel' || s.kind==='pdf'){
+    ctx.font=`800 ${Math.round(R*0.95)}px ${FONT}`; ctx.fillText(String(slide).padStart(2,'0'), cx, cy - R*0.08);
+    ctx.font=`600 ${Math.round(R*0.2)}px ${FONT}`; ctx.fillText(`of ${s.slides}`, cx, cy + R*0.55);
+  } else if (video){
+    const mm=String(Math.floor(t/60)).padStart(2,'0'), ss=(t%60).toFixed(2).padStart(5,'0');
+    ctx.font=`800 ${Math.round(R*0.34)}px ${FONT}`; ctx.fillText(`${mm}:${ss}`, cx, cy - R*0.2);
+    ctx.font=`600 ${Math.round(R*0.16)}px ${FONT}`; ctx.fillText(`frame ${String(o.frame||0).padStart(4,'0')}`, cx, cy + R*0.32);
+    // seconds sweep
+    ctx.strokeStyle='#FF4DA6'; ctx.lineWidth=14*u; ctx.beginPath();
+    ctx.arc(cx,cy,R+16*u,-Math.PI/2,-Math.PI/2+Math.PI*2*(t%1)); ctx.stroke();
+    // progress bar along top edge
+    const dur=o.dur||10; ctx.fillStyle='#FF4DA6'; ctx.fillRect(bw, bw, (w-2*bw)*Math.min(1,t/dur), 12*u);
+    // moving square for judder
+    const sz=60*u, span=w-2*pad-sz, ph=(t/2)%2, x=pad + span*(ph<1?ph:2-ph);
+    ctx.fillStyle='#fff'; ctx.fillRect(x, h-pad-34*u-36*u-sz, sz, sz);
+  } else {
+    ctx.font=`600 ${Math.round(R*0.13)}px ${FONT}`; ctx.fillText('should be round', cx, cy + R*0.5);
+  }
+  // guides
+  if (o.guides){
+    if (s.safe){
+      const z=s.safe;
+      ctx.fillStyle='rgba(255,230,0,.22)';
+      ctx.fillRect(0,0,w,h*z.t); ctx.fillRect(0,h*(1-z.b),w,h*z.b);
+      ctx.fillRect(0,h*z.t,w*z.l,h*(1-z.t-z.b)); ctx.fillRect(w*(1-z.r),h*z.t,w*z.r,h*(1-z.t-z.b));
+      ctx.setLineDash([24*u,14*u]); ctx.strokeStyle='#FFE600'; ctx.lineWidth=4*u;
+      ctx.strokeRect(w*z.l,h*z.t,w*(1-z.l-z.r),h*(1-z.t-z.b)); ctx.setLineDash([]);
+      ctx.fillStyle='#FFE600'; ctx.textAlign='center'; ctx.textBaseline='middle';
+      ctx.font=`700 ${Math.round(28*u)}px ${FONT}`;
+      ctx.fillText('App UI covers this band (approx.)', cx, h*z.t*0.62);
+      ctx.fillText('App UI covers this band (approx.)', cx, h*(1-z.b*0.5));
+    }
+    const boxes=(s.crops||[]).map(c=>{ const [a,b]=c.r; let cw,ch;
+      if (w/h > a/b){ ch=h; cw=h*a/b; } else { cw=w; ch=w*b/a; } return {cw,ch,x:(w-cw)/2,y:(h-ch)/2}; });
+    let labelY = Math.max(0,...boxes.map(b=>b.y)) + 64*u;
+    if (s.safe) labelY = Math.max(labelY, h*s.safe.t + 14*u);
+    (s.crops||[]).forEach((c,i)=>{
+      const [a,b]=c.r; let cw,ch;
+      if (w/h > a/b){ ch=h; cw=h*a/b; } else { cw=w; ch=w*b/a; }
+      if (Math.abs(cw-w)<2 && Math.abs(ch-h)<2) return;
+      const x=(w-cw)/2, y=(h-ch)/2;
+      ctx.setLineDash([18*u,10*u]); ctx.strokeStyle= i? '#7CF7FF':'#00D1FF'; ctx.lineWidth=5*u;
+      ctx.strokeRect(x+2*u,y+2*u,cw-4*u,ch-4*u); ctx.setLineDash([]);
+      ctx.fillStyle=ctx.strokeStyle; ctx.textAlign='left'; ctx.textBaseline='top';
+      fit(ctx, c.label, cw-40*u, 28*u, 700);
+      ctx.fillText(c.label, x+18*u, labelY + i*40*u);
+    });
+    if (s.circle){
+      ctx.setLineDash([12*u,8*u]); ctx.strokeStyle='#00D1FF'; ctx.lineWidth=4*u;
+      ctx.beginPath(); ctx.arc(cx,cy,m/2-3*u,0,Math.PI*2); ctx.stroke(); ctx.setLineDash([]);
+    }
+  }
+  ctx.restore();
+}
+
+// ---------- files ----------
+const state = {guides:true, dur:10, audio:true, fmt:'png', tab:'ig'};
+function ext(){ return state.fmt==='jpeg' ? 'jpg' : 'png'; }
+function fileName(s, slide, e){
+  const n = s.slides ? `_slide-${String(slide).padStart(2,'0')}-of-${s.slides}` : '';
+  return `${s.id}${n}_${s.w}x${s.h}.${e}`;
+}
+function canvasFor(s, slide){
+  const c=document.createElement('canvas'); c.width=s.w; c.height=s.h;
+  drawCard(c.getContext('2d'), s, {slide, guides:state.guides, dur:state.dur}); return c;
+}
+function toBlob(c){ return new Promise(r=>c.toBlob(r, `image/${state.fmt}`, .92)); }
+function save(blob, name){
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=name;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href), 4000);
+}
+function pickMime(){
+  const list=['video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/mp4;codecs=avc1.42E01E','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'];
+  if (!window.MediaRecorder) return null;
+  return list.find(m=>MediaRecorder.isTypeSupported(m)) || null;
+}
+const MIME = pickMime();
+const VEXT = MIME && MIME.startsWith('video/mp4') ? 'mp4' : 'webm';
+
+async function recordVideo(s, mirror){
+  if (!MIME) throw new Error('This browser cannot record video. Use current Chrome or Edge.');
+  const c=document.createElement('canvas'); c.width=s.w; c.height=s.h;
+  const ctx=c.getContext('2d'), fps=30, dur=state.dur;
+  drawCard(ctx, s, {t:0, frame:0, dur, guides:state.guides});
+  const stream=c.captureStream(fps);
+  let ac=null;
+  if (state.audio){
+    ac=new (window.AudioContext||window.webkitAudioContext)();
+    const dest=ac.createMediaStreamDestination();
+    stream.addTrack(dest.stream.getAudioTracks()[0]);
+    const start=ac.currentTime+0.02;
+    for (let i=0;i<dur;i++){
+      const osc=ac.createOscillator(), g=ac.createGain();
+      osc.frequency.value = i===0 ? 1320 : 880; g.gain.value=.25;
+      osc.connect(g).connect(dest); osc.start(start+i); osc.stop(start+i+0.1);
+    }
+  }
+  const rec=new MediaRecorder(stream,{mimeType:MIME, videoBitsPerSecond:8000000});
+  const chunks=[]; rec.ondataavailable=e=>{ if(e.data.size) chunks.push(e.data); };
+  const stopped=new Promise(r=>rec.onstop=r);
+  rec.start(250);
+  const t0=performance.now();
+  await new Promise(res=>{
+    (function loop(){
+      const t=(performance.now()-t0)/1000;
+      if (t>=dur){ res(); return; }
+      drawCard(ctx, s, {t, frame:Math.floor(t*fps), dur, guides:state.guides});
+      if (mirror) mirror(c, t);
+      requestAnimationFrame(loop);
+    })();
+  });
+  rec.stop(); await stopped; if (ac) ac.close();
+  return new Blob(chunks,{type:MIME.split(';')[0]});
+}
+
+async function imageFiles(s){
+  const out=[];
+  if (s.kind==='image') out.push([fileName(s,1,ext()), await toBlob(canvasFor(s,1))]);
+  if (s.kind==='carousel') for (let i=1;i<=s.slides;i++) out.push([fileName(s,i,ext()), await toBlob(canvasFor(s,i))]);
+  if (s.kind==='pdf') out.push([`${s.id}_${s.slides}-pages_${s.w}x${s.h}.pdf`, makePdf(s)]);
+  return out;
+}
+function makePdf(s){
+  if (!window.jspdf) throw new Error('PDF library did not load. Check your internet connection and reload.');
+  const doc=new window.jspdf.jsPDF({orientation:'p', unit:'px', format:[s.w,s.h], hotfixes:['px_scaling'], compress:true});
+  for (let i=1;i<=s.slides;i++){
+    if (i>1) doc.addPage([s.w,s.h],'p');
+    doc.addImage(canvasFor(s,i).toDataURL('image/jpeg',.9),'JPEG',0,0,s.w,s.h);
+  }
+  return doc.output('blob');
+}
+async function zipAndSave(files, name){
+  if (!window.JSZip){ for (const [n,b] of files) save(b,n); return; }
+  const z=new JSZip(); files.forEach(([n,b])=>z.file(n,b));
+  save(await z.generateAsync({type:'blob'}), name);
+}
+
+// ---------- UI ----------
+const $=q=>document.querySelector(q);
+const TABS=[...Object.keys(PLAT).map(k=>[k,PLAT[k].label]), ['sep'], ['meta','Meta ad placements'], ['data','Sample feed data'], ['specs','All specs']];
+
+function renderTabs(){
+  $('#tabs').innerHTML = TABS.map(([k,l])=> k==='sep' ? '<span class="sep" aria-hidden="true"></span>' :
+    `<button role="tab" data-tab="${k}" aria-selected="${state.tab===k}">${l}</button>`).join('');
+}
+function thumb(s, slide){
+  const sc=Math.min(320/s.w, 236/s.h, 1);
+  const c=document.createElement('canvas'); c.width=Math.round(s.w*sc); c.height=Math.round(s.h*sc);
+  const ctx=c.getContext('2d'); ctx.setTransform(sc,0,0,sc,0,0);
+  drawCard(ctx, s, {slide:slide||1, guides:state.guides, dur:state.dur}); return c;
+}
+function btnLabel(s){
+  if (s.kind==='image') return `Download ${ext().toUpperCase()}`;
+  if (s.kind==='video') return `Record ${state.dur}s ${VEXT.toUpperCase()}`;
+  if (s.kind==='carousel') return `Download ${s.slides} slides (ZIP)`;
+  if (s.kind==='pdf') return `Download PDF (${s.slides} pages)`;
+}
+function renderPlatform(p){
+  const specs=SPECS.filter(s=>s.p===p);
+  const hasImg=specs.some(s=>s.kind!=='video'), hasVid=specs.some(s=>s.kind==='video');
+  $('#panel').innerHTML = `
+    <div class="panelhead"><h2>${PLAT[p].label}</h2>
+      <div class="actions">
+        ${hasImg?`<button class="btn" id="allimg">Download all images (ZIP)</button>`:''}
+        ${hasVid?`<button class="btn ghost" id="allvid">Record all videos (ZIP)</button>`:''}
+      </div></div>
+    <p class="phase">${PLAT[p].phase} ${hasVid?'Videos record in real time, so keep this tab in front while they record.':''}</p>
+    <p class="status" id="pstatus" aria-live="polite"></p>
+    <div class="grid">${specs.map(s=>`
+      <article class="item" data-id="${s.id}">
+        <div class="proof"><i></i>${s.slides?`<span class="chip">slide 1 of ${s.slides}</span>`:''}</div>
+        <h3>${s.name}</h3>
+        <p class="dims">${s.w} × ${s.h} px, ${s.ar}, ${s.kind==='carousel'?'image set':s.kind}</p>
+        ${s.note?`<p class="note">${s.note}</p>`:''}
+        <div class="actions"><button class="btn" data-act="dl">${btnLabel(s)}</button></div>
+        <p class="status" aria-live="polite"></p>
+      </article>`).join('')}</div>`;
+  specs.forEach(s=>$(`[data-id="${s.id}"] .proof`).appendChild(thumb(s)));
+  $('#panel').querySelectorAll('[data-act="dl"]').forEach(b=>b.onclick=()=>downloadOne(b.closest('.item').dataset.id, b));
+  if (hasImg) $('#allimg').onclick=async e=>{
+    const b=e.target; b.disabled=true; $('#pstatus').textContent='Building images…';
+    try{ let files=[]; for (const s of specs.filter(s=>s.kind!=='video')) files=files.concat(await imageFiles(s));
+      await zipAndSave(files, `${p}_images_test-kit.zip`); $('#pstatus').textContent=`Saved ${files.length} files.`; }
+    catch(err){ $('#pstatus').textContent=err.message; }
+    b.disabled=false;
+  };
+  if (hasVid) $('#allvid').onclick=async e=>{
+    const b=e.target; b.disabled=true; const vids=specs.filter(s=>s.kind==='video'); const files=[];
+    try{ for (const [i,s] of vids.entries()){
+        $('#pstatus').textContent=`Recording ${i+1} of ${vids.length}: ${s.name}`;
+        const card=$(`[data-id="${s.id}"] canvas`);
+        files.push([fileName(s,1,VEXT), await recordVideo(s, mirrorTo(card))]); }
+      await zipAndSave(files, `${p}_videos_test-kit.zip`); $('#pstatus').textContent=`Saved ${files.length} videos.`; }
+    catch(err){ $('#pstatus').textContent=err.message; }
+    b.disabled=false;
+  };
+}
+function mirrorTo(card){
+  return (src)=>{ const x=card.getContext('2d'); x.setTransform(1,0,0,1,0,0); x.drawImage(src,0,0,card.width,card.height); };
+}
+async function downloadOne(id, b){
+  const s=SPECS.find(x=>x.id===id), st=b.closest('.item').querySelector('.status');
+  b.disabled=true;
+  try{
+    if (s.kind==='video'){
+      st.textContent=`Recording ${state.dur}s…`;
+      const blob=await recordVideo(s, mirrorTo(b.closest('.item').querySelector('canvas')));
+      save(blob, fileName(s,1,VEXT)); st.textContent=`Saved ${fileName(s,1,VEXT)}`;
+      b.closest('.item').querySelector('.proof canvas').replaceWith(thumb(s));
+    } else if (s.kind==='image'){
+      save(await toBlob(canvasFor(s,1)), fileName(s,1,ext())); st.textContent='Saved.';
+    } else if (s.kind==='carousel'){
+      st.textContent='Building slides…'; await zipAndSave(await imageFiles(s), `${s.id}_${s.slides}-slides.zip`); st.textContent='Saved.';
+    } else if (s.kind==='pdf'){
+      const [[n,blob]]=await imageFiles(s); save(blob,n); st.textContent='Saved.';
+    }
+  }catch(err){ st.textContent=err.message; }
+  b.disabled=false;
+}
+
+function renderMeta(){
+  $('#panel').innerHTML = `
+    <div class="panelhead"><h2>Meta ad placements</h2></div>
+    <p class="phase">Which test creative covers each paid placement. Ratios follow Meta’s general recommendations; confirm against the placement previews in Ads Manager before treating them as final.</p>
+    <div class="tablewrap"><table><thead><tr><th>Placement</th><th>Recommended ratio</th><th>Test file(s) from this kit</th></tr></thead>
+    <tbody>${META_PLACEMENTS.map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td><td><code>${r[2]}</code></td></tr>`).join('')}</tbody></table></div>`;
+}
+function renderSpecs(){
+  $('#panel').innerHTML = `
+    <div class="panelhead"><h2>All specs</h2><button class="btn ghost" id="csv">Download as CSV</button></div>
+    <p class="phase">Every format in the kit. Yellow = app UI safe zone, cyan = crop the platform applies.</p>
+    <div class="tablewrap"><table><thead><tr><th>Platform</th><th>Format</th><th>Pixels</th><th>Ratio</th><th>Type</th><th>Guides</th><th>File name</th></tr></thead>
+    <tbody>${SPECS.map(s=>`<tr><td>${PLAT[s.p].label}</td><td>${s.name}</td><td>${s.w} × ${s.h}</td><td>${s.ar}</td><td>${s.kind}${s.slides?` (${s.slides})`:''}</td>
+      <td>${[s.safe?`safe zone top ${s.safe.t*100}% / bottom ${s.safe.b*100}%`:'', ...(s.crops||[]).map(c=>c.label), s.circle?'circle crop':''].filter(Boolean).join('; ')||'—'}</td>
+      <td><code>${s.kind==='pdf'?`${s.id}_${s.slides}-pages_${s.w}x${s.h}.pdf`:fileName(s,1,s.kind==='video'?VEXT:ext())}</code></td></tr>`).join('')}</tbody></table></div>`;
+  $('#csv').onclick=()=>{
+    const rows=[['platform','format','width','height','ratio','type','slides','file']].concat(SPECS.map(s=>[PLAT[s.p].label,s.name,s.w,s.h,s.ar,s.kind,s.slides||'',fileName(s,1,s.kind==='video'?VEXT:ext())]));
+    save(new Blob([rows.map(r=>r.map(v=>`"${String(v).replace(/"/g,'""')}"`).join(',')).join('\n')],{type:'text/csv'}),'creative-specs.csv');
+  };
+}
+
+// ---------- sample feed data ----------
+function longCaption(){
+  const base='Long-caption test. This caption is filled to the 2,200-character Instagram limit to check truncation, the "more" link and wrapping in the preview. ';
+  let s=''; while (s.length<2200) s+=base; return s.slice(0,2200);
+}
+function sampleFeed(){
+  const d=(day,hm)=>`2026-12-${String(day).padStart(2,'0')}T${hm}:00+05:30`;
+  const car=(id,n,ratio)=>Array.from({length:n},(_,i)=>({file:`${id}_slide-${String(i+1).padStart(2,'0')}-of-${n}_${ratio}.png`, slide:i+1, alt_text:`Slide ${i+1} alt text`, slide_note:`Internal note for slide ${i+1} (not published)`}));
+  const tags5=['#testkit','#preview','#ethinos','#contentcalendar','#instagram'];
+  return {
+    _readme:'Dummy data for the Instagram preview tab. Field names are suggestions, not a fixed schema. Times are IST.',
+    account:{handle:'@demo.brand', name:'Demo Brand', profile_photo:'ig_profile-photo_320x320.png'},
+    items:[
+      {id:'p01', type:'reel', scheduled_at:d(1,'19:00'), caption:'Reel with a custom cover. Cover should show its centre 3:4 on the grid.', hashtags:tags5, assets:[{file:`ig_reel_1080x1920.${VEXT}`}], cover:'ig_reel-cover_1080x1920.png', status:'approved', client_approved_at:'2026-11-27T16:42:00+05:30', uploaded_by:'Ethinos — Arwa', comments:[{by:'Client', at:'2026-11-27T12:05:00+05:30', text:'Can the first frame be brighter?'},{by:'Ethinos', at:'2026-11-27T14:30:00+05:30', text:'Updated, v2 uploaded.'}]},
+      {id:'p02', type:'carousel', scheduled_at:d(2,'12:30'), caption:'20-slide carousel at 4:5. Swipe order should run 01 to 20.', hashtags:tags5, assets:car('ig_carousel-4x5',20,'1080x1350'), status:'in_review', client_approved_at:null, uploaded_by:'Ethinos — Praful', comments:[]},
+      {id:'p03', type:'story', scheduled_at:d(2,'09:00'), caption:null, hashtags:[], assets:[{file:'ig_story-image_1080x1920.png'}], status:'approved', client_approved_at:'2026-11-28T10:00:00+05:30', uploaded_by:'Ethinos — Arwa', comments:[]},
+      {id:'p04', type:'post', scheduled_at:d(3,'18:00'), caption:'Static 4:5 post. Thin side strips should be cropped on the grid only.', hashtags:tags5, assets:[{file:'ig_post-4x5_1080x1350.png'}], status:'draft', client_approved_at:null, uploaded_by:'Ethinos — Arwa', comments:[]},
+      {id:'p05', type:'post', scheduled_at:d(4,'13:00'), caption:'Landscape 1.91:1. Worst case for the 3:4 grid crop.', hashtags:tags5, assets:[{file:'ig_post-landscape_1080x566.png'}], status:'draft', client_approved_at:null, uploaded_by:'Client — Demo Brand', comments:[]},
+      {id:'p06', type:'post_video', scheduled_at:d(5,'20:00'), caption:'Short 4:5 video as a feed post.', hashtags:tags5, assets:[{file:`ig_post-video-4x5_1080x1350.${VEXT}`}], status:'in_review', client_approved_at:null, uploaded_by:'Ethinos — Praful', comments:[]},
+      {id:'p07', type:'carousel', scheduled_at:d(6,'11:00'), caption:'Mixed carousel: images plus one video slide.', hashtags:tags5, assets:[...car('ig_carousel-4x5',2,'1080x1350'), {file:`ig_carousel-video-slide-4x5_1080x1350.${VEXT}`, slide:3, alt_text:'Video slide', slide_note:'Video in carousel'}], status:'draft', client_approved_at:null, uploaded_by:'Ethinos — Arwa', comments:[]},
+      {id:'p08', type:'reel', scheduled_at:d(7,'19:30'), caption:'Reel with no custom cover, to test the fallback thumbnail.', hashtags:tags5, assets:[{file:`ig_reel_1080x1920.${VEXT}`}], cover:null, status:'draft', client_approved_at:null, uploaded_by:'Ethinos — Arwa', comments:[]},
+      {id:'p09', type:'story', scheduled_at:d(7,'10:00'), caption:null, hashtags:[], assets:[{file:`ig_story-video_1080x1920.${VEXT}`}], status:'approved', client_approved_at:'2026-11-30T09:15:00+05:30', uploaded_by:'Ethinos — Praful', comments:[]},
+      {id:'p10', type:'post', scheduled_at:d(8,'17:00'), caption:longCaption(), hashtags:tags5, assets:[{file:'ig_post-1x1_1080x1080.png'}], status:'draft', client_approved_at:null, uploaded_by:'Ethinos — Arwa', comments:[]},
+      {id:'p11', type:'post', scheduled_at:d(9,'18:30'), caption:'सर्दियों का नया कलेक्शन आ गया है ❄️ अपना पसंदीदा लुक चुनें और कमेंट में बताएं 👇 Mixed Hindi, English and emoji rendering test.', hashtags:['#नयाकलेक्शन','#winter','#testkit'], assets:[{file:'ig_post-3x4_1080x1440.png'}], status:'draft', client_approved_at:null, uploaded_by:'Client — Demo Brand', comments:[]},
+      {id:'p12', type:'carousel', scheduled_at:d(10,'12:00'), caption:'Square carousel, 3 slides.', hashtags:Array.from({length:30},(_,i)=>`#hashtagtest${i+1}`), _note:'30-hashtag stress test. Check the current Instagram hashtag limit before relying on it.', assets:car('ig_carousel-1x1',3,'1080x1080'), status:'draft', client_approved_at:null, uploaded_by:'Ethinos — Praful', comments:[]}
+    ]
+  };
+}
+function renderData(){
+  const f=sampleFeed();
+  $('#panel').innerHTML = `
+    <div class="panelhead"><h2>Sample feed data</h2><button class="btn" id="json">Download sample-feed.json</button></div>
+    <div class="callout">
+      <p>A dummy two-week Instagram calendar that uses the files from this kit, so the preview tab can be built before real client creatives arrive.</p>
+      <p>It includes the edge cases worth testing: a 20-slide carousel, a mixed image and video carousel, a reel without a cover, a 2,200-character caption, Hindi with emoji, and a 30-hashtag post. It also carries sample approval dates, uploader names and comment threads for the approval and feedback features.</p>
+      <p>Per-slide notes are internal only. Instagram publishes one caption per carousel; the closest native per-slide field is alt text.</p>
+    </div>
+    <div class="tablewrap"><table><thead><tr><th>When (IST)</th><th>Type</th><th>Assets</th><th>Caption</th><th>Status</th></tr></thead>
+    <tbody>${f.items.slice().sort((a,b)=>a.scheduled_at.localeCompare(b.scheduled_at)).map(i=>`<tr>
+      <td>${new Date(i.scheduled_at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}</td>
+      <td>${i.type}</td><td>${i.assets.length} file${i.assets.length>1?'s':''}${i.cover?' + cover':''}</td>
+      <td>${i.caption? (i.caption.length>90? i.caption.slice(0,90)+'… ('+i.caption.length+' chars)': i.caption) : '—'}</td>
+      <td>${i.status}</td></tr>`).join('')}</tbody></table></div>`;
+  $('#json').onclick=()=>save(new Blob([JSON.stringify(f,null,2)],{type:'application/json'}),'sample-feed.json');
+}
+
+function render(){
+  renderTabs();
+  if (PLAT[state.tab]) renderPlatform(state.tab);
+  else if (state.tab==='meta') renderMeta();
+  else if (state.tab==='data') renderData();
+  else renderSpecs();
+}
+$('#tabs').addEventListener('click', e=>{ const b=e.target.closest('[data-tab]'); if(!b) return; state.tab=b.dataset.tab; render(); });
+$('#guides').onchange=e=>{ state.guides=e.target.checked; render(); };
+$('#dur').onchange=e=>{ state.dur=+e.target.value; render(); };
+$('#audio').onchange=e=>{ state.audio=e.target.checked; };
+$('#fmt').onchange=e=>{ state.fmt=e.target.value; render(); };
+$('#codec').innerHTML = !MIME ? 'This browser cannot record video. Open the kit in current Chrome or Edge.' :
+  VEXT==='mp4' ? 'Videos will save as MP4 in this browser.' :
+  'This browser saves video as WebM. Instagram needs MP4 (H.264), so convert before uploading to the real app: <code>ffmpeg -i in.webm -c:v libx264 -pix_fmt yuv420p -c:a aac out.mp4</code>';
+(document.fonts ? document.fonts.ready : Promise.resolve()).then(render);
+</script>
+</body>
+</html>

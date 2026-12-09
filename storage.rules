@@ -1,0 +1,12 @@
+rules_version = '2';
+
+// Creative Studio repository PDFs are private and served exclusively through
+// authenticated API server endpoints using Firebase Admin SDK. Direct browser
+// reads and writes are denied.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

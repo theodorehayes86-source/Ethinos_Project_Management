@@ -242,6 +242,113 @@ export interface StudioEditable {
   /** @nullable */
   plannedAt?: string | null;
   timezone?: string;
+  /** @nullable */
+  campaignId?: string | null;
+}
+
+export interface StudioCampaign {
+  id: string;
+  clientId: string;
+  name: string;
+  archived: boolean;
+  /** @nullable */
+  archivedAt?: number | null;
+  revision: number;
+  createdAt: number;
+  createdBy?: string;
+  updatedAt: number;
+  updatedBy?: string;
+}
+
+export type StudioRepositoryEntryKind =
+  (typeof StudioRepositoryEntryKind)[keyof typeof StudioRepositoryEntryKind];
+
+export const StudioRepositoryEntryKind = {
+  link: "link",
+  pdf: "pdf",
+} as const;
+
+export type StudioRepositoryEntryStatus =
+  (typeof StudioRepositoryEntryStatus)[keyof typeof StudioRepositoryEntryStatus];
+
+export const StudioRepositoryEntryStatus = {
+  active: "active",
+  trashed: "trashed",
+} as const;
+
+export interface StudioRepositoryEntry {
+  id: string;
+  clientId: string;
+  kind: StudioRepositoryEntryKind;
+  title: string;
+  description: string;
+  /** @nullable */
+  campaignId: string | null;
+  /** @nullable */
+  url?: string | null;
+  /** @nullable */
+  fileName?: string | null;
+  /** @nullable */
+  mimeType?: string | null;
+  /** @nullable */
+  sizeBytes?: number | null;
+  status: StudioRepositoryEntryStatus;
+  /** @nullable */
+  trashedAt?: number | null;
+  /** @nullable */
+  scheduledPurgeAt?: number | null;
+  retained: boolean;
+  revision: number;
+  createdAt: number;
+  createdBy?: string;
+  updatedAt: number;
+  updatedBy?: string;
+}
+
+export interface StudioStorageSettings {
+  capacityCapBytes: number;
+  warnThresholdPct: number;
+  criticalThresholdPct: number;
+  autoPurgeEnabled: boolean;
+  trashRetentionDays: number;
+  archiveReviewMonths: number;
+  /** @nullable */
+  policyConfirmedAt?: number | null;
+  /** @nullable */
+  policyConfirmedBy?: string | null;
+  updatedAt?: number;
+}
+
+export interface StudioStorageSettingsInput {
+  capacityCapBytes?: number;
+  autoPurgeEnabled?: boolean;
+  trashRetentionDays?: number;
+  archiveReviewMonths?: number;
+  confirmAutoPurge?: boolean;
+}
+
+export type StudioStorageOverviewHealth = { [key: string]: unknown };
+
+export type StudioStorageOverviewUsage = { [key: string]: unknown };
+
+export type StudioStorageOverviewWarningsItem = { [key: string]: unknown };
+
+export type StudioStorageOverviewLargestFilesItem = { [key: string]: unknown };
+
+export type StudioStorageOverviewArchivedCampaignReviewItem = {
+  [key: string]: unknown;
+};
+
+export type StudioStorageOverviewTrashFilesItem = { [key: string]: unknown };
+
+export interface StudioStorageOverview {
+  health: StudioStorageOverviewHealth;
+  settings: StudioStorageSettings;
+  usage: StudioStorageOverviewUsage;
+  warnings: StudioStorageOverviewWarningsItem[];
+  largestFiles: StudioStorageOverviewLargestFilesItem[];
+  archivedCampaignReview: StudioStorageOverviewArchivedCampaignReviewItem[];
+  trashFiles: StudioStorageOverviewTrashFilesItem[];
 }
 
 export type StudioAssetPhase =
@@ -600,6 +707,165 @@ export type PreviewCreativeStudioEmail200 = {
   subject: string;
   body: string;
   deliveryEnabled: boolean;
+};
+
+export type ListCreativeStudioCampaigns200 = {
+  campaigns: StudioCampaign[];
+};
+
+export type CreateCreativeStudioCampaignBody = {
+  /**
+   * @minLength 1
+   * @maxLength 120
+   */
+  name: string;
+};
+
+export type CreateCreativeStudioCampaign201 = {
+  campaign: StudioCampaign;
+};
+
+export type UpdateCreativeStudioCampaignBody = {
+  /** @minimum 1 */
+  revision: number;
+  /**
+   * @minLength 1
+   * @maxLength 120
+   */
+  name?: string;
+  archived?: boolean;
+};
+
+export type UpdateCreativeStudioCampaign200 = {
+  campaign: StudioCampaign;
+};
+
+export type ListCreativeStudioRepositoryParams = {
+  includeTrashed?: string;
+};
+
+export type ListCreativeStudioRepository200 = {
+  entries: StudioRepositoryEntry[];
+};
+
+export type CreateCreativeStudioRepositoryLinkBody = {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  title: string;
+  /** @maxLength 2048 */
+  url: string;
+  /** @maxLength 2000 */
+  description?: string;
+  /** @nullable */
+  campaignId?: string | null;
+};
+
+export type CreateCreativeStudioRepositoryLink201 = {
+  entry: StudioRepositoryEntry;
+};
+
+export type UploadCreativeStudioRepositoryPdfBody = {
+  file: Blob;
+  title: string;
+  description?: string;
+  campaignId?: string;
+  idempotencyKey?: string;
+};
+
+export type UploadCreativeStudioRepositoryPdf201 = {
+  entry: StudioRepositoryEntry;
+};
+
+export type UpdateCreativeStudioRepositoryEntryBody = {
+  /** @minimum 1 */
+  revision: number;
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  title?: string;
+  /** @maxLength 2000 */
+  description?: string;
+  /** @nullable */
+  campaignId?: string | null;
+  /** @maxLength 2048 */
+  url?: string;
+  retained?: boolean;
+};
+
+export type UpdateCreativeStudioRepositoryEntry200 = {
+  entry: StudioRepositoryEntry;
+};
+
+export type RemoveCreativeStudioRepositoryEntryParams = {
+  revision?: number;
+};
+
+export type RemoveCreativeStudioRepositoryEntry200 = {
+  removed: boolean;
+  trashed?: boolean;
+  entry?: StudioRepositoryEntry;
+};
+
+export type RestoreCreativeStudioRepositoryEntryBody = {
+  /** @minimum 1 */
+  revision: number;
+};
+
+export type RestoreCreativeStudioRepositoryEntry200 = {
+  entry: StudioRepositoryEntry;
+};
+
+export type PurgeCreativeStudioRepositoryEntryBody = {
+  /** @minimum 1 */
+  revision: number;
+  confirmed: boolean;
+};
+
+export type PurgeCreativeStudioRepositoryEntry200 = {
+  purged: boolean;
+};
+
+export type UpdateCreativeStudioStorageSettings200 = {
+  settings: StudioStorageSettings;
+};
+
+export type RunCreativeStudioStorageCleanupBodyAction =
+  (typeof RunCreativeStudioStorageCleanupBodyAction)[keyof typeof RunCreativeStudioStorageCleanupBodyAction];
+
+export const RunCreativeStudioStorageCleanupBodyAction = {
+  trash: "trash",
+  restore: "restore",
+  purge: "purge",
+  retain: "retain",
+  unretain: "unretain",
+} as const;
+
+export type RunCreativeStudioStorageCleanupBodyItemsItem = {
+  clientId: string;
+  id: string;
+  revision: number;
+};
+
+export type RunCreativeStudioStorageCleanupBody = {
+  action: RunCreativeStudioStorageCleanupBodyAction;
+  confirmed?: boolean;
+  /**
+   * @minItems 1
+   * @maxItems 100
+   */
+  items: RunCreativeStudioStorageCleanupBodyItemsItem[];
+};
+
+export type RunCreativeStudioStorageCleanup200FailedItem = {
+  [key: string]: unknown;
+};
+
+export type RunCreativeStudioStorageCleanup200 = {
+  succeeded: string[];
+  failed: RunCreativeStudioStorageCleanup200FailedItem[];
 };
 
 export type InspectClientPortalInvitationBody = {

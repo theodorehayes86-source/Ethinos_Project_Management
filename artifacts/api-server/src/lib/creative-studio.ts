@@ -3,9 +3,54 @@ import { safeKey } from "./client-portal";
 
 export type RecordData = Record<string, any>;
 export class StudioError extends Error {
-  constructor(public status: number, message: string) { super(message); }
+  constructor(public status: number, message: string, public code?: string) { super(message); }
 }
-export const fail = (status: number, message: string): never => { throw new StudioError(status, message); };
+export const fail = (status: number, message: string, code?: string): never => { throw new StudioError(status, message, code); };
+export const MAX_PDF_BYTES = 20 * 1024 * 1024; // 20 MB
+export const PDF_MAGIC = Buffer.from("%PDF-", "ascii");
+export const normalizeCampaignName = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
+export function sanitizePdfFileName(raw: string): string {
+  const base = String(raw || "document.pdf").replace(/[\r\n\0/\\:*?"<>|]/g, "_").trim();
+  const clean = base.replace(/^_+/, "").slice(0, 180) || "document.pdf";
+  return clean.toLowerCase().endsWith(".pdf") ? clean : `${clean}.pdf`;
+}
+export function projectCampaign(raw: RecordData): RecordData {
+  return {
+    id: String(raw.id),
+    clientId: String(raw.clientId),
+    name: String(raw.name ?? ""),
+    archived: raw.archived === true,
+    archivedAt: typeof raw.archivedAt === "number" ? raw.archivedAt : null,
+    revision: Number(raw.revision ?? 1),
+    createdAt: Number(raw.createdAt ?? 0),
+    createdBy: String(raw.createdBy ?? ""),
+    updatedAt: Number(raw.updatedAt ?? 0),
+    updatedBy: String(raw.updatedBy ?? ""),
+  };
+}
+export function projectRepoEntry(raw: RecordData): RecordData {
+  return {
+    id: String(raw.id),
+    clientId: String(raw.clientId),
+    kind: raw.kind === "pdf" ? "pdf" : "link",
+    title: String(raw.title ?? ""),
+    description: String(raw.description ?? ""),
+    campaignId: raw.campaignId ? String(raw.campaignId) : null,
+    url: raw.kind === "link" ? (raw.url ? String(raw.url) : null) : null,
+    fileName: raw.kind === "pdf" ? (raw.fileName ? String(raw.fileName) : null) : null,
+    mimeType: raw.kind === "pdf" ? (raw.mimeType ? String(raw.mimeType) : "application/pdf") : null,
+    sizeBytes: raw.kind === "pdf" && typeof raw.sizeBytes === "number" ? raw.sizeBytes : null,
+    status: raw.status === "trashed" ? "trashed" : "active",
+    trashedAt: typeof raw.trashedAt === "number" ? raw.trashedAt : null,
+    scheduledPurgeAt: typeof raw.scheduledPurgeAt === "number" ? raw.scheduledPurgeAt : null,
+    retained: raw.retained === true,
+    revision: Number(raw.revision ?? 1),
+    createdAt: Number(raw.createdAt ?? 0),
+    createdBy: String(raw.createdBy ?? ""),
+    updatedAt: Number(raw.updatedAt ?? 0),
+    updatedBy: String(raw.updatedBy ?? ""),
+  };
+}
 export const values = (raw: any): RecordData[] => Object.entries(raw ?? {}).filter(([, v]) => v && typeof v === "object").map(([id, v]) => ({ ...v as object, id: String((v as RecordData).id ?? id) }));
 export const ids = (raw: any): string[] => Array.isArray(raw) ? raw.map(String) : [];
 export function strict(body: any, keys: string[]) {
@@ -67,10 +112,10 @@ export function automation(body: any) {
   }
   return { enabled: body.enabled, sendTime: body.sendTime, timezone: timezone(body.timezone), cadenceDays: body.cadenceDays, ...phases };
 }
-export const fields = ["title", "type", "ownerId", "brief", "caption", "platforms", "productionDueDate", "productionDueTime", "plannedAt", "timezone"];
+export const fields = ["title", "type", "ownerId", "brief", "caption", "platforms", "productionDueDate", "productionDueTime", "plannedAt", "timezone", "campaignId"];
 export function editable(body: any, creating = false): RecordData {
   strict(body, [...fields, ...(creating ? [] : ["revision"])]);
-  const out: RecordData = creating ? { caption: "", platforms: [], productionDueDate: null, productionDueTime: null, plannedAt: null, timezone: "Asia/Kolkata" } : {};
+  const out: RecordData = creating ? { caption: "", platforms: [], productionDueDate: null, productionDueTime: null, plannedAt: null, timezone: "Asia/Kolkata", campaignId: null } : {};
   if (body.productionDueTime && !body.productionDueDate) fail(400, "Provide a production date with its deadline time.");
   if (creating && ["title", "type", "ownerId", "brief"].some(k => body[k] === undefined)) fail(400, "Title, type, owner and brief are required.");
   for (const k of fields) {
@@ -79,6 +124,10 @@ export function editable(body: any, creating = false): RecordData {
     if (["title", "brief", "caption"].includes(k)) out[k] = text(v, k === "title" ? 240 : 10000, k === "title");
     else if (k === "type") { if (!["Post", "Reel", "Story"].includes(v)) fail(400, "Invalid content type."); out[k] = v; }
     else if (k === "ownerId") { if (!safeKey(v)) fail(400, "Invalid owner."); out[k] = v; }
+    else if (k === "campaignId") {
+      if (v !== null && !safeKey(v)) fail(400, "Invalid campaign.");
+      out[k] = v;
+    }
     else if (k === "timezone") out[k] = timezone(v);
     else if (k === "platforms") {
       if (!Array.isArray(v) || v.length > 4 || v.some(p => !["Instagram", "Facebook", "LinkedIn", "YouTube Shorts"].includes(p))) fail(400, "Invalid platforms.");
@@ -109,7 +158,7 @@ export function permissions(user: RecordData, client: RecordData, config: Record
 }
 export function project(item: RecordData, external: boolean): RecordData {
   const common = ["id", "clientId", "title", "type", "caption", "platforms", "plannedAt", "timezone", "revision", "stage", "shared", "archived", "scheduled", "createdAt", "updatedAt"];
-  const result = Object.fromEntries([...common, ...(!external ? ["ownerId", "brief", "productionDueDate", "productionDueTime"] : [])].map(k => [k, item[k] ?? null]));
+  const result = Object.fromEntries([...common, ...(!external ? ["ownerId", "brief", "productionDueDate", "productionDueTime", "campaignId"] : [])].map(k => [k, item[k] ?? null]));
   result.platforms = item.platforms ?? [];
   // A client sees submitted snapshots, never unpublished asset replacements.
   result.assets = external

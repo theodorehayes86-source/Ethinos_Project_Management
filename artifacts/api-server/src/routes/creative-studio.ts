@@ -1,9 +1,19 @@
 import { Router, type Request, type Response, type NextFunction } from "express";
 import { randomUUID } from "node:crypto";
+import Busboy from "busboy";
 import { getAdminAuth, getAdminDatabase } from "../lib/firebase-admin";
 import { isStaffEmail, membershipAllows, normalizeMembership, safeKey } from "../lib/client-portal";
-import { audit, automation, automationSettings, editable, fail, hasStudioDepartmentAccess, https, ids, invalidate, permissions, project, strict, StudioError, text, timezone, values, type RecordData } from "../lib/creative-studio";
+import {
+  audit, automation, automationSettings, editable, fail, hasStudioDepartmentAccess, https, ids, invalidate,
+  MAX_PDF_BYTES, normalizeCampaignName, PDF_MAGIC, permissions, project, projectCampaign, projectRepoEntry,
+  sanitizePdfFileName, strict, StudioError, text, timezone, values, type RecordData,
+} from "../lib/creative-studio";
 import { deliveryEnabled, queueStudioEmail, renderStudioEmail, studioDeliveries } from "../lib/creative-studio-email";
+import {
+  adjustStorageCounters, checkStorageHealth, classifyStorageError, commitUploadReservation, computeArchivedExpiryAt,
+  DAY_MS, getRepositoryBucket, getStorageOverview, getStorageSettings, purgeSingleTrashedPdf, reconcileStorage,
+  releaseUploadReservation, REPO_OBJECT_PREFIX, reserveUploadCapacity, saveStorageSettings,
+} from "../lib/creative-studio-storage";
 
 const router = Router();
 const db = () => getAdminDatabase();
@@ -59,6 +69,43 @@ async function itemFor(req: Request) {
   return item as RecordData;
 }
 function staff(req: Request) { if (ctx(req).external) fail(403, "Staff action required."); }
+async function staffScope(req: Request, requireManager = false, allowDisabledForManager = false) {
+  staff(req);
+  const c = ctx(req), clientId = String(req.params.clientId);
+  if (!safeKey(clientId)) fail(400, "Invalid client.");
+  const client = values(await read("clients")).find(x => x.id === clientId && !x.deleted && !x.archived);
+  if (!client) fail(403, "Client unavailable.");
+  const config = await read(`creativeStudio/configs/${clientId}`) ?? {};
+  const liveUser = values(await read("users")).find(u => String(u.email).toLowerCase() === c.email.toLowerCase() && u.disabled !== true && u.active !== false && !u.archived);
+  if (!liveUser || await read(`clientPortalUsers/${c.uid}`)) fail(403, "Staff access is no longer available.");
+  c.user = liveUser!;
+  const permission = permissions(c.user, client!, config);
+  if (requireManager) {
+    if (!permission.manager) fail(403, "Creative Studio settings-manager access required.");
+  } else {
+    const okManager = allowDisabledForManager && permission.manager;
+    const okEditor = permission.editor && config.enabled === true;
+    if (!okManager && !okEditor) fail(403, "Creative Studio access denied.");
+  }
+  return { client: client!, config, clientId, permission };
+}
+async function validateCampaignRef(clientId: string, campaignId: unknown, currentCampaignId: string | null = null): Promise<string | null> {
+  if (campaignId === null || campaignId === undefined || campaignId === "") return null;
+  if (typeof campaignId !== "string" || !safeKey(campaignId)) fail(400, "Invalid campaign.");
+  const cid = campaignId as string;
+  const campaign = await read(`creativeStudio/campaigns/${clientId}/${cid}`);
+  if (!campaign) fail(400, "Selected campaign does not belong to this client.");
+  if (campaign.archived === true && cid !== currentCampaignId) {
+    fail(409, "Archived campaigns cannot be newly assigned. Choose an active campaign or restore it first.");
+  }
+  return cid;
+}
+function sortCampaigns(list: RecordData[]): RecordData[] {
+  return list.map(projectCampaign).sort((a, b) => {
+    if (a.archived !== b.archived) return a.archived ? 1 : -1;
+    return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+  });
+}
 async function checkOwner(req: Request, ownerId: string) {
   const { client, config } = await scope(req);
   const user = values(await read("users")).find(u => String(u.id) === ownerId && u.disabled !== true && u.active !== false && !u.archived);
@@ -128,7 +175,10 @@ router.get("/bootstrap", route(async (req, res) => {
     if (!m || !membershipAllows(m, m.email) || !clientIds.length || isStaffEmail(m.email)) continue;
     try { const u = await getAdminAuth().getUser(uid); if (u.emailVerified && !u.disabled && u.email?.toLowerCase() === m.email.toLowerCase()) approvers.push({ uid, name: u.displayName ?? m.email, clientIds }); } catch { /* unavailable auth accounts are not eligible */ }
   }
-  res.json({ clients, configs, owners, staffCandidates, approvers, defaults, capabilities: { isClient: c.external, canAccessStudio: !c.external && hasStudioDepartmentAccess(c.user), canManageSettings: manageableClientIds.length > 0, canManageDefaults: !c.external && ["Admin", "Super Admin"].includes(c.user.role), canEdit: editableClientIds.length > 0, manageableClientIds, editableClientIds } });
+  const campaigns: Record<string, RecordData[]> | undefined = c.external ? undefined : Object.fromEntries(
+    await Promise.all(clients.map(async client => [client.id, sortCampaigns(values(await read(`creativeStudio/campaigns/${client.id}`)))]))
+  );
+  res.json({ clients, configs, owners, staffCandidates, approvers, defaults, ...(campaigns !== undefined ? { campaigns } : {}), capabilities: { isClient: c.external, canAccessStudio: !c.external && hasStudioDepartmentAccess(c.user), canManageSettings: manageableClientIds.length > 0, canManageDefaults: !c.external && ["Admin", "Super Admin"].includes(c.user.role), canEdit: editableClientIds.length > 0, manageableClientIds, editableClientIds } });
 }));
 router.put("/defaults", route(async (req, res) => {
   staff(req);
@@ -162,6 +212,9 @@ router.get("/clients/:clientId/deliverables", route(async (req, res) => {
 router.post("/clients/:clientId/deliverables", route(async (req, res) => {
   staff(req); const { clientId } = await scope(req);
   const data = editable(req.body, true); await checkOwner(req, data.ownerId);
+  if (data.campaignId !== null && data.campaignId !== undefined) {
+    data.campaignId = await validateCampaignRef(clientId, data.campaignId, null);
+  }
   const now = Date.now(), id = randomUUID();
   const item = { ...data, id, clientId, revision: 1, stage: "internal_draft", shared: false, archived: false, scheduled: null, assets: {}, approvals: {}, createdAt: now, updatedAt: now };
   audit(item, ctx(req).uid, "created", now);
@@ -172,6 +225,10 @@ router.get("/clients/:clientId/deliverables/:id", route(async (req, res) => { co
 router.patch("/clients/:clientId/deliverables/:id", route(async (req, res) => {
   staff(req); const data = editable(req.body);
   if (data.ownerId) await checkOwner(req, data.ownerId);
+  if ("campaignId" in data) {
+    const existing = await itemFor(req);
+    data.campaignId = await validateCampaignRef(String(req.params.clientId), data.campaignId, existing.campaignId ?? null);
+  }
   const item = await mutate(req, i => {
     if (i.archived) fail(409, "Restore before editing.");
     const material = ["title", "type", "brief", "caption", "platforms"].some(k => k in data && JSON.stringify(i[k]) !== JSON.stringify(data[k]));
@@ -212,8 +269,13 @@ router.post("/clients/:clientId/deliverables/:id/actions", route(async (req, res
   if (b.action === "duplicate") {
     const original = await itemFor(req);
     if (original.revision !== b.revision) fail(409, "Reload the current revision.");
+    let duplicatedCampaignId: string | null = null;
+    if (original.campaignId) {
+      const camp = await read(`creativeStudio/campaigns/${original.clientId}/${original.campaignId}`);
+      if (camp && camp.archived !== true) duplicatedCampaignId = original.campaignId;
+    }
     const id = randomUUID(), now = Date.now();
-    const copy: RecordData = { ...Object.fromEntries(["title", "type", "ownerId", "brief", "caption", "platforms", "productionDueDate", "productionDueTime", "plannedAt", "timezone"].map(k => [k, original[k] ?? null])), id, clientId: original.clientId, title: `${original.title} (copy)`, revision: 1, stage: "internal_draft", shared: false, archived: false, scheduled: null, approvals: {}, assets: {}, createdAt: now, updatedAt: now };
+    const copy: RecordData = { ...Object.fromEntries(["title", "type", "ownerId", "brief", "caption", "platforms", "productionDueDate", "productionDueTime", "plannedAt", "timezone"].map(k => [k, original[k] ?? null])), campaignId: duplicatedCampaignId, id, clientId: original.clientId, title: `${original.title} (copy)`, revision: 1, stage: "internal_draft", shared: false, archived: false, scheduled: null, approvals: {}, assets: {}, createdAt: now, updatedAt: now };
     for (const asset of values(original.assets)) { const aid = randomUUID(); copy.assets[aid] = { ...asset, id: aid, history: {}, revision: 1, updatedAt: now, updatedBy: c.uid }; }
     audit(copy, c.uid, "duplicated", now);
     await db().ref(`creativeStudio/items/${original.clientId}/${id}`).set(copy);
@@ -303,7 +365,694 @@ router.post("/clients/:clientId/preview", route(async (req, res) => {
   const { subject, body } = renderStudioEmail(example, client, settings, phase, "reminder", { firstName: "Alex", lastName: "Morgan", name: "Alex Morgan" });
   res.json({ subject, body, deliveryEnabled: deliveryEnabled() && config.enabled === true && settings.enabled && settings[phase as "reference" | "final"].enabled });
 }));
+// ── Campaigns (staff-only) ─────────────────────────────────────────────────
+
+router.get("/clients/:clientId/campaigns", route(async (req, res) => {
+  const { clientId } = await staffScope(req, false, true);
+  const campaigns = sortCampaigns(values(await read(`creativeStudio/campaigns/${clientId}`)));
+  res.json({ campaigns });
+}));
+
+router.post("/clients/:clientId/campaigns", route(async (req, res) => {
+  const { clientId } = await staffScope(req, false, true);
+  strict(req.body, ["name"]);
+  const name = text(req.body.name, 120, true);
+  const normalizedName = normalizeCampaignName(name);
+  const existing = values(await read(`creativeStudio/campaigns/${clientId}`));
+  const dup = existing.find(c => normalizeCampaignName(String(c.name ?? "")) === normalizedName);
+  if (dup) {
+    fail(
+      409,
+      dup.archived
+        ? `An archived campaign named "${dup.name}" already exists for this client. Restore it from Control Centre instead.`
+        : `A campaign named "${dup.name}" already exists for this client.`,
+      "DUPLICATE_CAMPAIGN"
+    );
+  }
+  const now = Date.now(), id = randomUUID(), uid = ctx(req).uid;
+  const record = { id, clientId, name, normalizedName, archived: false, archivedAt: null, revision: 1, createdAt: now, createdBy: uid, updatedAt: now, updatedBy: uid };
+  await db().ref(`creativeStudio/campaigns/${clientId}/${id}`).set(record);
+  res.status(201).json({ campaign: projectCampaign(record) });
+}));
+
+router.patch("/clients/:clientId/campaigns/:campaignId", route(async (req, res) => {
+  const { clientId } = await staffScope(req, true, true);
+  const campaignId = String(req.params.campaignId);
+  if (!safeKey(campaignId)) fail(400, "Invalid campaign.");
+  strict(req.body, ["revision", "name", "archived"]);
+  if (!Number.isInteger(req.body.revision) || req.body.revision < 1) fail(400, "Current revision required.");
+  const nextName = req.body.name !== undefined ? text(req.body.name, 120, true) : undefined;
+  if (req.body.archived !== undefined && typeof req.body.archived !== "boolean") fail(400, "archived must be a boolean.");
+  if (nextName === undefined && req.body.archived === undefined) fail(400, "Provide a name or archived state to update.");
+
+  if (nextName !== undefined) {
+    const normalized = normalizeCampaignName(nextName);
+    const existing = values(await read(`creativeStudio/campaigns/${clientId}`));
+    const dup = existing.find(c => c.id !== campaignId && normalizeCampaignName(String(c.name ?? "")) === normalized);
+    if (dup) {
+      fail(409, `A campaign named "${dup.name}" already exists for this client.`, "DUPLICATE_CAMPAIGN");
+    }
+  }
+
+  const ref = db().ref(`creativeStudio/campaigns/${clientId}/${campaignId}`);
+  const now = Date.now(), uid = ctx(req).uid;
+  let notFound = false;
+  const retain = () => {};
+  ref.on("value", retain, () => {});
+  try {
+    const snap = await ref.once("value");
+    if (!snap.val()) fail(404, "Campaign not found.");
+    const result = await ref.transaction(raw => {
+      if (!raw) { notFound = true; return; }
+      if (raw.revision !== req.body.revision) return;
+      const updated: RecordData = { ...raw, revision: raw.revision + 1, updatedAt: now, updatedBy: uid };
+      if (nextName !== undefined) {
+        updated.name = nextName;
+        updated.normalizedName = normalizeCampaignName(nextName);
+      }
+      if (req.body.archived !== undefined) {
+        updated.archived = req.body.archived;
+        updated.archivedAt = req.body.archived ? (raw.archived ? raw.archivedAt ?? now : now) : null;
+      }
+      return updated;
+    }, undefined, false);
+    if (notFound) fail(404, "Campaign not found.");
+    if (!result.committed) fail(409, "This campaign changed. Reload before trying again.", "REVISION_CONFLICT");
+    res.json({ campaign: projectCampaign(result.snapshot.val()) });
+  } finally {
+    ref.off("value", retain);
+  }
+}));
+
+// ── Repository (staff-only) ────────────────────────────────────────────────
+
+router.get("/clients/:clientId/repository", route(async (req, res) => {
+  const { clientId, permission } = await staffScope(req, false, true);
+  const includeTrashed = req.query.includeTrashed === "1" && (permission.editor || permission.manager);
+  const campaignFilter = typeof req.query.campaignId === "string" ? req.query.campaignId.trim() : "";
+  const queryText = typeof req.query.q === "string" ? req.query.q.trim().toLowerCase() : "";
+  const [rawEntries, rawCampaigns, storageSettings] = await Promise.all([
+    read(`creativeStudio/repository/${clientId}`),
+    read(`creativeStudio/campaigns/${clientId}`),
+    getStorageSettings(),
+  ]);
+  const campaignsMap = new Map(values(rawCampaigns).map(c => [c.id, c]));
+  const entries = values(rawEntries)
+    .filter(e => includeTrashed || e.status !== "trashed")
+    .filter(e => {
+      if (!campaignFilter || campaignFilter === "all") return true;
+      if (campaignFilter === "unassigned") return !e.campaignId;
+      return e.campaignId === campaignFilter;
+    })
+    .filter(e => {
+      if (!queryText) return true;
+      return `${e.title || ""} ${e.description || ""} ${e.fileName || ""}`.toLowerCase().includes(queryText);
+    })
+    .map(raw => {
+      const entry = projectRepoEntry(raw);
+      const campaign = entry.campaignId ? campaignsMap.get(entry.campaignId) ?? null : null;
+      const expiresAt =
+        entry.kind === "pdf" && entry.status !== "trashed" && campaign?.archived === true
+          ? computeArchivedExpiryAt(campaign.archivedAt, storageSettings)
+          : null;
+      const autoExpireActive =
+        expiresAt !== null && storageSettings.autoExpireArchivedEnabled === true && entry.retained !== true;
+      return { ...entry, expiresAt, autoExpireActive } as RecordData;
+    })
+    .sort((a, b) => Number(b.updatedAt ?? 0) - Number(a.updatedAt ?? 0));
+  res.json({ entries });
+}));
+
+router.post("/clients/:clientId/repository/links", route(async (req, res) => {
+  const { clientId } = await staffScope(req, false, false);
+  strict(req.body, ["title", "url", "description", "campaignId"]);
+  const title = text(req.body.title, 200, true);
+  const url = https(req.body.url);
+  const description = req.body.description === undefined ? "" : text(req.body.description, 2000, false);
+  const campaignId = await validateCampaignRef(clientId, req.body.campaignId ?? null, null);
+  const now = Date.now(), id = randomUUID(), uid = ctx(req).uid;
+  const entry = {
+    id, clientId, kind: "link", title, description, campaignId, url,
+    fileName: null, mimeType: null, sizeBytes: null, objectPath: null,
+    status: "active", trashedAt: null, trashedBy: null, scheduledPurgeAt: null, retained: false,
+    revision: 1, createdAt: now, createdBy: uid, updatedAt: now, updatedBy: uid,
+  };
+  await db().ref(`creativeStudio/repository/${clientId}/${id}`).set(entry);
+  res.status(201).json({ entry: projectRepoEntry(entry) });
+}));
+
+router.post("/clients/:clientId/repository/files", route(async (req, res) => {
+  const { clientId } = await staffScope(req, false, false);
+  const ct = String(req.headers["content-type"] ?? "").toLowerCase();
+  if (!ct.includes("multipart/form-data")) fail(400, "Upload PDFs using multipart/form-data.");
+
+  // Check storage availability before reading bytes
+  const health = await checkStorageHealth();
+  if (health.status !== "healthy") {
+    fail(
+      503,
+      health.reason ?? "Private PDF storage is currently unavailable. Saved HTTPS links remain available.",
+      health.providerErrorCode === "PROVIDER_QUOTA_EXCEEDED" ? "PROVIDER_QUOTA_EXCEEDED" : "STORAGE_UNAVAILABLE"
+    );
+  }
+
+  const uid = ctx(req).uid;
+  const entryId = randomUUID();
+  const objectPath = `${REPO_OBJECT_PREFIX}${clientId}/${entryId}.pdf`;
+  const { bucket } = getRepositoryBucket();
+
+  // Reserve capacity atomically up front (bounded by Content-Length or 20 MB max)
+  const contentLength = Number(req.headers["content-length"] ?? 0);
+  const reserveEstimate = contentLength > 0 ? Math.min(contentLength, MAX_PDF_BYTES) : MAX_PDF_BYTES;
+  const { reservationId } = await reserveUploadCapacity({
+    clientId,
+    entryId,
+    objectPath,
+    bytes: reserveEstimate,
+    uid,
+  });
+
+  let uploadedToStorage = false;
+  let committed = false;
+
+  try {
+    const parsed = await new Promise<{
+      fields: Record<string, string>;
+      fileName: string;
+      sizeBytes: number;
+    }>((resolve, reject) => {
+      const formFields: Record<string, string> = {};
+      let fileSeen = false;
+      let fileName = "document.pdf";
+      let bytesWritten = 0;
+      let writeStreamDone: Promise<void> | null = null;
+      let aborted = false;
+
+      const abortWith = (err: Error) => {
+        if (aborted) return;
+        aborted = true;
+        reject(err);
+      };
+
+      const bb = Busboy({
+        headers: req.headers,
+        limits: { files: 1, fileSize: MAX_PDF_BYTES, fields: 10, fieldSize: 4096 },
+      });
+
+      bb.on("field", (name, val) => {
+        formFields[name] = val;
+      });
+
+      bb.on("file", (_fieldName, fileStream, info) => {
+        if (fileSeen) {
+          fileStream.resume();
+          return;
+        }
+        fileSeen = true;
+        const rawName = info.filename || "";
+        const mime = String(info.mimeType || "").toLowerCase();
+
+        if (!rawName.toLowerCase().endsWith(".pdf")) {
+          fileStream.resume();
+          abortWith(new StudioError(400, "Only PDF files (.pdf) can be uploaded. Use a saved HTTPS link for other formats."));
+          return;
+        }
+        if (mime !== "application/pdf") {
+          fileStream.resume();
+          abortWith(new StudioError(400, "Invalid file type. Only application/pdf files are accepted."));
+          return;
+        }
+        fileName = sanitizePdfFileName(rawName);
+
+        let headerBuf = Buffer.alloc(0);
+        let signatureChecked = false;
+        let gcsWrite: NodeJS.WritableStream | null = null;
+        let gcsDoneResolve: (() => void) | null = null;
+        let gcsDoneReject: ((e: Error) => void) | null = null;
+
+        writeStreamDone = new Promise<void>((resDone, rejDone) => {
+          gcsDoneResolve = resDone;
+          gcsDoneReject = rejDone;
+        });
+        writeStreamDone.catch(() => {});
+
+        const startGcsStream = () => {
+          const gcsFile = bucket.file(objectPath);
+          uploadedToStorage = true;
+          gcsWrite = gcsFile.createWriteStream({
+            resumable: false,
+            contentType: "application/pdf",
+            metadata: {
+              contentType: "application/pdf",
+              metadata: { clientId, entryId, uploadedBy: uid },
+            },
+          });
+          gcsWrite.on("error", (err: any) => {
+            const classified = classifyStorageError(err);
+            gcsDoneReject?.(classified);
+            abortWith(classified);
+          });
+          gcsWrite.on("finish", () => {
+            gcsDoneResolve?.();
+          });
+        };
+
+        fileStream.on("data", (chunk: Buffer) => {
+          if (aborted) return;
+          bytesWritten += chunk.length;
+          if (!signatureChecked) {
+            headerBuf = Buffer.concat([headerBuf, chunk]);
+            if (headerBuf.length >= PDF_MAGIC.length) {
+              signatureChecked = true;
+              if (!headerBuf.subarray(0, PDF_MAGIC.length).equals(PDF_MAGIC)) {
+                fileStream.resume();
+                abortWith(new StudioError(400, "Invalid PDF file signature. The uploaded file does not appear to be a valid PDF."));
+                return;
+              }
+              startGcsStream();
+              gcsWrite!.write(headerBuf);
+              headerBuf = Buffer.alloc(0);
+            }
+          } else if (gcsWrite) {
+            gcsWrite.write(chunk);
+          }
+        });
+
+        fileStream.on("limit", () => {
+          if (gcsWrite && "destroy" in gcsWrite) (gcsWrite as any).destroy();
+          abortWith(new StudioError(413, "PDF exceeds the 20 MB file size limit."));
+        });
+
+        fileStream.on("error", (err: Error) => {
+          if (gcsWrite && "destroy" in gcsWrite) (gcsWrite as any).destroy();
+          abortWith(new StudioError(400, `Upload interrupted: ${err.message}`));
+        });
+
+        fileStream.on("end", () => {
+          if (aborted) return;
+          if (bytesWritten === 0) {
+            abortWith(new StudioError(400, "Uploaded PDF file is empty."));
+            return;
+          }
+          if (!signatureChecked) {
+            abortWith(new StudioError(400, "Invalid PDF file signature. File is too short to be a valid PDF."));
+            return;
+          }
+          gcsWrite?.end();
+        });
+      });
+
+      bb.on("error", (err: Error) => abortWith(new StudioError(400, `Upload error: ${err.message}`)));
+      req.on("aborted", () => abortWith(new StudioError(499, "Upload was cancelled before completion.")));
+
+      bb.on("finish", async () => {
+        if (aborted) return;
+        if (!fileSeen) {
+          abortWith(new StudioError(400, "A PDF file is required."));
+          return;
+        }
+        try {
+          if (writeStreamDone) await writeStreamDone;
+          resolve({ fields: formFields, fileName, sizeBytes: bytesWritten });
+        } catch (err: any) {
+          abortWith(err instanceof Error ? err : new Error(String(err)));
+        }
+      });
+
+      req.pipe(bb);
+    });
+
+    // Check optional idempotency key for bounded retry safety
+    const idempotencyKey = parsed.fields.idempotencyKey?.trim() || "";
+    if (idempotencyKey && !safeKey(idempotencyKey)) fail(400, "Invalid retry key.");
+    if (idempotencyKey) {
+      const existingEntries = values(await read(`creativeStudio/repository/${clientId}`));
+      const existing = existingEntries.find(e => e.idempotencyKey === `${uid}_${idempotencyKey}`);
+      if (existing) {
+        // Delete duplicate newly uploaded object and release reservation; return existing entry
+        try { await bucket.file(objectPath).delete({ ignoreNotFound: true }); } catch { /* best effort */ }
+        await releaseUploadReservation(reservationId);
+        committed = true;
+        res.status(200).json({ entry: projectRepoEntry(existing) });
+        return;
+      }
+    }
+
+    const title = text(parsed.fields.title || parsed.fileName.replace(/\.pdf$/i, ""), 200, true);
+    const description = parsed.fields.description ? text(parsed.fields.description, 2000, false) : "";
+    const campaignId = await validateCampaignRef(clientId, parsed.fields.campaignId || null, null);
+
+    // Live re-authorization before committing metadata
+    await staffScope(req, false, false);
+
+    const now = Date.now();
+    const entry = {
+      id: entryId, clientId, kind: "pdf", title, description, campaignId, url: null,
+      fileName: parsed.fileName, mimeType: "application/pdf", sizeBytes: parsed.sizeBytes, objectPath,
+      ...(idempotencyKey ? { idempotencyKey: `${uid}_${idempotencyKey}` } : {}),
+      status: "active", trashedAt: null, trashedBy: null, scheduledPurgeAt: null, retained: false,
+      revision: 1, createdAt: now, createdBy: uid, updatedAt: now, updatedBy: uid,
+    };
+
+    await db().ref(`creativeStudio/repository/${clientId}/${entryId}`).set(entry);
+    await commitUploadReservation(reservationId, parsed.sizeBytes);
+    committed = true;
+    res.status(201).json({ entry: projectRepoEntry(entry) });
+  } catch (err) {
+    if (!committed) {
+      if (uploadedToStorage) {
+        try { await bucket.file(objectPath).delete({ ignoreNotFound: true }); } catch { /* reconcile will clean up */ }
+      }
+      await releaseUploadReservation(reservationId);
+    }
+    throw err;
+  }
+}));
+
+router.patch("/clients/:clientId/repository/:id", route(async (req, res) => {
+  const { clientId, permission } = await staffScope(req, false, true);
+  const id = String(req.params.id);
+  if (!safeKey(id)) fail(400, "Invalid repository entry.");
+  strict(req.body, ["revision", "title", "description", "campaignId", "url", "retained"]);
+  if (!Number.isInteger(req.body.revision) || req.body.revision < 1) fail(400, "Current revision required.");
+
+  const ref = db().ref(`creativeStudio/repository/${clientId}/${id}`);
+  const current = (await ref.once("value")).val();
+  if (!current) fail(404, "Repository entry not found.");
+  if (current.status === "trashed" && req.body.retained === undefined) {
+    fail(409, "Restore this file from trash before editing its metadata.");
+  }
+  if (req.body.retained !== undefined) {
+    if (!permission.manager) fail(403, "Settings-manager access required to change retention holds.");
+    if (typeof req.body.retained !== "boolean") fail(400, "retained must be a boolean.");
+  }
+
+  const nextTitle = req.body.title !== undefined ? text(req.body.title, 200, true) : undefined;
+  const nextDescription = req.body.description !== undefined ? text(req.body.description, 2000, false) : undefined;
+  let nextUrl: string | undefined;
+  if (req.body.url !== undefined) {
+    if (current.kind !== "link") fail(400, "URL can only be edited on saved link entries.");
+    nextUrl = https(req.body.url);
+  }
+  let nextCampaignId: string | null | undefined;
+  if ("campaignId" in req.body) {
+    nextCampaignId = await validateCampaignRef(clientId, req.body.campaignId, current.campaignId ?? null);
+  }
+
+  const now = Date.now(), uid = ctx(req).uid;
+  const settings = req.body.retained !== undefined ? await getStorageSettings() : null;
+  const retain = () => {};
+  ref.on("value", retain, () => {});
+  try {
+    await ref.once("value");
+    const result = await ref.transaction(raw => {
+      if (!raw || raw.revision !== req.body.revision) return;
+      const updated: RecordData = { ...raw, revision: raw.revision + 1, updatedAt: now, updatedBy: uid };
+      if (nextTitle !== undefined) updated.title = nextTitle;
+      if (nextDescription !== undefined) updated.description = nextDescription;
+      if (nextUrl !== undefined) updated.url = nextUrl;
+      if (nextCampaignId !== undefined) updated.campaignId = nextCampaignId;
+      if (req.body.retained !== undefined) {
+        updated.retained = req.body.retained;
+        if (updated.status === "trashed") {
+          if (req.body.retained) {
+            updated.scheduledPurgeAt = null;
+          } else if (settings?.autoPurgeEnabled) {
+            const minFloor = now + 7 * DAY_MS;
+            updated.scheduledPurgeAt = Math.max((updated.trashedAt ?? now) + settings.trashRetentionDays * DAY_MS, minFloor);
+          }
+        }
+      }
+      return updated;
+    }, undefined, false);
+    if (!result.committed) fail(409, "This repository entry changed. Reload before trying again.", "REVISION_CONFLICT");
+    res.json({ entry: projectRepoEntry(result.snapshot.val()) });
+  } finally {
+    ref.off("value", retain);
+  }
+}));
+
+router.get("/clients/:clientId/repository/:id/download", route(async (req, res) => {
+  const { clientId } = await staffScope(req, false, true);
+  const id = String(req.params.id);
+  if (!safeKey(id)) fail(400, "Invalid repository entry.");
+  const entry = await read(`creativeStudio/repository/${clientId}/${id}`);
+  if (!entry || entry.kind !== "pdf" || !entry.objectPath) fail(404, "PDF file not found.");
+  // Defense-in-depth: ensure objectPath strictly belongs to this client's prefix
+  if (!String(entry.objectPath).startsWith(`${REPO_OBJECT_PREFIX}${clientId}/`)) {
+    fail(403, "Access denied.");
+  }
+
+  const { bucket } = getRepositoryBucket();
+  const file = bucket.file(entry.objectPath);
+  let exists = false;
+  try {
+    [exists] = await file.exists();
+  } catch (err: any) {
+    throw classifyStorageError(err);
+  }
+  if (!exists) fail(404, "Stored PDF file could not be found in private storage.");
+
+  // Live re-check right before streaming bytes
+  await staffScope(req, false, true);
+
+  const safeFile = sanitizePdfFileName(entry.fileName || `${entry.title}.pdf`);
+  res.setHeader("Content-Type", "application/pdf");
+  res.setHeader("Content-Disposition", `attachment; filename="${safeFile.replace(/"/g, "")}"`);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Cache-Control", "no-store");
+  if (typeof entry.sizeBytes === "number" && entry.sizeBytes > 0) {
+    res.setHeader("Content-Length", String(entry.sizeBytes));
+  }
+
+  await new Promise<void>((resolve, reject) => {
+    const stream = file.createReadStream();
+    stream.on("error", (err: any) => reject(classifyStorageError(err)));
+    res.on("finish", resolve);
+    stream.pipe(res);
+  });
+}));
+
+router.delete("/clients/:clientId/repository/:id", route(async (req, res) => {
+  const { clientId } = await staffScope(req, false, true);
+  const id = String(req.params.id);
+  if (!safeKey(id)) fail(400, "Invalid repository entry.");
+  const revRaw = req.query.revision !== undefined ? Number(req.query.revision) : Number(req.body?.revision);
+  if (!Number.isInteger(revRaw) || revRaw < 1) fail(400, "Current revision required.");
+
+  const ref = db().ref(`creativeStudio/repository/${clientId}/${id}`);
+  const existing = (await ref.once("value")).val();
+  if (!existing) fail(404, "Repository entry not found.");
+  if (existing.revision !== revRaw) fail(409, "This repository entry changed. Reload before trying again.", "REVISION_CONFLICT");
+
+  if (existing.kind === "link") {
+    await ref.set(null);
+    res.json({ removed: true, trashed: false });
+    return;
+  }
+
+  if (existing.status === "trashed") {
+    res.json({ removed: true, trashed: true, entry: projectRepoEntry(existing) });
+    return;
+  }
+
+  const settings = await getStorageSettings();
+  const now = Date.now(), uid = ctx(req).uid;
+  const scheduledPurgeAt =
+    settings.autoPurgeEnabled && !existing.retained
+      ? now + Math.max(settings.trashRetentionDays, 7) * DAY_MS
+      : null;
+
+  const retain = () => {};
+  ref.on("value", retain, () => {});
+  try {
+    await ref.once("value");
+    const result = await ref.transaction(raw => {
+      if (!raw || raw.revision !== revRaw || raw.status === "trashed") return;
+      return {
+        ...raw,
+        status: "trashed",
+        trashedAt: now,
+        trashedBy: uid,
+        scheduledPurgeAt,
+        revision: raw.revision + 1,
+        updatedAt: now,
+        updatedBy: uid,
+      };
+    }, undefined, false);
+    if (!result.committed) fail(409, "This repository entry changed. Reload before trying again.", "REVISION_CONFLICT");
+    const sz = Number(existing.sizeBytes ?? 0);
+    if (sz > 0) await adjustStorageCounters(-sz, sz);
+    res.json({ removed: true, trashed: true, entry: projectRepoEntry(result.snapshot.val()) });
+  } finally {
+    ref.off("value", retain);
+  }
+}));
+
+router.post("/clients/:clientId/repository/:id/restore", route(async (req, res) => {
+  const { clientId } = await staffScope(req, false, true);
+  const id = String(req.params.id);
+  if (!safeKey(id)) fail(400, "Invalid repository entry.");
+  strict(req.body, ["revision"]);
+  if (!Number.isInteger(req.body.revision) || req.body.revision < 1) fail(400, "Current revision required.");
+
+  const ref = db().ref(`creativeStudio/repository/${clientId}/${id}`);
+  const existing = (await ref.once("value")).val();
+  if (!existing) fail(404, "Repository entry not found.");
+  if (existing.status !== "trashed") fail(409, "Entry is not in trash.");
+
+  const now = Date.now(), uid = ctx(req).uid;
+  const retain = () => {};
+  ref.on("value", retain, () => {});
+  try {
+    await ref.once("value");
+    const result = await ref.transaction(raw => {
+      if (!raw || raw.revision !== req.body.revision || raw.status !== "trashed") return;
+      return {
+        ...raw,
+        status: "active",
+        trashedAt: null,
+        trashedBy: null,
+        scheduledPurgeAt: null,
+        revision: raw.revision + 1,
+        updatedAt: now,
+        updatedBy: uid,
+      };
+    }, undefined, false);
+    if (!result.committed) fail(409, "This repository entry changed. Reload before trying again.", "REVISION_CONFLICT");
+    const sz = Number(existing.sizeBytes ?? 0);
+    if (sz > 0) await adjustStorageCounters(sz, -sz);
+    res.json({ entry: projectRepoEntry(result.snapshot.val()) });
+  } finally {
+    ref.off("value", retain);
+  }
+}));
+
+router.post("/clients/:clientId/repository/:id/purge", route(async (req, res) => {
+  const { clientId } = await staffScope(req, true, true);
+  const id = String(req.params.id);
+  if (!safeKey(id)) fail(400, "Invalid repository entry.");
+  strict(req.body, ["revision", "confirmed"]);
+  if (req.body.confirmed !== true) fail(400, "Explicit confirmation is required to permanently purge a file.");
+  if (!Number.isInteger(req.body.revision) || req.body.revision < 1) fail(400, "Current revision required.");
+  await purgeSingleTrashedPdf(clientId, id, req.body.revision);
+  res.json({ purged: true });
+}));
+
+// ── Storage controls & retention (desktop Control Centre, settings managers) ─
+
+async function loadManageableForStorage(req: Request) {
+  staff(req);
+  const c = ctx(req);
+  const liveUser = values(await read("users")).find(u => String(u.email).toLowerCase() === c.email.toLowerCase() && u.disabled !== true && u.active !== false && !u.archived);
+  if (!liveUser || await read(`clientPortalUsers/${c.uid}`)) fail(403, "Staff access is no longer available.");
+  c.user = liveUser!;
+  const manageableClients = c.clients.filter(cl => permissions(c.user, cl, c.configs[cl.id] ?? {}).manager).map(({ id, name }) => ({ id, name }));
+  if (!manageableClients.length) fail(403, "Creative Studio settings-manager access required.");
+  const campaignsByClient: Record<string, RecordData[]> = Object.fromEntries(
+    await Promise.all(manageableClients.map(async cl => [cl.id, sortCampaigns(values(await read(`creativeStudio/campaigns/${cl.id}`)))]))
+  );
+  return { manageableClients, campaignsByClient, isAdmin: ["Admin", "Super Admin"].includes(c.user.role) };
+}
+
+router.get("/storage/overview", route(async (req, res) => {
+  const { manageableClients, campaignsByClient } = await loadManageableForStorage(req);
+  const overview = await getStorageOverview(manageableClients, campaignsByClient);
+  res.json(overview);
+}));
+
+router.put("/storage/settings", route(async (req, res) => {
+  const { isAdmin } = await loadManageableForStorage(req);
+  if (!isAdmin) fail(403, "Administrator access required to change global storage settings.");
+  strict(req.body, [
+    "capacityCapBytes", "targetThresholdPct", "autoPurgeEnabled", "trashRetentionDays",
+    "archiveReviewMonths", "autoExpireArchivedEnabled", "confirmAutoExpire", "confirmAutoPurge",
+  ]);
+  const settings = await saveStorageSettings(req.body, ctx(req).uid);
+  res.json({ settings });
+}));
+
+router.post("/storage/reconcile", route(async (req, res) => {
+  const { manageableClients, campaignsByClient, isAdmin } = await loadManageableForStorage(req);
+  if (!isAdmin) fail(403, "Administrator access required to reconcile storage.");
+  await reconcileStorage();
+  const overview = await getStorageOverview(manageableClients, campaignsByClient);
+  res.json(overview);
+}));
+
+router.post("/storage/cleanup", route(async (req, res) => {
+  const { manageableClients } = await loadManageableForStorage(req);
+  strict(req.body, ["action", "items", "confirmed"]);
+  const action = String(req.body.action);
+  if (!["trash", "restore", "purge", "retain", "unretain"].includes(action)) fail(400, "Invalid cleanup action.");
+  if (["trash", "purge"].includes(action) && req.body.confirmed !== true) {
+    fail(400, "Explicit confirmation is required before bulk cleanup.");
+  }
+  if (!Array.isArray(req.body.items) || req.body.items.length === 0 || req.body.items.length > 100) {
+    fail(400, "Provide between 1 and 100 items.");
+  }
+  const manageableSet = new Set(manageableClients.map(c => c.id));
+  const settings = await getStorageSettings();
+  const now = Date.now(), uid = ctx(req).uid;
+  const succeeded: string[] = [];
+  const failed: Array<{ id: string; clientId: string; error: string }> = [];
+
+  for (const target of req.body.items) {
+    const clientId = String(target?.clientId ?? "");
+    const id = String(target?.id ?? "");
+    const rev = Number(target?.revision);
+    if (!safeKey(clientId) || !safeKey(id) || !manageableSet.has(clientId)) {
+      failed.push({ id, clientId, error: "Client not manageable." });
+      continue;
+    }
+    try {
+      if (action === "purge") {
+        await purgeSingleTrashedPdf(clientId, id, rev);
+        succeeded.push(id);
+        continue;
+      }
+      const ref = db().ref(`creativeStudio/repository/${clientId}/${id}`);
+      const existing = (await ref.once("value")).val();
+      if (!existing || existing.kind !== "pdf") throw new StudioError(404, "File not found.");
+      if (existing.revision !== rev) throw new StudioError(409, "Revision conflict.");
+
+      if (action === "trash") {
+        if (existing.status === "trashed") { succeeded.push(id); continue; }
+        const scheduledPurgeAt = settings.autoPurgeEnabled && !existing.retained
+          ? now + Math.max(settings.trashRetentionDays, 7) * DAY_MS : null;
+        await ref.update({ status: "trashed", trashedAt: now, trashedBy: uid, scheduledPurgeAt, revision: rev + 1, updatedAt: now, updatedBy: uid });
+        const sz = Number(existing.sizeBytes ?? 0);
+        if (sz > 0) await adjustStorageCounters(-sz, sz);
+      } else if (action === "restore") {
+        if (existing.status !== "trashed") { succeeded.push(id); continue; }
+        await ref.update({ status: "active", trashedAt: null, trashedBy: null, scheduledPurgeAt: null, revision: rev + 1, updatedAt: now, updatedBy: uid });
+        const sz = Number(existing.sizeBytes ?? 0);
+        if (sz > 0) await adjustStorageCounters(sz, -sz);
+      } else if (action === "retain" || action === "unretain") {
+        const retained = action === "retain";
+        let scheduledPurgeAt = existing.scheduledPurgeAt ?? null;
+        if (existing.status === "trashed") {
+          scheduledPurgeAt = retained
+            ? null
+            : settings.autoPurgeEnabled
+              ? Math.max((existing.trashedAt ?? now) + settings.trashRetentionDays * DAY_MS, now + 7 * DAY_MS)
+              : null;
+        }
+        await ref.update({ retained, scheduledPurgeAt, revision: rev + 1, updatedAt: now, updatedBy: uid });
+      }
+      succeeded.push(id);
+    } catch (err: any) {
+      failed.push({ id, clientId, error: err instanceof StudioError ? err.message : "Operation failed." });
+    }
+  }
+  res.json({ succeeded, failed });
+}));
+
 router.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
-  res.status(error instanceof StudioError ? error.status : 500).json({ error: error instanceof StudioError ? error.message : "Creative Studio is unavailable. Try again later." });
+  if (error instanceof StudioError) {
+    res.status(error.status).json({ error: error.message, ...(error.code ? { code: error.code } : {}) });
+    return;
+  }
+  res.status(500).json({ error: "Creative Studio is unavailable. Try again later." });
 });
 export default router;

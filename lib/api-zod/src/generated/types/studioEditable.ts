@@ -23,4 +23,6 @@ export interface StudioEditable {
   /** @nullable */
   plannedAt?: string | null;
   timezone?: string;
+  /** @nullable */
+  campaignId?: string | null;
 }

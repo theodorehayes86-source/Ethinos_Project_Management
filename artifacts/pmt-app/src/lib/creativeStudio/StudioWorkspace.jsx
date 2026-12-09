@@ -9,6 +9,7 @@ import {
 import {
   createStudioApi, TYPES, PLATFORMS, ASSET_KINDS, TIMEZONES, stageLabel, isHttps, localToUtc, utcToLocal,
   dayKey, monthKey, urgency, relativeDay, fmtInstant, fmtStamp, tzShort, clientVisible, STAGES, peekStudioLink, writeStudioLink,
+  campaignFor,
 } from './core.js';
 import { STUDIO_CONFIG_CHANGED } from './access.js';
 import ClientSelect from './ClientSelect.jsx';
@@ -18,6 +19,8 @@ import { isStudioLayout, DEADLINE_TONES, mostUrgentStudioTone } from './calendar
 import { isStudioCard, matchesStudioCard, studioCardCounts } from './summary.js';
 import StudioSummaryCards from './StudioSummaryCards.jsx';
 import StudioReminderLog, { canSeeReminderLog } from './StudioReminderLog.jsx';
+import StudioRepository from './StudioRepository.jsx';
+import CampaignPicker from './CampaignPicker.jsx';
 import {
   inputCls, btnPrimary, btnAccent, btnGhost, StageBadge, UrgencyTag, Field, Sheet, ErrorBanner,
   SkeletonList, EmptyState, ThreadPanel,
@@ -44,6 +47,7 @@ export default function StudioWorkspace({ auth, apiBase, currentUser }) {
   const [planLayout, setPlanLayout] = useState(isStudioLayout(prefs.planLayout) ? prefs.planLayout : 'list');
   const [type, setType] = useState(prefs.type || 'All');
   const [clientF, setClientF] = useState(prefs.clientF || 'all');
+  const [campaignF, setCampaignF] = useState(prefs.campaignF || 'all');
   const [stageF, setStageF] = useState(prefs.stageF || 'all');
   const [ownerF, setOwnerF] = useState(prefs.ownerF || 'all');
   const [deadlineF, setDeadlineF] = useState(prefs.deadlineF || 'all');
@@ -66,7 +70,7 @@ export default function StudioWorkspace({ auth, apiBase, currentUser }) {
     linkRevealed.current = true;
     if (!it) return;
     setMode('team');
-    setType('All'); setStageF('all'); setOwnerF('all'); setDeadlineF('all'); setCardF('all');
+    setType('All'); setCampaignF('all'); setStageF('all'); setOwnerF('all'); setDeadlineF('all'); setCardF('all');
     setClientF(c => (c === 'all' || c === it.clientId ? c : 'all'));
     if (it.archived) setShowArchived(true);
     if (it.plannedAt) { setView('plan'); setMonth(monthKey(it.plannedAt, it.timezone)); } else setView('tracker');
@@ -78,18 +82,44 @@ export default function StudioWorkspace({ auth, apiBase, currentUser }) {
   }, [selectedId, items, initialLink]);
   useEffect(() => () => writeStudioLink(null), []);
   useEffect(() => {
-    sessionStorage.setItem(PREF_KEY, JSON.stringify({ view, month, planLayout, type, clientF, stageF, ownerF, deadlineF, cardF }));
-  }, [view, month, planLayout, type, clientF, stageF, ownerF, deadlineF, cardF]);
+    sessionStorage.setItem(PREF_KEY, JSON.stringify({ view, month, planLayout, type, clientF, campaignF, stageF, ownerF, deadlineF, cardF }));
+  }, [view, month, planLayout, type, clientF, campaignF, stageF, ownerF, deadlineF, cardF]);
 
   const enabledClients = useMemo(() => (boot?.clients || []).filter(c => boot.configs?.[c.id]?.enabled === true), [boot]);
   const editable = useMemo(() => new Set(boot?.capabilities?.editableClientIds || []), [boot]);
+  const visibleCampaigns = useMemo(() => {
+    const scopeClients = clientF === 'all' ? enabledClients : enabledClients.filter(c => c.id === clientF);
+    const out = [];
+    for (const c of scopeClients) {
+      for (const camp of boot?.campaigns?.[c.id] || []) out.push({ ...camp, clientName: c.name });
+    }
+    return out;
+  }, [boot, enabledClients, clientF]);
   useEffect(() => {
     if (boot && clientF !== 'all' && !enabledClients.some(c => c.id === clientF)) {
       setClientF('all');
+      setCampaignF('all');
       setSelectedId(null);
     }
   }, [boot, enabledClients, clientF]);
-  const selectClient = value => { setClientF(value); setSelectedId(null); };
+  useEffect(() => {
+    if (campaignF !== 'all' && campaignF !== 'unassigned' && !visibleCampaigns.some(c => c.id === campaignF)) {
+      setCampaignF('all');
+    }
+  }, [campaignF, visibleCampaigns]);
+  const selectClient = value => { setClientF(value); setCampaignF('all'); setSelectedId(null); };
+  const handleCampaignCreated = useCallback((clientId, campaign) => {
+    setBoot(prev => {
+      if (!prev) return prev;
+      const existing = prev.campaigns?.[clientId] || [];
+      if (existing.some(c => c.id === campaign.id)) return prev;
+      const nextList = [...existing, campaign].sort((a, b) => {
+        if (a.archived !== b.archived) return a.archived ? 1 : -1;
+        return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+      });
+      return { ...prev, campaigns: { ...(prev.campaigns || {}), [clientId]: nextList } };
+    });
+  }, []);
 
   // Keep bootstrap fresh: enablement/revocation must reach a mounted workspace.
   const bootSeq = useRef(0);
@@ -149,6 +179,7 @@ export default function StudioWorkspace({ auth, apiBase, currentUser }) {
 
   const clientName = useCallback((id) => boot?.clients?.find(c => c.id === id)?.name || 'Client', [boot]);
   const ownerName = useCallback((id) => boot?.owners?.find(o => o.id === id)?.name || (id ? 'Unassigned staff' : 'Unassigned'), [boot]);
+  const campaignInfo = useCallback((clientId, campaignId) => campaignFor(boot, clientId, campaignId), [boot]);
 
   // Keep counts independent of the card filter, within the same authorized scope.
   const scoped = useMemo(() => (items || []).filter(i => {
@@ -157,6 +188,8 @@ export default function StudioWorkspace({ auth, apiBase, currentUser }) {
     if (!showArchived && i.archived) return false;
     if (type !== 'All' && i.type !== type) return false;
     if (clientF !== 'all' && i.clientId !== clientF) return false;
+    if (campaignF === 'unassigned' && i.campaignId) return false;
+    if (campaignF !== 'all' && campaignF !== 'unassigned' && i.campaignId !== campaignF) return false;
     if (stageF !== 'all' && i.stage !== stageF) return false;
     if (ownerF !== 'all' && i.ownerId !== ownerF) return false;
     if (deadlineF !== 'all') {
@@ -169,7 +202,7 @@ export default function StudioWorkspace({ auth, apiBase, currentUser }) {
       }
     }
     return true;
-  }), [items, enabledClients, mode, showArchived, type, clientF, stageF, ownerF, deadlineF, now]);
+  }), [items, enabledClients, mode, showArchived, type, clientF, campaignF, stageF, ownerF, deadlineF, now]);
 
   const filtered = useMemo(() => scoped.filter(i => matchesStudioCard(i, cardF, now)), [scoped, cardF, now]);
   const counts = useMemo(() => ({ ...studioCardCounts(scoped, now), overdue: scoped.filter(i => urgency(i, now) === 'overdue').length }), [scoped, now]);
@@ -217,7 +250,7 @@ export default function StudioWorkspace({ auth, apiBase, currentUser }) {
       <div className="flex flex-col @3xl:flex-row @3xl:flex-wrap @3xl:items-center gap-2.5 @3xl:gap-3 @3xl:justify-between mb-4 @3xl:mb-5">
         <div className="flex items-baseline gap-2 min-w-0 flex-wrap">
           <h2 className="text-lg font-black tracking-tight uppercase">Creative Studio</h2>
-          <span className="text-xs text-slate-400">/ {activeView === 'plan' ? 'Content calendar' : activeView === 'log' ? 'Reminder log' : 'Deliverables tracker'}</span>
+          <span className="text-xs text-slate-400">/ {activeView === 'plan' ? 'Content calendar' : activeView === 'repository' ? 'Asset repository' : activeView === 'log' ? 'Reminder log' : 'Deliverables tracker'}</span>
         </div>
         <ClientSelect clients={enabledClients} value={clientF} onChange={selectClient} />
         <div role="tablist" aria-label="Viewing as" className="flex items-center gap-1 p-1 rounded-xl bg-white border border-slate-200 w-full @3xl:w-auto">
@@ -244,20 +277,30 @@ export default function StudioWorkspace({ auth, apiBase, currentUser }) {
 
       <StudioSummaryCards counts={counts} active={cardF} onSelect={key => {
         setCardF(key); setSelectedId(null);
-        if (activeView === 'log') setView('tracker');
+        if (activeView === 'log' || activeView === 'repository') setView('tracker');
       }} />
 
       <div className="grid grid-cols-2 @3xl:flex @3xl:flex-wrap items-center gap-2 mb-4">
         <div className="col-span-2 flex p-1 rounded-xl bg-white border border-slate-200 overflow-x-auto">
-          {[['plan', 'Content plan'], ['tracker', 'Deliverables'], ...(showLog ? [['log', 'Reminder log']] : [])].map(([id, label]) => (
+          {[['plan', 'Content plan'], ['tracker', 'Deliverables'], ['repository', 'Repository'], ...(showLog ? [['log', 'Reminder log']] : [])].map(([id, label]) => (
             <button key={id} data-testid={`button-view-${id}`} onClick={() => setView(id)} className={seg(activeView === id)}>{label}</button>
           ))}
         </div>
+        {activeView !== 'repository' && (<>
         <div className="col-span-2 flex p-1 rounded-xl bg-white border border-slate-200 overflow-x-auto">
           {['All', ...TYPES].map(t => (
             <button key={t} data-testid={`filter-type-${t}`} onClick={() => setType(t)} className={seg(type === t)}>{t === 'All' ? 'All' : `${t}s`}</button>
           ))}
         </div>
+        <select data-testid="select-filter-campaign" value={campaignF} onChange={e => setCampaignF(e.target.value)} className={`${inputCls} @3xl:!w-auto !py-2 min-w-0`} aria-label="Campaign filter">
+          <option value="all">All campaigns</option>
+          <option value="unassigned">Unassigned</option>
+          {visibleCampaigns.map(c => (
+            <option key={c.id} value={c.id}>
+              {clientF === 'all' && enabledClients.length > 1 ? `${c.clientName} · ` : ''}{c.name}{c.archived ? ' (Archived)' : ''}
+            </option>
+          ))}
+        </select>
         <select data-testid="select-filter-stage" value={stageF} onChange={e => setStageF(e.target.value)} className={`${inputCls} @3xl:!w-auto !py-2 min-w-0`} aria-label="Stage filter">
           <option value="all">All stages</option>
           {Object.keys(STAGES).map(s => <option key={s} value={s}>{stageLabel(s)}</option>)}
@@ -283,6 +326,7 @@ export default function StudioWorkspace({ auth, apiBase, currentUser }) {
         {mode === 'team' && canCreate && (
           <button data-testid="button-add-content" onClick={() => setEditing({})} className={`${btnPrimary} justify-center col-span-2 @3xl:col-span-1 @3xl:ml-auto`}><Plus size={14} /> Add content</button>
         )}
+        </>)}
       </div>
 
       {missingLink && (
@@ -291,6 +335,18 @@ export default function StudioWorkspace({ auth, apiBase, currentUser }) {
       {bootError && <div className="mb-3"><ErrorBanner message={`Could not refresh access: ${bootError}`} onRetry={loadBoot} /></div>}
       {loadError && <div className="mb-3"><ErrorBanner message={loadError} onRetry={loadItems} /></div>}
 
+      {activeView === 'repository' ? (
+        <div className="min-w-0 bg-white rounded-2xl border border-slate-200 p-3 @3xl:p-5">
+          <StudioRepository
+            api={api}
+            boot={boot}
+            enabledClients={enabledClients}
+            editable={editable}
+            clientFilter={clientF}
+            onCampaignCreated={handleCampaignCreated}
+          />
+        </div>
+      ) : (
       <div className="@4xl:grid @4xl:grid-cols-[minmax(0,1fr)_380px] gap-4 items-start">
         <div className="min-w-0 bg-white rounded-2xl border border-slate-200 p-2.5 @3xl:p-5">
           {activeView === 'log' ? <StudioReminderLog api={api} boot={boot} clientFilter={clientF} /> : items === null ? <SkeletonList /> : activeView === 'plan' ? (
@@ -326,7 +382,7 @@ export default function StudioWorkspace({ auth, apiBase, currentUser }) {
                       <div key={k} className="@3xl:grid @3xl:grid-cols-[120px_minmax(0,1fr)] gap-3">
                         <DateBadge dayKeyStr={k} item={list[0]} items={list} count={list.length} now={now} />
                         <div className="space-y-2 mt-2 @3xl:mt-0">
-                          {list.map(i => <Row key={i.id} i={i} active={i.id === selectedId} onOpen={() => setSelectedId(i.id)} clientName={clientName(i.clientId)} />)}
+                          {list.map(i => <Row key={i.id} i={i} active={i.id === selectedId} onOpen={() => setSelectedId(i.id)} clientName={clientName(i.clientId)} campaign={campaignInfo(i.clientId, i.campaignId)} />)}
                         </div>
                       </div>
                     ))}
@@ -343,22 +399,24 @@ export default function StudioWorkspace({ auth, apiBase, currentUser }) {
                   <div className="hidden @3xl:grid grid-cols-[2fr_1fr_1fr_1fr_1.3fr] gap-2 px-3 py-2 text-[10px] font-black uppercase tracking-widest text-slate-400 border-b border-slate-200">
                     <span>Deliverable</span><span>Owner</span><span>Production due</span><span>Posting</span><span>Stage</span>
                   </div>
-                  {[...filtered].sort((a, b) => String(a.productionDueDate || '9').localeCompare(String(b.productionDueDate || '9'))).map(i => (
+                  {[...filtered].sort((a, b) => String(a.productionDueDate || '9').localeCompare(String(b.productionDueDate || '9'))).map(i => {
+                    const camp = campaignInfo(i.clientId, i.campaignId);
+                    return (
                     <button key={i.id} data-testid={`row-deliverable-${i.id}`} onClick={() => setSelectedId(i.id)}
                       className={`w-full text-left grid grid-cols-1 @3xl:grid-cols-[2fr_1fr_1fr_1fr_1.3fr] gap-1 @3xl:gap-2 px-3 py-2.5 border-b border-slate-100 last:border-0 hover:bg-indigo-50 transition-colors ${i.id === selectedId ? 'bg-indigo-50' : ''} ${i.archived ? 'opacity-60' : ''}`}>
-                      <span className="min-w-0"><span className="block text-sm font-bold truncate">{i.title}</span><span className="text-[11px] text-slate-500">{clientName(i.clientId)} · {i.type}</span></span>
+                      <span className="min-w-0"><span className="block text-sm font-bold truncate">{i.title}</span><span className="text-[11px] text-slate-500">{clientName(i.clientId)} · {i.type}{camp ? ` · ${camp.name}${camp.archived ? ' (Archived)' : ''}` : ''}</span></span>
                       <span className="text-xs text-slate-600">{mode === 'team' ? ownerName(i.ownerId) : ''}</span>
                       <span className="text-xs text-slate-600">{mode === 'team' ? (i.productionDueDate || 'Not set') : ''}</span>
                       <span className="text-xs text-slate-600">{i.plannedAt ? `${fmtInstant(i.plannedAt, i.timezone)} ${tzShort(i.timezone)}` : 'Unscheduled'}</span>
                       <span className="flex items-center gap-1.5 flex-wrap"><StageBadge stage={i.stage} />{i.scheduled && <CalendarCheck size={13} className="text-emerald-600" aria-label="Scheduled" />}<UrgencyTag u={urgency(i)} /></span>
                     </button>
-                  ))}
+                  ); })}
                 </div>
               )}
               <div>
                 <h3 className="cs-display text-xl mb-2">Without a posting date <span className="text-sm text-slate-400">({unscheduled.length})</span></h3>
                 {unscheduled.length === 0 ? <p className="text-xs text-slate-400">Every deliverable has a planned post time.</p> : (
-                  <div className="space-y-1.5">{unscheduled.map(i => <Row key={i.id} i={i} active={i.id === selectedId} onOpen={() => setSelectedId(i.id)} clientName={clientName(i.clientId)} />)}</div>
+                  <div className="space-y-1.5">{unscheduled.map(i => <Row key={i.id} i={i} active={i.id === selectedId} onOpen={() => setSelectedId(i.id)} clientName={clientName(i.clientId)} campaign={campaignInfo(i.clientId, i.campaignId)} />)}</div>
                 )}
               </div>
             </section>
@@ -368,7 +426,7 @@ export default function StudioWorkspace({ auth, apiBase, currentUser }) {
         {selected ? (
           <div className="fixed inset-0 z-[110] bg-white overflow-y-auto @4xl:static @4xl:z-auto @4xl:bg-transparent @4xl:overflow-visible @4xl:sticky @4xl:top-4">
             <Detail key={selected.id} item={selected} api={api} boot={boot} mode={mode} editable={editable.has(selected.clientId)}
-              clientName={clientName(selected.clientId)} ownerName={ownerName} currentUser={currentUser}
+              clientName={clientName(selected.clientId)} ownerName={ownerName} campaign={campaignInfo(selected.clientId, selected.campaignId)} currentUser={currentUser}
               onClose={() => setSelectedId(null)} onChange={upsert} onEdit={() => setEditing(selected)}
               onDuplicated={(d) => { upsert(d); setSelectedId(d.id); }} onReload={loadItems} />
           </div>
@@ -378,11 +436,13 @@ export default function StudioWorkspace({ auth, apiBase, currentUser }) {
           </div>
         )}
       </div>
+      )}
 
       {editing && (
         <Editor api={api} boot={boot} item={editing.id ? editing : null}
           clients={enabledClients.filter(c => editable.has(c.id))}
           defaultClient={clientF !== 'all' && editable.has(clientF) ? clientF : null}
+          onCampaignCreated={handleCampaignCreated}
           onClose={() => setEditing(null)}
           onSaved={(d) => { upsert(d); setEditing(null); setSelectedId(d.id); }} />
       )}
@@ -426,14 +486,14 @@ function StatusPill({ i }) {
   return <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-amber-200 bg-white text-[10px] font-semibold text-amber-600"><i className="w-1.5 h-1.5 rounded-full bg-amber-500" />WIP / Awaiting</span>;
 }
 
-function Row({ i, active, onOpen, clientName }) {
+function Row({ i, active, onOpen, clientName, campaign }) {
   return (
     <button data-testid={`card-content-${i.id}`} onClick={onOpen}
       className={`w-full text-left grid grid-cols-[auto_minmax(0,1fr)] @3xl:grid-cols-[auto_minmax(0,1fr)_160px_150px] items-center gap-x-3 gap-y-1 rounded-xl border px-3 py-2.5 transition-colors ${rowTone(i)} ${active ? '!bg-indigo-50 border-indigo-200' : 'hover:bg-slate-50'} ${i.archived ? 'opacity-60' : ''}`}>
       <span className={`w-6 h-6 rounded-md text-[10px] font-bold flex items-center justify-center ${typeChip[i.type] || 'bg-slate-100 text-slate-600'}`}>{(i.type || '?')[0]}</span>
       <span className="min-w-0">
         <span className="block text-sm font-semibold truncate">{i.title}</span>
-        <span className="block text-[11px] text-slate-500 truncate">{clientName} · {stageLabel(i.stage)}</span>
+        <span className="block text-[11px] text-slate-500 truncate">{clientName} · {stageLabel(i.stage)}{campaign ? ` · ${campaign.name}${campaign.archived ? ' (Archived)' : ''}` : ''}</span>
       </span>
       <span className="col-start-2 @3xl:col-start-auto min-w-0">
         <span className="block text-xs text-slate-700 truncate">{(i.platforms || []).join(' · ') || 'No platforms'}</span>
@@ -447,7 +507,7 @@ function Row({ i, active, onOpen, clientName }) {
   );
 }
 
-function Detail({ item, api, boot, mode, editable, clientName, ownerName, currentUser, onClose, onChange, onEdit, onDuplicated, onReload }) {
+function Detail({ item, api, boot, mode, editable, clientName, ownerName, campaign, currentUser, onClose, onChange, onEdit, onDuplicated, onReload }) {
   const [tab, setTab] = useState('overview');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -529,6 +589,7 @@ function Detail({ item, api, boot, mode, editable, clientName, ownerName, curren
               <Info label="Platforms" value={(item.platforms || []).join(', ') || 'None'} />
               <Info label="Timezone" value={item.timezone || 'Asia/Kolkata'} />
               {!preview && <Info label="Owner" value={ownerName(item.ownerId)} />}
+              {!preview && <Info label="Campaign" value={campaign ? `${campaign.name}${campaign.archived ? ' (Archived)' : ''}` : 'Unassigned'} />}
               {!preview && <Info label="Production due" value={item.productionDueDate ? `${item.productionDueDate}${item.productionDueTime ? ` at ${item.productionDueTime} (${item.timezone})` : ' (time not set)'}` : 'Not set'} />}
             </dl>
             {!preview && item.brief && <Block label="Internal brief" text={item.brief} />}
@@ -775,11 +836,12 @@ function ActivityList({ api, item, ownerName, boot }) {
   );
 }
 
-function Editor({ api, boot, item, clients, defaultClient, onClose, onSaved }) {
+function Editor({ api, boot, item, clients, defaultClient, onCampaignCreated, onClose, onSaved }) {
   const tz0 = item?.timezone || boot.configs?.[item?.clientId || defaultClient]?.timezone || 'Asia/Kolkata';
   const local = utcToLocal(item?.plannedAt, tz0);
   const [f, setF] = useState({
     clientId: item?.clientId || defaultClient || clients[0]?.id || '',
+    campaignId: item?.campaignId || '',
     title: item?.title || '', type: item?.type || 'Post', ownerId: item?.ownerId || '', brief: item?.brief || '',
     caption: item?.caption || '', platforms: item?.platforms || [], productionDueDate: item?.productionDueDate || '',
     productionDueTime: item?.productionDueTime || '',
@@ -806,6 +868,7 @@ function Editor({ api, boot, item, clients, defaultClient, onClose, onSaved }) {
       title: f.title.trim(), type: f.type, ownerId: f.ownerId, brief: f.brief.trim(), caption: f.caption,
       platforms: f.platforms, productionDueDate: f.productionDueDate || null, productionDueTime: f.productionDueDate && f.productionDueTime ? f.productionDueTime : null,
       plannedAt: f.date ? localToUtc(f.date, f.time, f.timezone) : null, timezone: f.timezone,
+      campaignId: f.campaignId || null,
     };
     setBusy(true); setError('');
     try {
@@ -820,9 +883,20 @@ function Editor({ api, boot, item, clients, defaultClient, onClose, onSaved }) {
       <form id="deliverable-form" onSubmit={save} className="grid @xl:grid-cols-2 gap-3">
         <div className="@xl:col-span-2"><Field label="Title" error={errors.title}><input data-testid="input-title" value={f.title} maxLength={200} onChange={e => set('title', e.target.value)} className={inputCls} /></Field></div>
         <Field label="Studio client" error={errors.clientId}>
-          <select data-testid="select-client" disabled={!!item} value={f.clientId} onChange={e => { set('clientId', e.target.value); set('ownerId', ''); }} className={inputCls}>
+          <select data-testid="select-client" disabled={!!item} value={f.clientId} onChange={e => { set('clientId', e.target.value); set('ownerId', ''); set('campaignId', ''); }} className={inputCls}>
             {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
+        </Field>
+        <Field label="Campaign (optional)" hint="Changing campaign alone does not reset approvals or scheduling.">
+          <CampaignPicker
+            api={api}
+            clientId={f.clientId}
+            campaigns={boot?.campaigns?.[f.clientId] || []}
+            value={f.campaignId}
+            onChange={v => set('campaignId', v)}
+            onCreated={onCampaignCreated}
+            testid="select-deliverable-campaign"
+          />
         </Field>
         <Field label="Type">
           <div className="flex gap-1">{TYPES.map(t => <button type="button" key={t} data-testid={`button-type-${t}`} onClick={() => set('type', t)} className={`flex-1 py-2 rounded-xl text-xs font-bold border ${f.type === t ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'bg-white border-slate-200'}`}>{t}</button>)}</div>

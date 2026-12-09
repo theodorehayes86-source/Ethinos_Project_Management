@@ -2,7 +2,24 @@
 // Contract: docs/creative-studio-api.md. Duplicated in pmt-mobile; keep in sync.
 
 export class StudioApiError extends Error {
-  constructor(message, status) { super(message); this.status = status; }
+  constructor(message, status, code = null) { super(message); this.status = status; this.code = code; }
+}
+
+export const MAX_PDF_BYTES = 20 * 1024 * 1024;
+
+export function formatBytes(bytes) {
+  if (bytes === null || bytes === undefined || !Number.isFinite(Number(bytes))) return 'Unknown';
+  const n = Number(bytes);
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+export function campaignFor(boot, clientId, campaignId) {
+  if (!campaignId) return null;
+  const list = boot?.campaigns?.[clientId] || [];
+  return list.find(c => c.id === campaignId) || null;
 }
 
 export function createStudioApi({ base, getToken }) {
@@ -23,7 +40,7 @@ export function createStudioApi({ base, getToken }) {
       throw new StudioApiError('Connection lost. Check your network and retry.', 0);
     }
     const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new StudioApiError(data?.error || `Request failed (${resp.status})`, resp.status);
+    if (!resp.ok) throw new StudioApiError(data?.error || `Request failed (${resp.status})`, resp.status, data?.code || null);
     return data;
   };
   const item = (c, id) => `/clients/${enc(c)}/deliverables/${enc(id)}`;
@@ -48,6 +65,75 @@ export function createStudioApi({ base, getToken }) {
     messages: (clientId, id, thread) => call(`${item(clientId, id)}/messages/${thread}`),
     send: (clientId, id, thread, body) => call(`${item(clientId, id)}/messages/${thread}`, { method: 'POST', body }),
     activity: (clientId, id) => call(`${item(clientId, id)}/activity`),
+    // Campaigns (staff-only)
+    campaigns: (clientId) => call(`/clients/${enc(clientId)}/campaigns`),
+    createCampaign: (clientId, body) => call(`/clients/${enc(clientId)}/campaigns`, { method: 'POST', body }),
+    updateCampaign: (clientId, campaignId, body) => call(`/clients/${enc(clientId)}/campaigns/${enc(campaignId)}`, { method: 'PATCH', body }),
+    // Repository (staff-only)
+    repository: (clientId, opts = {}) => call(`/clients/${enc(clientId)}/repository${opts.includeTrashed ? '?includeTrashed=1' : ''}`),
+    createRepoLink: (clientId, body) => call(`/clients/${enc(clientId)}/repository/links`, { method: 'POST', body }),
+    uploadRepoPdf: async (clientId, { file, title, description, campaignId, idempotencyKey }, onProgress) => {
+      const token = await getToken();
+      if (!token) throw new StudioApiError('Your session has ended. Sign in again.', 401);
+      const fd = new FormData();
+      fd.append('title', title || '');
+      if (description) fd.append('description', description);
+      if (campaignId) fd.append('campaignId', campaignId);
+      if (idempotencyKey) fd.append('idempotencyKey', idempotencyKey);
+      fd.append('file', file, file.name);
+      return await new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', `${root}/clients/${enc(clientId)}/repository/files`);
+        xhr.withCredentials = true;
+        xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+        xhr.upload.onprogress = (ev) => {
+          if (ev.lengthComputable && typeof onProgress === 'function') {
+            onProgress(Math.min(100, Math.round((ev.loaded / ev.total) * 100)));
+          }
+        };
+        xhr.onerror = () => reject(new StudioApiError('Upload failed due to a network error. You can retry safely.', 0));
+        xhr.onabort = () => reject(new StudioApiError('Upload was cancelled.', 0));
+        xhr.onload = () => {
+          let data = {};
+          try { data = JSON.parse(xhr.responseText || '{}'); } catch { /* ignore */ }
+          if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+          else reject(new StudioApiError(data?.error || `Upload failed (${xhr.status})`, xhr.status, data?.code || null));
+        };
+        xhr.send(fd);
+      });
+    },
+    updateRepoEntry: (clientId, id, body) => call(`/clients/${enc(clientId)}/repository/${enc(id)}`, { method: 'PATCH', body }),
+    removeRepoEntry: (clientId, id, revision) => call(`/clients/${enc(clientId)}/repository/${enc(id)}?revision=${enc(revision)}`, { method: 'DELETE' }),
+    restoreRepoEntry: (clientId, id, revision) => call(`/clients/${enc(clientId)}/repository/${enc(id)}/restore`, { method: 'POST', body: { revision } }),
+    purgeRepoEntry: (clientId, id, revision) => call(`/clients/${enc(clientId)}/repository/${enc(id)}/purge`, { method: 'POST', body: { revision, confirmed: true } }),
+    downloadRepoPdf: async (clientId, id, fallbackName = 'document.pdf') => {
+      const token = await getToken();
+      if (!token) throw new StudioApiError('Your session has ended. Sign in again.', 401);
+      let resp;
+      try {
+        resp = await fetch(`${root}/clients/${enc(clientId)}/repository/${enc(id)}/download`, {
+          method: 'GET',
+          credentials: 'include',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+      } catch {
+        throw new StudioApiError('Connection lost while downloading PDF.', 0);
+      }
+      if (!resp.ok) {
+        const data = await resp.json().catch(() => ({}));
+        throw new StudioApiError(data?.error || `Download failed (${resp.status})`, resp.status, data?.code || null);
+      }
+      const blob = await resp.blob();
+      const cd = resp.headers.get('content-disposition') || '';
+      const match = cd.match(/filename="([^"]+)"/i);
+      const fileName = match?.[1] || fallbackName;
+      return { blob, fileName };
+    },
+    // Storage controls (settings managers / admins)
+    storageOverview: () => call('/storage/overview'),
+    saveStorageSettings: (body) => call('/storage/settings', { method: 'PUT', body }),
+    reconcileStorage: () => call('/storage/reconcile', { method: 'POST' }),
+    storageCleanup: (body) => call('/storage/cleanup', { method: 'POST', body }),
   };
 }
 

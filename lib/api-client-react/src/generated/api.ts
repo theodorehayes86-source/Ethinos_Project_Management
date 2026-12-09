@@ -26,7 +26,11 @@ import type {
   CreateClientPortalTask201,
   CreateClientTaskCollaborationEntry201,
   CreateClientTaskCollaborationSubtask201,
+  CreateCreativeStudioCampaign201,
+  CreateCreativeStudioCampaignBody,
   CreateCreativeStudioDeliverableBody,
+  CreateCreativeStudioRepositoryLink201,
+  CreateCreativeStudioRepositoryLinkBody,
   DeleteClientPortalUser200,
   GetClientPortalMe200,
   GetClientTaskCollaboration200,
@@ -37,18 +41,29 @@ import type {
   ListClientPortalTasks200,
   ListClientPortalUsers200,
   ListCreativeStudioActivity200,
+  ListCreativeStudioCampaigns200,
   ListCreativeStudioDeliverables200,
   ListCreativeStudioDeliveries200,
   ListCreativeStudioMessages200,
+  ListCreativeStudioRepository200,
+  ListCreativeStudioRepositoryParams,
   PortalInvitationInput,
   PortalMembershipInput,
   PortalTaskInput,
   PreviewCreativeStudioEmail200,
   PreviewCreativeStudioEmailBody,
+  PurgeCreativeStudioRepositoryEntry200,
+  PurgeCreativeStudioRepositoryEntryBody,
   PutCreativeStudioConfig200,
   PutCreativeStudioDefaults200,
+  RemoveCreativeStudioRepositoryEntry200,
+  RemoveCreativeStudioRepositoryEntryParams,
   ResendClientPortalInvitation200,
+  RestoreCreativeStudioRepositoryEntry200,
+  RestoreCreativeStudioRepositoryEntryBody,
   RevokeClientPortalInvitation200,
+  RunCreativeStudioStorageCleanup200,
+  RunCreativeStudioStorageCleanupBody,
   SaveCreativeStudioAssetBody,
   SendCreativeStudioMessage200,
   SendCreativeStudioMessageBody,
@@ -56,11 +71,20 @@ import type {
   StudioBootstrap,
   StudioConfig,
   StudioItemResponse,
+  StudioStorageOverview,
+  StudioStorageSettingsInput,
   UpdateClientPortalTask200,
   UpdateClientPortalTaskBody,
   UpdateClientPortalUser200,
   UpdateClientTaskCollaborationSubtask200,
+  UpdateCreativeStudioCampaign200,
+  UpdateCreativeStudioCampaignBody,
   UpdateCreativeStudioDeliverableBody,
+  UpdateCreativeStudioRepositoryEntry200,
+  UpdateCreativeStudioRepositoryEntryBody,
+  UpdateCreativeStudioStorageSettings200,
+  UploadCreativeStudioRepositoryPdf201,
+  UploadCreativeStudioRepositoryPdfBody,
 } from "./api.schemas";
 
 import { customFetch } from "../custom-fetch";
@@ -1437,6 +1461,1518 @@ export const usePreviewCreativeStudioEmail = <
   TContext
 > => {
   return useMutation(getPreviewCreativeStudioEmailMutationOptions(options));
+};
+
+export const getListCreativeStudioCampaignsUrl = (clientId: string) => {
+  return `/api/creative-studio/clients/${clientId}/campaigns`;
+};
+
+export const listCreativeStudioCampaigns = async (
+  clientId: string,
+  options?: RequestInit,
+): Promise<ListCreativeStudioCampaigns200> => {
+  return customFetch<ListCreativeStudioCampaigns200>(
+    getListCreativeStudioCampaignsUrl(clientId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export const getListCreativeStudioCampaignsQueryKey = (clientId: string) => {
+  return [`/api/creative-studio/clients/${clientId}/campaigns`] as const;
+};
+
+export const getListCreativeStudioCampaignsQueryOptions = <
+  TData = Awaited<ReturnType<typeof listCreativeStudioCampaigns>>,
+  TError = ErrorType<unknown>,
+>(
+  clientId: string,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof listCreativeStudioCampaigns>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey =
+    queryOptions?.queryKey ?? getListCreativeStudioCampaignsQueryKey(clientId);
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof listCreativeStudioCampaigns>>
+  > = ({ signal }) =>
+    listCreativeStudioCampaigns(clientId, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: !!clientId,
+    ...queryOptions,
+  } as UseQueryOptions<
+    Awaited<ReturnType<typeof listCreativeStudioCampaigns>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type ListCreativeStudioCampaignsQueryResult = NonNullable<
+  Awaited<ReturnType<typeof listCreativeStudioCampaigns>>
+>;
+export type ListCreativeStudioCampaignsQueryError = ErrorType<unknown>;
+
+export function useListCreativeStudioCampaigns<
+  TData = Awaited<ReturnType<typeof listCreativeStudioCampaigns>>,
+  TError = ErrorType<unknown>,
+>(
+  clientId: string,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof listCreativeStudioCampaigns>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getListCreativeStudioCampaignsQueryOptions(
+    clientId,
+    options,
+  );
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+export const getCreateCreativeStudioCampaignUrl = (clientId: string) => {
+  return `/api/creative-studio/clients/${clientId}/campaigns`;
+};
+
+export const createCreativeStudioCampaign = async (
+  clientId: string,
+  createCreativeStudioCampaignBody: CreateCreativeStudioCampaignBody,
+  options?: RequestInit,
+): Promise<CreateCreativeStudioCampaign201> => {
+  return customFetch<CreateCreativeStudioCampaign201>(
+    getCreateCreativeStudioCampaignUrl(clientId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(createCreativeStudioCampaignBody),
+    },
+  );
+};
+
+export const getCreateCreativeStudioCampaignMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof createCreativeStudioCampaign>>,
+    TError,
+    { clientId: string; data: BodyType<CreateCreativeStudioCampaignBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof createCreativeStudioCampaign>>,
+  TError,
+  { clientId: string; data: BodyType<CreateCreativeStudioCampaignBody> },
+  TContext
+> => {
+  const mutationKey = ["createCreativeStudioCampaign"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof createCreativeStudioCampaign>>,
+    { clientId: string; data: BodyType<CreateCreativeStudioCampaignBody> }
+  > = (props) => {
+    const { clientId, data } = props ?? {};
+
+    return createCreativeStudioCampaign(clientId, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type CreateCreativeStudioCampaignMutationResult = NonNullable<
+  Awaited<ReturnType<typeof createCreativeStudioCampaign>>
+>;
+export type CreateCreativeStudioCampaignMutationBody =
+  BodyType<CreateCreativeStudioCampaignBody>;
+export type CreateCreativeStudioCampaignMutationError = ErrorType<unknown>;
+
+export const useCreateCreativeStudioCampaign = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof createCreativeStudioCampaign>>,
+    TError,
+    { clientId: string; data: BodyType<CreateCreativeStudioCampaignBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof createCreativeStudioCampaign>>,
+  TError,
+  { clientId: string; data: BodyType<CreateCreativeStudioCampaignBody> },
+  TContext
+> => {
+  return useMutation(getCreateCreativeStudioCampaignMutationOptions(options));
+};
+
+export const getUpdateCreativeStudioCampaignUrl = (
+  clientId: string,
+  campaignId: string,
+) => {
+  return `/api/creative-studio/clients/${clientId}/campaigns/${campaignId}`;
+};
+
+export const updateCreativeStudioCampaign = async (
+  clientId: string,
+  campaignId: string,
+  updateCreativeStudioCampaignBody: UpdateCreativeStudioCampaignBody,
+  options?: RequestInit,
+): Promise<UpdateCreativeStudioCampaign200> => {
+  return customFetch<UpdateCreativeStudioCampaign200>(
+    getUpdateCreativeStudioCampaignUrl(clientId, campaignId),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(updateCreativeStudioCampaignBody),
+    },
+  );
+};
+
+export const getUpdateCreativeStudioCampaignMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updateCreativeStudioCampaign>>,
+    TError,
+    {
+      clientId: string;
+      campaignId: string;
+      data: BodyType<UpdateCreativeStudioCampaignBody>;
+    },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof updateCreativeStudioCampaign>>,
+  TError,
+  {
+    clientId: string;
+    campaignId: string;
+    data: BodyType<UpdateCreativeStudioCampaignBody>;
+  },
+  TContext
+> => {
+  const mutationKey = ["updateCreativeStudioCampaign"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof updateCreativeStudioCampaign>>,
+    {
+      clientId: string;
+      campaignId: string;
+      data: BodyType<UpdateCreativeStudioCampaignBody>;
+    }
+  > = (props) => {
+    const { clientId, campaignId, data } = props ?? {};
+
+    return updateCreativeStudioCampaign(
+      clientId,
+      campaignId,
+      data,
+      requestOptions,
+    );
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type UpdateCreativeStudioCampaignMutationResult = NonNullable<
+  Awaited<ReturnType<typeof updateCreativeStudioCampaign>>
+>;
+export type UpdateCreativeStudioCampaignMutationBody =
+  BodyType<UpdateCreativeStudioCampaignBody>;
+export type UpdateCreativeStudioCampaignMutationError = ErrorType<unknown>;
+
+export const useUpdateCreativeStudioCampaign = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updateCreativeStudioCampaign>>,
+    TError,
+    {
+      clientId: string;
+      campaignId: string;
+      data: BodyType<UpdateCreativeStudioCampaignBody>;
+    },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof updateCreativeStudioCampaign>>,
+  TError,
+  {
+    clientId: string;
+    campaignId: string;
+    data: BodyType<UpdateCreativeStudioCampaignBody>;
+  },
+  TContext
+> => {
+  return useMutation(getUpdateCreativeStudioCampaignMutationOptions(options));
+};
+
+export const getListCreativeStudioRepositoryUrl = (
+  clientId: string,
+  params?: ListCreativeStudioRepositoryParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/creative-studio/clients/${clientId}/repository?${stringifiedParams}`
+    : `/api/creative-studio/clients/${clientId}/repository`;
+};
+
+export const listCreativeStudioRepository = async (
+  clientId: string,
+  params?: ListCreativeStudioRepositoryParams,
+  options?: RequestInit,
+): Promise<ListCreativeStudioRepository200> => {
+  return customFetch<ListCreativeStudioRepository200>(
+    getListCreativeStudioRepositoryUrl(clientId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export const getListCreativeStudioRepositoryQueryKey = (
+  clientId: string,
+  params?: ListCreativeStudioRepositoryParams,
+) => {
+  return [
+    `/api/creative-studio/clients/${clientId}/repository`,
+    ...(params ? [params] : []),
+  ] as const;
+};
+
+export const getListCreativeStudioRepositoryQueryOptions = <
+  TData = Awaited<ReturnType<typeof listCreativeStudioRepository>>,
+  TError = ErrorType<unknown>,
+>(
+  clientId: string,
+  params?: ListCreativeStudioRepositoryParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof listCreativeStudioRepository>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey =
+    queryOptions?.queryKey ??
+    getListCreativeStudioRepositoryQueryKey(clientId, params);
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof listCreativeStudioRepository>>
+  > = ({ signal }) =>
+    listCreativeStudioRepository(clientId, params, {
+      signal,
+      ...requestOptions,
+    });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: !!clientId,
+    ...queryOptions,
+  } as UseQueryOptions<
+    Awaited<ReturnType<typeof listCreativeStudioRepository>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type ListCreativeStudioRepositoryQueryResult = NonNullable<
+  Awaited<ReturnType<typeof listCreativeStudioRepository>>
+>;
+export type ListCreativeStudioRepositoryQueryError = ErrorType<unknown>;
+
+export function useListCreativeStudioRepository<
+  TData = Awaited<ReturnType<typeof listCreativeStudioRepository>>,
+  TError = ErrorType<unknown>,
+>(
+  clientId: string,
+  params?: ListCreativeStudioRepositoryParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof listCreativeStudioRepository>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getListCreativeStudioRepositoryQueryOptions(
+    clientId,
+    params,
+    options,
+  );
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+export const getCreateCreativeStudioRepositoryLinkUrl = (clientId: string) => {
+  return `/api/creative-studio/clients/${clientId}/repository/links`;
+};
+
+export const createCreativeStudioRepositoryLink = async (
+  clientId: string,
+  createCreativeStudioRepositoryLinkBody: CreateCreativeStudioRepositoryLinkBody,
+  options?: RequestInit,
+): Promise<CreateCreativeStudioRepositoryLink201> => {
+  return customFetch<CreateCreativeStudioRepositoryLink201>(
+    getCreateCreativeStudioRepositoryLinkUrl(clientId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(createCreativeStudioRepositoryLinkBody),
+    },
+  );
+};
+
+export const getCreateCreativeStudioRepositoryLinkMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof createCreativeStudioRepositoryLink>>,
+    TError,
+    {
+      clientId: string;
+      data: BodyType<CreateCreativeStudioRepositoryLinkBody>;
+    },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof createCreativeStudioRepositoryLink>>,
+  TError,
+  { clientId: string; data: BodyType<CreateCreativeStudioRepositoryLinkBody> },
+  TContext
+> => {
+  const mutationKey = ["createCreativeStudioRepositoryLink"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof createCreativeStudioRepositoryLink>>,
+    { clientId: string; data: BodyType<CreateCreativeStudioRepositoryLinkBody> }
+  > = (props) => {
+    const { clientId, data } = props ?? {};
+
+    return createCreativeStudioRepositoryLink(clientId, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type CreateCreativeStudioRepositoryLinkMutationResult = NonNullable<
+  Awaited<ReturnType<typeof createCreativeStudioRepositoryLink>>
+>;
+export type CreateCreativeStudioRepositoryLinkMutationBody =
+  BodyType<CreateCreativeStudioRepositoryLinkBody>;
+export type CreateCreativeStudioRepositoryLinkMutationError =
+  ErrorType<unknown>;
+
+export const useCreateCreativeStudioRepositoryLink = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof createCreativeStudioRepositoryLink>>,
+    TError,
+    {
+      clientId: string;
+      data: BodyType<CreateCreativeStudioRepositoryLinkBody>;
+    },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof createCreativeStudioRepositoryLink>>,
+  TError,
+  { clientId: string; data: BodyType<CreateCreativeStudioRepositoryLinkBody> },
+  TContext
+> => {
+  return useMutation(
+    getCreateCreativeStudioRepositoryLinkMutationOptions(options),
+  );
+};
+
+export const getUploadCreativeStudioRepositoryPdfUrl = (clientId: string) => {
+  return `/api/creative-studio/clients/${clientId}/repository/files`;
+};
+
+export const uploadCreativeStudioRepositoryPdf = async (
+  clientId: string,
+  uploadCreativeStudioRepositoryPdfBody: UploadCreativeStudioRepositoryPdfBody,
+  options?: RequestInit,
+): Promise<UploadCreativeStudioRepositoryPdf201> => {
+  const formData = new FormData();
+  formData.append(`file`, uploadCreativeStudioRepositoryPdfBody.file);
+  formData.append(`title`, uploadCreativeStudioRepositoryPdfBody.title);
+  if (uploadCreativeStudioRepositoryPdfBody.description !== undefined) {
+    formData.append(
+      `description`,
+      uploadCreativeStudioRepositoryPdfBody.description,
+    );
+  }
+  if (uploadCreativeStudioRepositoryPdfBody.campaignId !== undefined) {
+    formData.append(
+      `campaignId`,
+      uploadCreativeStudioRepositoryPdfBody.campaignId,
+    );
+  }
+  if (uploadCreativeStudioRepositoryPdfBody.idempotencyKey !== undefined) {
+    formData.append(
+      `idempotencyKey`,
+      uploadCreativeStudioRepositoryPdfBody.idempotencyKey,
+    );
+  }
+
+  return customFetch<UploadCreativeStudioRepositoryPdf201>(
+    getUploadCreativeStudioRepositoryPdfUrl(clientId),
+    {
+      ...options,
+      method: "POST",
+      body: formData,
+    },
+  );
+};
+
+export const getUploadCreativeStudioRepositoryPdfMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof uploadCreativeStudioRepositoryPdf>>,
+    TError,
+    { clientId: string; data: BodyType<UploadCreativeStudioRepositoryPdfBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof uploadCreativeStudioRepositoryPdf>>,
+  TError,
+  { clientId: string; data: BodyType<UploadCreativeStudioRepositoryPdfBody> },
+  TContext
+> => {
+  const mutationKey = ["uploadCreativeStudioRepositoryPdf"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof uploadCreativeStudioRepositoryPdf>>,
+    { clientId: string; data: BodyType<UploadCreativeStudioRepositoryPdfBody> }
+  > = (props) => {
+    const { clientId, data } = props ?? {};
+
+    return uploadCreativeStudioRepositoryPdf(clientId, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type UploadCreativeStudioRepositoryPdfMutationResult = NonNullable<
+  Awaited<ReturnType<typeof uploadCreativeStudioRepositoryPdf>>
+>;
+export type UploadCreativeStudioRepositoryPdfMutationBody =
+  BodyType<UploadCreativeStudioRepositoryPdfBody>;
+export type UploadCreativeStudioRepositoryPdfMutationError = ErrorType<unknown>;
+
+export const useUploadCreativeStudioRepositoryPdf = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof uploadCreativeStudioRepositoryPdf>>,
+    TError,
+    { clientId: string; data: BodyType<UploadCreativeStudioRepositoryPdfBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof uploadCreativeStudioRepositoryPdf>>,
+  TError,
+  { clientId: string; data: BodyType<UploadCreativeStudioRepositoryPdfBody> },
+  TContext
+> => {
+  return useMutation(
+    getUploadCreativeStudioRepositoryPdfMutationOptions(options),
+  );
+};
+
+export const getUpdateCreativeStudioRepositoryEntryUrl = (
+  clientId: string,
+  id: string,
+) => {
+  return `/api/creative-studio/clients/${clientId}/repository/${id}`;
+};
+
+export const updateCreativeStudioRepositoryEntry = async (
+  clientId: string,
+  id: string,
+  updateCreativeStudioRepositoryEntryBody: UpdateCreativeStudioRepositoryEntryBody,
+  options?: RequestInit,
+): Promise<UpdateCreativeStudioRepositoryEntry200> => {
+  return customFetch<UpdateCreativeStudioRepositoryEntry200>(
+    getUpdateCreativeStudioRepositoryEntryUrl(clientId, id),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(updateCreativeStudioRepositoryEntryBody),
+    },
+  );
+};
+
+export const getUpdateCreativeStudioRepositoryEntryMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updateCreativeStudioRepositoryEntry>>,
+    TError,
+    {
+      clientId: string;
+      id: string;
+      data: BodyType<UpdateCreativeStudioRepositoryEntryBody>;
+    },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof updateCreativeStudioRepositoryEntry>>,
+  TError,
+  {
+    clientId: string;
+    id: string;
+    data: BodyType<UpdateCreativeStudioRepositoryEntryBody>;
+  },
+  TContext
+> => {
+  const mutationKey = ["updateCreativeStudioRepositoryEntry"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof updateCreativeStudioRepositoryEntry>>,
+    {
+      clientId: string;
+      id: string;
+      data: BodyType<UpdateCreativeStudioRepositoryEntryBody>;
+    }
+  > = (props) => {
+    const { clientId, id, data } = props ?? {};
+
+    return updateCreativeStudioRepositoryEntry(
+      clientId,
+      id,
+      data,
+      requestOptions,
+    );
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type UpdateCreativeStudioRepositoryEntryMutationResult = NonNullable<
+  Awaited<ReturnType<typeof updateCreativeStudioRepositoryEntry>>
+>;
+export type UpdateCreativeStudioRepositoryEntryMutationBody =
+  BodyType<UpdateCreativeStudioRepositoryEntryBody>;
+export type UpdateCreativeStudioRepositoryEntryMutationError =
+  ErrorType<unknown>;
+
+export const useUpdateCreativeStudioRepositoryEntry = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updateCreativeStudioRepositoryEntry>>,
+    TError,
+    {
+      clientId: string;
+      id: string;
+      data: BodyType<UpdateCreativeStudioRepositoryEntryBody>;
+    },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof updateCreativeStudioRepositoryEntry>>,
+  TError,
+  {
+    clientId: string;
+    id: string;
+    data: BodyType<UpdateCreativeStudioRepositoryEntryBody>;
+  },
+  TContext
+> => {
+  return useMutation(
+    getUpdateCreativeStudioRepositoryEntryMutationOptions(options),
+  );
+};
+
+export const getRemoveCreativeStudioRepositoryEntryUrl = (
+  clientId: string,
+  id: string,
+  params?: RemoveCreativeStudioRepositoryEntryParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/creative-studio/clients/${clientId}/repository/${id}?${stringifiedParams}`
+    : `/api/creative-studio/clients/${clientId}/repository/${id}`;
+};
+
+export const removeCreativeStudioRepositoryEntry = async (
+  clientId: string,
+  id: string,
+  params?: RemoveCreativeStudioRepositoryEntryParams,
+  options?: RequestInit,
+): Promise<RemoveCreativeStudioRepositoryEntry200> => {
+  return customFetch<RemoveCreativeStudioRepositoryEntry200>(
+    getRemoveCreativeStudioRepositoryEntryUrl(clientId, id, params),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
+export const getRemoveCreativeStudioRepositoryEntryMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof removeCreativeStudioRepositoryEntry>>,
+    TError,
+    {
+      clientId: string;
+      id: string;
+      params?: RemoveCreativeStudioRepositoryEntryParams;
+    },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof removeCreativeStudioRepositoryEntry>>,
+  TError,
+  {
+    clientId: string;
+    id: string;
+    params?: RemoveCreativeStudioRepositoryEntryParams;
+  },
+  TContext
+> => {
+  const mutationKey = ["removeCreativeStudioRepositoryEntry"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof removeCreativeStudioRepositoryEntry>>,
+    {
+      clientId: string;
+      id: string;
+      params?: RemoveCreativeStudioRepositoryEntryParams;
+    }
+  > = (props) => {
+    const { clientId, id, params } = props ?? {};
+
+    return removeCreativeStudioRepositoryEntry(
+      clientId,
+      id,
+      params,
+      requestOptions,
+    );
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type RemoveCreativeStudioRepositoryEntryMutationResult = NonNullable<
+  Awaited<ReturnType<typeof removeCreativeStudioRepositoryEntry>>
+>;
+
+export type RemoveCreativeStudioRepositoryEntryMutationError =
+  ErrorType<unknown>;
+
+export const useRemoveCreativeStudioRepositoryEntry = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof removeCreativeStudioRepositoryEntry>>,
+    TError,
+    {
+      clientId: string;
+      id: string;
+      params?: RemoveCreativeStudioRepositoryEntryParams;
+    },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof removeCreativeStudioRepositoryEntry>>,
+  TError,
+  {
+    clientId: string;
+    id: string;
+    params?: RemoveCreativeStudioRepositoryEntryParams;
+  },
+  TContext
+> => {
+  return useMutation(
+    getRemoveCreativeStudioRepositoryEntryMutationOptions(options),
+  );
+};
+
+export const getDownloadCreativeStudioRepositoryPdfUrl = (
+  clientId: string,
+  id: string,
+) => {
+  return `/api/creative-studio/clients/${clientId}/repository/${id}/download`;
+};
+
+export const downloadCreativeStudioRepositoryPdf = async (
+  clientId: string,
+  id: string,
+  options?: RequestInit,
+): Promise<Blob> => {
+  return customFetch<Blob>(
+    getDownloadCreativeStudioRepositoryPdfUrl(clientId, id),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export const getDownloadCreativeStudioRepositoryPdfQueryKey = (
+  clientId: string,
+  id: string,
+) => {
+  return [
+    `/api/creative-studio/clients/${clientId}/repository/${id}/download`,
+  ] as const;
+};
+
+export const getDownloadCreativeStudioRepositoryPdfQueryOptions = <
+  TData = Awaited<ReturnType<typeof downloadCreativeStudioRepositoryPdf>>,
+  TError = ErrorType<unknown>,
+>(
+  clientId: string,
+  id: string,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof downloadCreativeStudioRepositoryPdf>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey =
+    queryOptions?.queryKey ??
+    getDownloadCreativeStudioRepositoryPdfQueryKey(clientId, id);
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof downloadCreativeStudioRepositoryPdf>>
+  > = ({ signal }) =>
+    downloadCreativeStudioRepositoryPdf(clientId, id, {
+      signal,
+      ...requestOptions,
+    });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: !!(clientId && id),
+    ...queryOptions,
+  } as UseQueryOptions<
+    Awaited<ReturnType<typeof downloadCreativeStudioRepositoryPdf>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type DownloadCreativeStudioRepositoryPdfQueryResult = NonNullable<
+  Awaited<ReturnType<typeof downloadCreativeStudioRepositoryPdf>>
+>;
+export type DownloadCreativeStudioRepositoryPdfQueryError = ErrorType<unknown>;
+
+export function useDownloadCreativeStudioRepositoryPdf<
+  TData = Awaited<ReturnType<typeof downloadCreativeStudioRepositoryPdf>>,
+  TError = ErrorType<unknown>,
+>(
+  clientId: string,
+  id: string,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof downloadCreativeStudioRepositoryPdf>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getDownloadCreativeStudioRepositoryPdfQueryOptions(
+    clientId,
+    id,
+    options,
+  );
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+export const getRestoreCreativeStudioRepositoryEntryUrl = (
+  clientId: string,
+  id: string,
+) => {
+  return `/api/creative-studio/clients/${clientId}/repository/${id}/restore`;
+};
+
+export const restoreCreativeStudioRepositoryEntry = async (
+  clientId: string,
+  id: string,
+  restoreCreativeStudioRepositoryEntryBody: RestoreCreativeStudioRepositoryEntryBody,
+  options?: RequestInit,
+): Promise<RestoreCreativeStudioRepositoryEntry200> => {
+  return customFetch<RestoreCreativeStudioRepositoryEntry200>(
+    getRestoreCreativeStudioRepositoryEntryUrl(clientId, id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(restoreCreativeStudioRepositoryEntryBody),
+    },
+  );
+};
+
+export const getRestoreCreativeStudioRepositoryEntryMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof restoreCreativeStudioRepositoryEntry>>,
+    TError,
+    {
+      clientId: string;
+      id: string;
+      data: BodyType<RestoreCreativeStudioRepositoryEntryBody>;
+    },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof restoreCreativeStudioRepositoryEntry>>,
+  TError,
+  {
+    clientId: string;
+    id: string;
+    data: BodyType<RestoreCreativeStudioRepositoryEntryBody>;
+  },
+  TContext
+> => {
+  const mutationKey = ["restoreCreativeStudioRepositoryEntry"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof restoreCreativeStudioRepositoryEntry>>,
+    {
+      clientId: string;
+      id: string;
+      data: BodyType<RestoreCreativeStudioRepositoryEntryBody>;
+    }
+  > = (props) => {
+    const { clientId, id, data } = props ?? {};
+
+    return restoreCreativeStudioRepositoryEntry(
+      clientId,
+      id,
+      data,
+      requestOptions,
+    );
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type RestoreCreativeStudioRepositoryEntryMutationResult = NonNullable<
+  Awaited<ReturnType<typeof restoreCreativeStudioRepositoryEntry>>
+>;
+export type RestoreCreativeStudioRepositoryEntryMutationBody =
+  BodyType<RestoreCreativeStudioRepositoryEntryBody>;
+export type RestoreCreativeStudioRepositoryEntryMutationError =
+  ErrorType<unknown>;
+
+export const useRestoreCreativeStudioRepositoryEntry = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof restoreCreativeStudioRepositoryEntry>>,
+    TError,
+    {
+      clientId: string;
+      id: string;
+      data: BodyType<RestoreCreativeStudioRepositoryEntryBody>;
+    },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof restoreCreativeStudioRepositoryEntry>>,
+  TError,
+  {
+    clientId: string;
+    id: string;
+    data: BodyType<RestoreCreativeStudioRepositoryEntryBody>;
+  },
+  TContext
+> => {
+  return useMutation(
+    getRestoreCreativeStudioRepositoryEntryMutationOptions(options),
+  );
+};
+
+export const getPurgeCreativeStudioRepositoryEntryUrl = (
+  clientId: string,
+  id: string,
+) => {
+  return `/api/creative-studio/clients/${clientId}/repository/${id}/purge`;
+};
+
+export const purgeCreativeStudioRepositoryEntry = async (
+  clientId: string,
+  id: string,
+  purgeCreativeStudioRepositoryEntryBody: PurgeCreativeStudioRepositoryEntryBody,
+  options?: RequestInit,
+): Promise<PurgeCreativeStudioRepositoryEntry200> => {
+  return customFetch<PurgeCreativeStudioRepositoryEntry200>(
+    getPurgeCreativeStudioRepositoryEntryUrl(clientId, id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(purgeCreativeStudioRepositoryEntryBody),
+    },
+  );
+};
+
+export const getPurgeCreativeStudioRepositoryEntryMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof purgeCreativeStudioRepositoryEntry>>,
+    TError,
+    {
+      clientId: string;
+      id: string;
+      data: BodyType<PurgeCreativeStudioRepositoryEntryBody>;
+    },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof purgeCreativeStudioRepositoryEntry>>,
+  TError,
+  {
+    clientId: string;
+    id: string;
+    data: BodyType<PurgeCreativeStudioRepositoryEntryBody>;
+  },
+  TContext
+> => {
+  const mutationKey = ["purgeCreativeStudioRepositoryEntry"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof purgeCreativeStudioRepositoryEntry>>,
+    {
+      clientId: string;
+      id: string;
+      data: BodyType<PurgeCreativeStudioRepositoryEntryBody>;
+    }
+  > = (props) => {
+    const { clientId, id, data } = props ?? {};
+
+    return purgeCreativeStudioRepositoryEntry(
+      clientId,
+      id,
+      data,
+      requestOptions,
+    );
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type PurgeCreativeStudioRepositoryEntryMutationResult = NonNullable<
+  Awaited<ReturnType<typeof purgeCreativeStudioRepositoryEntry>>
+>;
+export type PurgeCreativeStudioRepositoryEntryMutationBody =
+  BodyType<PurgeCreativeStudioRepositoryEntryBody>;
+export type PurgeCreativeStudioRepositoryEntryMutationError =
+  ErrorType<unknown>;
+
+export const usePurgeCreativeStudioRepositoryEntry = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof purgeCreativeStudioRepositoryEntry>>,
+    TError,
+    {
+      clientId: string;
+      id: string;
+      data: BodyType<PurgeCreativeStudioRepositoryEntryBody>;
+    },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof purgeCreativeStudioRepositoryEntry>>,
+  TError,
+  {
+    clientId: string;
+    id: string;
+    data: BodyType<PurgeCreativeStudioRepositoryEntryBody>;
+  },
+  TContext
+> => {
+  return useMutation(
+    getPurgeCreativeStudioRepositoryEntryMutationOptions(options),
+  );
+};
+
+export const getGetCreativeStudioStorageOverviewUrl = () => {
+  return `/api/creative-studio/storage/overview`;
+};
+
+export const getCreativeStudioStorageOverview = async (
+  options?: RequestInit,
+): Promise<StudioStorageOverview> => {
+  return customFetch<StudioStorageOverview>(
+    getGetCreativeStudioStorageOverviewUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export const getGetCreativeStudioStorageOverviewQueryKey = () => {
+  return [`/api/creative-studio/storage/overview`] as const;
+};
+
+export const getGetCreativeStudioStorageOverviewQueryOptions = <
+  TData = Awaited<ReturnType<typeof getCreativeStudioStorageOverview>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof getCreativeStudioStorageOverview>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey =
+    queryOptions?.queryKey ?? getGetCreativeStudioStorageOverviewQueryKey();
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof getCreativeStudioStorageOverview>>
+  > = ({ signal }) =>
+    getCreativeStudioStorageOverview({ signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof getCreativeStudioStorageOverview>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type GetCreativeStudioStorageOverviewQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getCreativeStudioStorageOverview>>
+>;
+export type GetCreativeStudioStorageOverviewQueryError = ErrorType<unknown>;
+
+export function useGetCreativeStudioStorageOverview<
+  TData = Awaited<ReturnType<typeof getCreativeStudioStorageOverview>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof getCreativeStudioStorageOverview>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetCreativeStudioStorageOverviewQueryOptions(options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+export const getUpdateCreativeStudioStorageSettingsUrl = () => {
+  return `/api/creative-studio/storage/settings`;
+};
+
+export const updateCreativeStudioStorageSettings = async (
+  studioStorageSettingsInput: StudioStorageSettingsInput,
+  options?: RequestInit,
+): Promise<UpdateCreativeStudioStorageSettings200> => {
+  return customFetch<UpdateCreativeStudioStorageSettings200>(
+    getUpdateCreativeStudioStorageSettingsUrl(),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(studioStorageSettingsInput),
+    },
+  );
+};
+
+export const getUpdateCreativeStudioStorageSettingsMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updateCreativeStudioStorageSettings>>,
+    TError,
+    { data: BodyType<StudioStorageSettingsInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof updateCreativeStudioStorageSettings>>,
+  TError,
+  { data: BodyType<StudioStorageSettingsInput> },
+  TContext
+> => {
+  const mutationKey = ["updateCreativeStudioStorageSettings"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof updateCreativeStudioStorageSettings>>,
+    { data: BodyType<StudioStorageSettingsInput> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return updateCreativeStudioStorageSettings(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type UpdateCreativeStudioStorageSettingsMutationResult = NonNullable<
+  Awaited<ReturnType<typeof updateCreativeStudioStorageSettings>>
+>;
+export type UpdateCreativeStudioStorageSettingsMutationBody =
+  BodyType<StudioStorageSettingsInput>;
+export type UpdateCreativeStudioStorageSettingsMutationError =
+  ErrorType<unknown>;
+
+export const useUpdateCreativeStudioStorageSettings = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updateCreativeStudioStorageSettings>>,
+    TError,
+    { data: BodyType<StudioStorageSettingsInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof updateCreativeStudioStorageSettings>>,
+  TError,
+  { data: BodyType<StudioStorageSettingsInput> },
+  TContext
+> => {
+  return useMutation(
+    getUpdateCreativeStudioStorageSettingsMutationOptions(options),
+  );
+};
+
+export const getReconcileCreativeStudioStorageUrl = () => {
+  return `/api/creative-studio/storage/reconcile`;
+};
+
+export const reconcileCreativeStudioStorage = async (
+  options?: RequestInit,
+): Promise<StudioStorageOverview> => {
+  return customFetch<StudioStorageOverview>(
+    getReconcileCreativeStudioStorageUrl(),
+    {
+      ...options,
+      method: "POST",
+    },
+  );
+};
+
+export const getReconcileCreativeStudioStorageMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof reconcileCreativeStudioStorage>>,
+    TError,
+    void,
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof reconcileCreativeStudioStorage>>,
+  TError,
+  void,
+  TContext
+> => {
+  const mutationKey = ["reconcileCreativeStudioStorage"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof reconcileCreativeStudioStorage>>,
+    void
+  > = () => {
+    return reconcileCreativeStudioStorage(requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type ReconcileCreativeStudioStorageMutationResult = NonNullable<
+  Awaited<ReturnType<typeof reconcileCreativeStudioStorage>>
+>;
+
+export type ReconcileCreativeStudioStorageMutationError = ErrorType<unknown>;
+
+export const useReconcileCreativeStudioStorage = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof reconcileCreativeStudioStorage>>,
+    TError,
+    void,
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof reconcileCreativeStudioStorage>>,
+  TError,
+  void,
+  TContext
+> => {
+  return useMutation(getReconcileCreativeStudioStorageMutationOptions(options));
+};
+
+export const getRunCreativeStudioStorageCleanupUrl = () => {
+  return `/api/creative-studio/storage/cleanup`;
+};
+
+export const runCreativeStudioStorageCleanup = async (
+  runCreativeStudioStorageCleanupBody: RunCreativeStudioStorageCleanupBody,
+  options?: RequestInit,
+): Promise<RunCreativeStudioStorageCleanup200> => {
+  return customFetch<RunCreativeStudioStorageCleanup200>(
+    getRunCreativeStudioStorageCleanupUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(runCreativeStudioStorageCleanupBody),
+    },
+  );
+};
+
+export const getRunCreativeStudioStorageCleanupMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof runCreativeStudioStorageCleanup>>,
+    TError,
+    { data: BodyType<RunCreativeStudioStorageCleanupBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof runCreativeStudioStorageCleanup>>,
+  TError,
+  { data: BodyType<RunCreativeStudioStorageCleanupBody> },
+  TContext
+> => {
+  const mutationKey = ["runCreativeStudioStorageCleanup"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof runCreativeStudioStorageCleanup>>,
+    { data: BodyType<RunCreativeStudioStorageCleanupBody> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return runCreativeStudioStorageCleanup(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type RunCreativeStudioStorageCleanupMutationResult = NonNullable<
+  Awaited<ReturnType<typeof runCreativeStudioStorageCleanup>>
+>;
+export type RunCreativeStudioStorageCleanupMutationBody =
+  BodyType<RunCreativeStudioStorageCleanupBody>;
+export type RunCreativeStudioStorageCleanupMutationError = ErrorType<unknown>;
+
+export const useRunCreativeStudioStorageCleanup = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof runCreativeStudioStorageCleanup>>,
+    TError,
+    { data: BodyType<RunCreativeStudioStorageCleanupBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof runCreativeStudioStorageCleanup>>,
+  TError,
+  { data: BodyType<RunCreativeStudioStorageCleanupBody> },
+  TContext
+> => {
+  return useMutation(
+    getRunCreativeStudioStorageCleanupMutationOptions(options),
+  );
 };
 
 /**

@@ -8,6 +8,7 @@ import { startKekaScheduler } from "./lib/keka-scheduler";
 import { startAttendanceScheduler } from "./lib/attendance-scheduler";
 import { startChatSubscriptionRenewalScheduler } from "./lib/chat-subscription-scheduler";
 import { startStudioEmailScheduler } from "./lib/creative-studio-email";
+import { startStudioStorageScheduler } from "./lib/creative-studio-storage";
 
 /**
  * Start all background schedulers. Each scheduler is wrapped individually so
@@ -16,6 +17,7 @@ import { startStudioEmailScheduler } from "./lib/creative-studio-email";
 function startBackgroundSchedulers(): void {
   const schedulers: Array<{ name: string; start: () => void | Promise<void> }> = [
     { name: "CreativeStudio", start: startStudioEmailScheduler },
+    { name: "CreativeStudioStorage", start: startStudioStorageScheduler },
     { name: "Repeat",                  start: startRepeatScheduler },
     { name: "Reminders",               start: startReminderScheduler },
     { name: "WeeklyDigest",            start: startWeeklyDigestScheduler },

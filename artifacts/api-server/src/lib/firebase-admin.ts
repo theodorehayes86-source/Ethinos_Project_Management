@@ -3,6 +3,16 @@ import { logger } from "./logger";
 
 let db: admin.database.Database | null = null;
 
+export function getStorageBucketName(): string | null {
+  const name = (
+    process.env.CREATIVE_STUDIO_STORAGE_BUCKET ||
+    process.env.FIREBASE_STORAGE_BUCKET ||
+    process.env.VITE_FIREBASE_STORAGE_BUCKET ||
+    ""
+  ).trim();
+  return name || null;
+}
+
 function initFirebaseAdmin(): void {
   if (admin.apps.length > 0) return;
 
@@ -26,9 +36,11 @@ function initFirebaseAdmin(): void {
     throw new Error("FIREBASE_SERVICE_ACCOUNT_JSON is not valid JSON");
   }
 
+  const storageBucket = getStorageBucketName() ?? undefined;
   admin.initializeApp({
     credential: admin.credential.cert(serviceAccount),
     databaseURL,
+    ...(storageBucket ? { storageBucket } : {}),
   });
 
   logger.info("Firebase Admin initialized");
@@ -44,6 +56,11 @@ export function getAdminDatabase(): admin.database.Database {
 export function getAdminAuth(): admin.auth.Auth {
   initFirebaseAdmin();
   return admin.auth();
+}
+
+export function getAdminStorage(): admin.storage.Storage {
+  initFirebaseAdmin();
+  return admin.storage();
 }
 
 export async function readFirebasePath<T = unknown>(path: string): Promise<T> {

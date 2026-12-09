@@ -1,0 +1,104 @@
+// Client-scoped campaign selector with optional inline creation for authorized Studio editors.
+// Duplicated in pmt-mobile; keep in sync.
+import React, { useState } from 'react';
+import { Plus, Check, X } from 'lucide-react';
+import { inputCls, btnPrimary, btnGhost } from './StudioUI.jsx';
+
+export default function CampaignPicker({
+  api,
+  clientId,
+  campaigns = [],
+  value = '',
+  onChange,
+  onCreated,
+  allowCreate = true,
+  disabled = false,
+  unassignedLabel = 'Unassigned (client-wide)',
+  testid = 'select-campaign',
+}) {
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const active = campaigns.filter(c => !c.archived);
+  const currentArchived = value ? campaigns.find(c => c.id === value && c.archived) : null;
+
+  const create = async () => {
+    const trimmed = name.trim();
+    if (!trimmed) { setError('Enter a campaign name.'); return; }
+    if (!clientId) { setError('Choose a client first.'); return; }
+    setBusy(true);
+    setError('');
+    try {
+      const res = await api.createCampaign(clientId, { name: trimmed });
+      if (res?.campaign) {
+        onCreated?.(clientId, res.campaign);
+        onChange?.(res.campaign.id);
+        setName('');
+        setAdding(false);
+      }
+    } catch (e) {
+      setError(e.message || 'Could not create campaign.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-1.5">
+        <select
+          data-testid={testid}
+          disabled={disabled || !clientId}
+          value={value || ''}
+          onChange={e => onChange?.(e.target.value || '')}
+          className={`${inputCls} flex-1 min-w-0`}
+        >
+          <option value="">{unassignedLabel}</option>
+          {currentArchived && (
+            <option value={currentArchived.id}>{currentArchived.name} (Archived)</option>
+          )}
+          {active.map(c => (
+            <option key={c.id} value={c.id}>{c.name}</option>
+          ))}
+        </select>
+        {allowCreate && !disabled && clientId && !adding && (
+          <button
+            type="button"
+            data-testid={`${testid}-new`}
+            onClick={() => { setAdding(true); setError(''); }}
+            className={`${btnGhost} shrink-0 !py-2`}
+            title="Create a new campaign for this client"
+          >
+            <Plus size={12} /> New
+          </button>
+        )}
+      </div>
+      {adding && (
+        <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-2.5 space-y-2" data-testid={`${testid}-inline-create`}>
+          <div className="flex items-center gap-1.5">
+            <input
+              data-testid={`${testid}-new-name`}
+              type="text"
+              maxLength={120}
+              value={name}
+              onChange={e => { setName(e.target.value); setError(''); }}
+              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); create(); } }}
+              placeholder="New campaign name"
+              className={`${inputCls} flex-1 min-w-0 !py-1.5`}
+              autoFocus
+            />
+            <button type="button" data-testid={`${testid}-new-submit`} disabled={busy} onClick={create} className={`${btnPrimary} !py-1.5 !px-2.5 shrink-0`}>
+              <Check size={12} /> {busy ? 'Adding' : 'Add'}
+            </button>
+            <button type="button" onClick={() => { setAdding(false); setName(''); setError(''); }} className={`${btnGhost} !py-1.5 !px-2 shrink-0`} aria-label="Cancel">
+              <X size={12} />
+            </button>
+          </div>
+          {error && <p data-testid={`${testid}-new-error`} className="text-[11px] font-semibold text-red-600">{error}</p>}
+        </div>
+      )}
+    </div>
+  );
+}

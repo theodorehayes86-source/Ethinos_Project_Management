@@ -557,6 +557,7 @@ export const ListCreativeStudioDeliverablesResponse = zod.object({
         productionDueDate: zod.string().nullish(),
         plannedAt: zod.string().nullish(),
         timezone: zod.string().optional(),
+        campaignId: zod.string().nullish(),
       })
       .and(
         zod.object({
@@ -645,6 +646,7 @@ export const CreateCreativeStudioDeliverableBody = zod
     productionDueDate: zod.string().nullish(),
     plannedAt: zod.string().nullish(),
     timezone: zod.string().optional(),
+    campaignId: zod.string().nullish(),
   })
   .and(zod.object({}).passthrough());
 
@@ -694,6 +696,7 @@ export const GetCreativeStudioDeliverableResponse = zod.object({
       productionDueDate: zod.string().nullish(),
       plannedAt: zod.string().nullish(),
       timezone: zod.string().optional(),
+      campaignId: zod.string().nullish(),
     })
     .and(
       zod.object({
@@ -785,6 +788,7 @@ export const UpdateCreativeStudioDeliverableBody = zod
     productionDueDate: zod.string().nullish(),
     plannedAt: zod.string().nullish(),
     timezone: zod.string().optional(),
+    campaignId: zod.string().nullish(),
   })
   .and(
     zod.object({
@@ -824,6 +828,7 @@ export const UpdateCreativeStudioDeliverableResponse = zod.object({
       productionDueDate: zod.string().nullish(),
       plannedAt: zod.string().nullish(),
       timezone: zod.string().optional(),
+      campaignId: zod.string().nullish(),
     })
     .and(
       zod.object({
@@ -940,6 +945,7 @@ export const ActOnCreativeStudioDeliverableResponse = zod.object({
       productionDueDate: zod.string().nullish(),
       plannedAt: zod.string().nullish(),
       timezone: zod.string().optional(),
+      campaignId: zod.string().nullish(),
     })
     .and(
       zod.object({
@@ -1044,6 +1050,7 @@ export const SaveCreativeStudioAssetResponse = zod.object({
       productionDueDate: zod.string().nullish(),
       plannedAt: zod.string().nullish(),
       timezone: zod.string().optional(),
+      campaignId: zod.string().nullish(),
     })
     .and(
       zod.object({
@@ -1287,6 +1294,458 @@ export const PreviewCreativeStudioEmailResponse = zod.object({
   subject: zod.string(),
   body: zod.string(),
   deliveryEnabled: zod.boolean(),
+});
+
+export const listCreativeStudioCampaignsPathClientIdRegExp = new RegExp(
+  "^[A-Za-z0-9_-]{1,128}$",
+);
+
+export const ListCreativeStudioCampaignsParams = zod.object({
+  clientId: zod.coerce
+    .string()
+    .regex(listCreativeStudioCampaignsPathClientIdRegExp),
+});
+
+export const ListCreativeStudioCampaignsResponse = zod.object({
+  campaigns: zod.array(
+    zod.object({
+      id: zod.string(),
+      clientId: zod.string(),
+      name: zod.string(),
+      archived: zod.boolean(),
+      archivedAt: zod.number().nullish(),
+      revision: zod.number(),
+      createdAt: zod.number(),
+      createdBy: zod.string().optional(),
+      updatedAt: zod.number(),
+      updatedBy: zod.string().optional(),
+    }),
+  ),
+});
+
+export const createCreativeStudioCampaignPathClientIdRegExp = new RegExp(
+  "^[A-Za-z0-9_-]{1,128}$",
+);
+
+export const CreateCreativeStudioCampaignParams = zod.object({
+  clientId: zod.coerce
+    .string()
+    .regex(createCreativeStudioCampaignPathClientIdRegExp),
+});
+
+export const createCreativeStudioCampaignBodyNameMax = 120;
+
+export const CreateCreativeStudioCampaignBody = zod.object({
+  name: zod.string().min(1).max(createCreativeStudioCampaignBodyNameMax),
+});
+
+export const updateCreativeStudioCampaignPathClientIdRegExp = new RegExp(
+  "^[A-Za-z0-9_-]{1,128}$",
+);
+export const updateCreativeStudioCampaignPathCampaignIdRegExp = new RegExp(
+  "^[A-Za-z0-9_-]{1,128}$",
+);
+
+export const UpdateCreativeStudioCampaignParams = zod.object({
+  clientId: zod.coerce
+    .string()
+    .regex(updateCreativeStudioCampaignPathClientIdRegExp),
+  campaignId: zod.coerce
+    .string()
+    .regex(updateCreativeStudioCampaignPathCampaignIdRegExp),
+});
+
+export const updateCreativeStudioCampaignBodyNameMax = 120;
+
+export const UpdateCreativeStudioCampaignBody = zod.object({
+  revision: zod.number().min(1),
+  name: zod
+    .string()
+    .min(1)
+    .max(updateCreativeStudioCampaignBodyNameMax)
+    .optional(),
+  archived: zod.boolean().optional(),
+});
+
+export const UpdateCreativeStudioCampaignResponse = zod.object({
+  campaign: zod.object({
+    id: zod.string(),
+    clientId: zod.string(),
+    name: zod.string(),
+    archived: zod.boolean(),
+    archivedAt: zod.number().nullish(),
+    revision: zod.number(),
+    createdAt: zod.number(),
+    createdBy: zod.string().optional(),
+    updatedAt: zod.number(),
+    updatedBy: zod.string().optional(),
+  }),
+});
+
+export const listCreativeStudioRepositoryPathClientIdRegExp = new RegExp(
+  "^[A-Za-z0-9_-]{1,128}$",
+);
+
+export const ListCreativeStudioRepositoryParams = zod.object({
+  clientId: zod.coerce
+    .string()
+    .regex(listCreativeStudioRepositoryPathClientIdRegExp),
+});
+
+export const ListCreativeStudioRepositoryQueryParams = zod.object({
+  includeTrashed: zod.coerce.string().optional(),
+});
+
+export const ListCreativeStudioRepositoryResponse = zod.object({
+  entries: zod.array(
+    zod.object({
+      id: zod.string(),
+      clientId: zod.string(),
+      kind: zod.enum(["link", "pdf"]),
+      title: zod.string(),
+      description: zod.string(),
+      campaignId: zod.string().nullable(),
+      url: zod.string().nullish(),
+      fileName: zod.string().nullish(),
+      mimeType: zod.string().nullish(),
+      sizeBytes: zod.number().nullish(),
+      status: zod.enum(["active", "trashed"]),
+      trashedAt: zod.number().nullish(),
+      scheduledPurgeAt: zod.number().nullish(),
+      retained: zod.boolean(),
+      revision: zod.number(),
+      createdAt: zod.number(),
+      createdBy: zod.string().optional(),
+      updatedAt: zod.number(),
+      updatedBy: zod.string().optional(),
+    }),
+  ),
+});
+
+export const createCreativeStudioRepositoryLinkPathClientIdRegExp = new RegExp(
+  "^[A-Za-z0-9_-]{1,128}$",
+);
+
+export const CreateCreativeStudioRepositoryLinkParams = zod.object({
+  clientId: zod.coerce
+    .string()
+    .regex(createCreativeStudioRepositoryLinkPathClientIdRegExp),
+});
+
+export const createCreativeStudioRepositoryLinkBodyTitleMax = 200;
+
+export const createCreativeStudioRepositoryLinkBodyUrlMax = 2048;
+
+export const createCreativeStudioRepositoryLinkBodyDescriptionMax = 2000;
+
+export const CreateCreativeStudioRepositoryLinkBody = zod.object({
+  title: zod
+    .string()
+    .min(1)
+    .max(createCreativeStudioRepositoryLinkBodyTitleMax),
+  url: zod.string().max(createCreativeStudioRepositoryLinkBodyUrlMax),
+  description: zod
+    .string()
+    .max(createCreativeStudioRepositoryLinkBodyDescriptionMax)
+    .optional(),
+  campaignId: zod.string().nullish(),
+});
+
+export const uploadCreativeStudioRepositoryPdfPathClientIdRegExp = new RegExp(
+  "^[A-Za-z0-9_-]{1,128}$",
+);
+
+export const UploadCreativeStudioRepositoryPdfParams = zod.object({
+  clientId: zod.coerce
+    .string()
+    .regex(uploadCreativeStudioRepositoryPdfPathClientIdRegExp),
+});
+
+export const UploadCreativeStudioRepositoryPdfBody = zod.object({
+  file: zod.instanceof(File),
+  title: zod.string(),
+  description: zod.string().optional(),
+  campaignId: zod.string().optional(),
+  idempotencyKey: zod.string().optional(),
+});
+
+export const updateCreativeStudioRepositoryEntryPathClientIdRegExp = new RegExp(
+  "^[A-Za-z0-9_-]{1,128}$",
+);
+export const updateCreativeStudioRepositoryEntryPathIdRegExp = new RegExp(
+  "^[A-Za-z0-9_-]{1,128}$",
+);
+
+export const UpdateCreativeStudioRepositoryEntryParams = zod.object({
+  clientId: zod.coerce
+    .string()
+    .regex(updateCreativeStudioRepositoryEntryPathClientIdRegExp),
+  id: zod.coerce
+    .string()
+    .regex(updateCreativeStudioRepositoryEntryPathIdRegExp),
+});
+
+export const updateCreativeStudioRepositoryEntryBodyTitleMax = 200;
+
+export const updateCreativeStudioRepositoryEntryBodyDescriptionMax = 2000;
+
+export const updateCreativeStudioRepositoryEntryBodyUrlMax = 2048;
+
+export const UpdateCreativeStudioRepositoryEntryBody = zod.object({
+  revision: zod.number().min(1),
+  title: zod
+    .string()
+    .min(1)
+    .max(updateCreativeStudioRepositoryEntryBodyTitleMax)
+    .optional(),
+  description: zod
+    .string()
+    .max(updateCreativeStudioRepositoryEntryBodyDescriptionMax)
+    .optional(),
+  campaignId: zod.string().nullish(),
+  url: zod
+    .string()
+    .max(updateCreativeStudioRepositoryEntryBodyUrlMax)
+    .optional(),
+  retained: zod.boolean().optional(),
+});
+
+export const UpdateCreativeStudioRepositoryEntryResponse = zod.object({
+  entry: zod.object({
+    id: zod.string(),
+    clientId: zod.string(),
+    kind: zod.enum(["link", "pdf"]),
+    title: zod.string(),
+    description: zod.string(),
+    campaignId: zod.string().nullable(),
+    url: zod.string().nullish(),
+    fileName: zod.string().nullish(),
+    mimeType: zod.string().nullish(),
+    sizeBytes: zod.number().nullish(),
+    status: zod.enum(["active", "trashed"]),
+    trashedAt: zod.number().nullish(),
+    scheduledPurgeAt: zod.number().nullish(),
+    retained: zod.boolean(),
+    revision: zod.number(),
+    createdAt: zod.number(),
+    createdBy: zod.string().optional(),
+    updatedAt: zod.number(),
+    updatedBy: zod.string().optional(),
+  }),
+});
+
+export const removeCreativeStudioRepositoryEntryPathClientIdRegExp = new RegExp(
+  "^[A-Za-z0-9_-]{1,128}$",
+);
+export const removeCreativeStudioRepositoryEntryPathIdRegExp = new RegExp(
+  "^[A-Za-z0-9_-]{1,128}$",
+);
+
+export const RemoveCreativeStudioRepositoryEntryParams = zod.object({
+  clientId: zod.coerce
+    .string()
+    .regex(removeCreativeStudioRepositoryEntryPathClientIdRegExp),
+  id: zod.coerce
+    .string()
+    .regex(removeCreativeStudioRepositoryEntryPathIdRegExp),
+});
+
+export const RemoveCreativeStudioRepositoryEntryQueryParams = zod.object({
+  revision: zod.coerce.number().optional(),
+});
+
+export const RemoveCreativeStudioRepositoryEntryResponse = zod.object({
+  removed: zod.boolean(),
+  trashed: zod.boolean().optional(),
+  entry: zod
+    .object({
+      id: zod.string(),
+      clientId: zod.string(),
+      kind: zod.enum(["link", "pdf"]),
+      title: zod.string(),
+      description: zod.string(),
+      campaignId: zod.string().nullable(),
+      url: zod.string().nullish(),
+      fileName: zod.string().nullish(),
+      mimeType: zod.string().nullish(),
+      sizeBytes: zod.number().nullish(),
+      status: zod.enum(["active", "trashed"]),
+      trashedAt: zod.number().nullish(),
+      scheduledPurgeAt: zod.number().nullish(),
+      retained: zod.boolean(),
+      revision: zod.number(),
+      createdAt: zod.number(),
+      createdBy: zod.string().optional(),
+      updatedAt: zod.number(),
+      updatedBy: zod.string().optional(),
+    })
+    .optional(),
+});
+
+export const downloadCreativeStudioRepositoryPdfPathClientIdRegExp = new RegExp(
+  "^[A-Za-z0-9_-]{1,128}$",
+);
+export const downloadCreativeStudioRepositoryPdfPathIdRegExp = new RegExp(
+  "^[A-Za-z0-9_-]{1,128}$",
+);
+
+export const DownloadCreativeStudioRepositoryPdfParams = zod.object({
+  clientId: zod.coerce
+    .string()
+    .regex(downloadCreativeStudioRepositoryPdfPathClientIdRegExp),
+  id: zod.coerce
+    .string()
+    .regex(downloadCreativeStudioRepositoryPdfPathIdRegExp),
+});
+
+export const restoreCreativeStudioRepositoryEntryPathClientIdRegExp =
+  new RegExp("^[A-Za-z0-9_-]{1,128}$");
+export const restoreCreativeStudioRepositoryEntryPathIdRegExp = new RegExp(
+  "^[A-Za-z0-9_-]{1,128}$",
+);
+
+export const RestoreCreativeStudioRepositoryEntryParams = zod.object({
+  clientId: zod.coerce
+    .string()
+    .regex(restoreCreativeStudioRepositoryEntryPathClientIdRegExp),
+  id: zod.coerce
+    .string()
+    .regex(restoreCreativeStudioRepositoryEntryPathIdRegExp),
+});
+
+export const RestoreCreativeStudioRepositoryEntryBody = zod.object({
+  revision: zod.number().min(1),
+});
+
+export const RestoreCreativeStudioRepositoryEntryResponse = zod.object({
+  entry: zod.object({
+    id: zod.string(),
+    clientId: zod.string(),
+    kind: zod.enum(["link", "pdf"]),
+    title: zod.string(),
+    description: zod.string(),
+    campaignId: zod.string().nullable(),
+    url: zod.string().nullish(),
+    fileName: zod.string().nullish(),
+    mimeType: zod.string().nullish(),
+    sizeBytes: zod.number().nullish(),
+    status: zod.enum(["active", "trashed"]),
+    trashedAt: zod.number().nullish(),
+    scheduledPurgeAt: zod.number().nullish(),
+    retained: zod.boolean(),
+    revision: zod.number(),
+    createdAt: zod.number(),
+    createdBy: zod.string().optional(),
+    updatedAt: zod.number(),
+    updatedBy: zod.string().optional(),
+  }),
+});
+
+export const purgeCreativeStudioRepositoryEntryPathClientIdRegExp = new RegExp(
+  "^[A-Za-z0-9_-]{1,128}$",
+);
+export const purgeCreativeStudioRepositoryEntryPathIdRegExp = new RegExp(
+  "^[A-Za-z0-9_-]{1,128}$",
+);
+
+export const PurgeCreativeStudioRepositoryEntryParams = zod.object({
+  clientId: zod.coerce
+    .string()
+    .regex(purgeCreativeStudioRepositoryEntryPathClientIdRegExp),
+  id: zod.coerce.string().regex(purgeCreativeStudioRepositoryEntryPathIdRegExp),
+});
+
+export const PurgeCreativeStudioRepositoryEntryBody = zod.object({
+  revision: zod.number().min(1),
+  confirmed: zod.boolean(),
+});
+
+export const PurgeCreativeStudioRepositoryEntryResponse = zod.object({
+  purged: zod.boolean(),
+});
+
+export const GetCreativeStudioStorageOverviewResponse = zod.object({
+  health: zod.record(zod.string(), zod.unknown()),
+  settings: zod.object({
+    capacityCapBytes: zod.number(),
+    warnThresholdPct: zod.number(),
+    criticalThresholdPct: zod.number(),
+    autoPurgeEnabled: zod.boolean(),
+    trashRetentionDays: zod.number(),
+    archiveReviewMonths: zod.number(),
+    policyConfirmedAt: zod.number().nullish(),
+    policyConfirmedBy: zod.string().nullish(),
+    updatedAt: zod.number().optional(),
+  }),
+  usage: zod.record(zod.string(), zod.unknown()),
+  warnings: zod.array(zod.record(zod.string(), zod.unknown())),
+  largestFiles: zod.array(zod.record(zod.string(), zod.unknown())),
+  archivedCampaignReview: zod.array(zod.record(zod.string(), zod.unknown())),
+  trashFiles: zod.array(zod.record(zod.string(), zod.unknown())),
+});
+
+export const UpdateCreativeStudioStorageSettingsBody = zod.object({
+  capacityCapBytes: zod.number().optional(),
+  autoPurgeEnabled: zod.boolean().optional(),
+  trashRetentionDays: zod.number().optional(),
+  archiveReviewMonths: zod.number().optional(),
+  confirmAutoPurge: zod.boolean().optional(),
+});
+
+export const UpdateCreativeStudioStorageSettingsResponse = zod.object({
+  settings: zod.object({
+    capacityCapBytes: zod.number(),
+    warnThresholdPct: zod.number(),
+    criticalThresholdPct: zod.number(),
+    autoPurgeEnabled: zod.boolean(),
+    trashRetentionDays: zod.number(),
+    archiveReviewMonths: zod.number(),
+    policyConfirmedAt: zod.number().nullish(),
+    policyConfirmedBy: zod.string().nullish(),
+    updatedAt: zod.number().optional(),
+  }),
+});
+
+export const ReconcileCreativeStudioStorageResponse = zod.object({
+  health: zod.record(zod.string(), zod.unknown()),
+  settings: zod.object({
+    capacityCapBytes: zod.number(),
+    warnThresholdPct: zod.number(),
+    criticalThresholdPct: zod.number(),
+    autoPurgeEnabled: zod.boolean(),
+    trashRetentionDays: zod.number(),
+    archiveReviewMonths: zod.number(),
+    policyConfirmedAt: zod.number().nullish(),
+    policyConfirmedBy: zod.string().nullish(),
+    updatedAt: zod.number().optional(),
+  }),
+  usage: zod.record(zod.string(), zod.unknown()),
+  warnings: zod.array(zod.record(zod.string(), zod.unknown())),
+  largestFiles: zod.array(zod.record(zod.string(), zod.unknown())),
+  archivedCampaignReview: zod.array(zod.record(zod.string(), zod.unknown())),
+  trashFiles: zod.array(zod.record(zod.string(), zod.unknown())),
+});
+
+export const runCreativeStudioStorageCleanupBodyItemsMax = 100;
+
+export const RunCreativeStudioStorageCleanupBody = zod.object({
+  action: zod.enum(["trash", "restore", "purge", "retain", "unretain"]),
+  confirmed: zod.boolean().optional(),
+  items: zod
+    .array(
+      zod.object({
+        clientId: zod.string(),
+        id: zod.string(),
+        revision: zod.number(),
+      }),
+    )
+    .min(1)
+    .max(runCreativeStudioStorageCleanupBodyItemsMax),
+});
+
+export const RunCreativeStudioStorageCleanupResponse = zod.object({
+  succeeded: zod.array(zod.string()),
+  failed: zod.array(zod.record(zod.string(), zod.unknown())),
 });
 
 /**

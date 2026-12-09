@@ -327,6 +327,411 @@ paths:
                     type: string
                   deliveryEnabled:
                     type: boolean
+  /creative-studio/clients/{clientId}/campaigns:
+    parameters:
+      - $ref: "#/components/parameters/StudioClientId"
+    get:
+      operationId: listCreativeStudioCampaigns
+      responses:
+        "200":
+          description: Staff-only client campaigns
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [campaigns]
+                properties:
+                  campaigns:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/StudioCampaign"
+    post:
+      operationId: createCreativeStudioCampaign
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 120
+      responses:
+        "201":
+          description: Campaign created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [campaign]
+                properties:
+                  campaign:
+                    $ref: "#/components/schemas/StudioCampaign"
+  /creative-studio/clients/{clientId}/campaigns/{campaignId}:
+    parameters:
+      - $ref: "#/components/parameters/StudioClientId"
+      - $ref: "#/components/parameters/StudioCampaignId"
+    patch:
+      operationId: updateCreativeStudioCampaign
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision]
+              properties:
+                revision:
+                  type: integer
+                  minimum: 1
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 120
+                archived:
+                  type: boolean
+      responses:
+        "200":
+          description: Campaign updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [campaign]
+                properties:
+                  campaign:
+                    $ref: "#/components/schemas/StudioCampaign"
+  /creative-studio/clients/{clientId}/repository:
+    parameters:
+      - $ref: "#/components/parameters/StudioClientId"
+    get:
+      operationId: listCreativeStudioRepository
+      parameters:
+        - name: includeTrashed
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Staff-only repository entries
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries]
+                properties:
+                  entries:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/StudioRepositoryEntry"
+  /creative-studio/clients/{clientId}/repository/links:
+    parameters:
+      - $ref: "#/components/parameters/StudioClientId"
+    post:
+      operationId: createCreativeStudioRepositoryLink
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [title, url]
+              properties:
+                title:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+                url:
+                  type: string
+                  maxLength: 2048
+                description:
+                  type: string
+                  maxLength: 2000
+                campaignId:
+                  type: [string, "null"]
+      responses:
+        "201":
+          description: Saved HTTPS link entry
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entry]
+                properties:
+                  entry:
+                    $ref: "#/components/schemas/StudioRepositoryEntry"
+  /creative-studio/clients/{clientId}/repository/files:
+    parameters:
+      - $ref: "#/components/parameters/StudioClientId"
+    post:
+      operationId: uploadCreativeStudioRepositoryPdf
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, title]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                title:
+                  type: string
+                description:
+                  type: string
+                campaignId:
+                  type: string
+                idempotencyKey:
+                  type: string
+      responses:
+        "201":
+          description: Uploaded PDF entry
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entry]
+                properties:
+                  entry:
+                    $ref: "#/components/schemas/StudioRepositoryEntry"
+  /creative-studio/clients/{clientId}/repository/{id}:
+    parameters:
+      - $ref: "#/components/parameters/StudioClientId"
+      - $ref: "#/components/parameters/StudioItemId"
+    patch:
+      operationId: updateCreativeStudioRepositoryEntry
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision]
+              properties:
+                revision:
+                  type: integer
+                  minimum: 1
+                title:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+                description:
+                  type: string
+                  maxLength: 2000
+                campaignId:
+                  type: [string, "null"]
+                url:
+                  type: string
+                  maxLength: 2048
+                retained:
+                  type: boolean
+      responses:
+        "200":
+          description: Updated repository entry
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entry]
+                properties:
+                  entry:
+                    $ref: "#/components/schemas/StudioRepositoryEntry"
+    delete:
+      operationId: removeCreativeStudioRepositoryEntry
+      parameters:
+        - name: revision
+          in: query
+          required: false
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Entry removed (links deleted, PDFs moved to recoverable trash)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [removed]
+                properties:
+                  removed:
+                    type: boolean
+                  trashed:
+                    type: boolean
+                  entry:
+                    $ref: "#/components/schemas/StudioRepositoryEntry"
+  /creative-studio/clients/{clientId}/repository/{id}/download:
+    parameters:
+      - $ref: "#/components/parameters/StudioClientId"
+      - $ref: "#/components/parameters/StudioItemId"
+    get:
+      operationId: downloadCreativeStudioRepositoryPdf
+      responses:
+        "200":
+          description: Authenticated private PDF stream
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+  /creative-studio/clients/{clientId}/repository/{id}/restore:
+    parameters:
+      - $ref: "#/components/parameters/StudioClientId"
+      - $ref: "#/components/parameters/StudioItemId"
+    post:
+      operationId: restoreCreativeStudioRepositoryEntry
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision]
+              properties:
+                revision:
+                  type: integer
+                  minimum: 1
+      responses:
+        "200":
+          description: Restored PDF entry from recoverable trash
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entry]
+                properties:
+                  entry:
+                    $ref: "#/components/schemas/StudioRepositoryEntry"
+  /creative-studio/clients/{clientId}/repository/{id}/purge:
+    parameters:
+      - $ref: "#/components/parameters/StudioClientId"
+      - $ref: "#/components/parameters/StudioItemId"
+    post:
+      operationId: purgeCreativeStudioRepositoryEntry
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision, confirmed]
+              properties:
+                revision:
+                  type: integer
+                  minimum: 1
+                confirmed:
+                  type: boolean
+      responses:
+        "200":
+          description: Permanently purged trashed PDF
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [purged]
+                properties:
+                  purged:
+                    type: boolean
+  /creative-studio/storage/overview:
+    get:
+      operationId: getCreativeStudioStorageOverview
+      responses:
+        "200":
+          description: Settings-manager repository storage health, usage, warnings, and review queues
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StudioStorageOverview"
+  /creative-studio/storage/settings:
+    put:
+      operationId: updateCreativeStudioStorageSettings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StudioStorageSettingsInput"
+      responses:
+        "200":
+          description: Updated storage quota and retention settings
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [settings]
+                properties:
+                  settings:
+                    $ref: "#/components/schemas/StudioStorageSettings"
+  /creative-studio/storage/reconcile:
+    post:
+      operationId: reconcileCreativeStudioStorage
+      responses:
+        "200":
+          description: Reconciled usage against actual stored objects
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StudioStorageOverview"
+  /creative-studio/storage/cleanup:
+    post:
+      operationId: runCreativeStudioStorageCleanup
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action, items]
+              properties:
+                action:
+                  type: string
+                  enum: [trash, restore, purge, retain, unretain]
+                confirmed:
+                  type: boolean
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [clientId, id, revision]
+                    properties:
+                      clientId:
+                        type: string
+                      id:
+                        type: string
+                      revision:
+                        type: integer
+      responses:
+        "200":
+          description: Bulk cleanup results
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [succeeded, failed]
+                properties:
+                  succeeded:
+                    type: array
+                    items:
+                      type: string
+                  failed:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
   /client-portal/invitations/inspect:
     post:
       operationId: inspectClientPortalInvitation
@@ -760,6 +1165,13 @@ components:
       schema:
         type: string
         pattern: "^[A-Za-z0-9_-]{1,128}$"
+    StudioCampaignId:
+      name: campaignId
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: "^[A-Za-z0-9_-]{1,128}$"
   responses:
     StudioItem:
       description: Current authorized deliverable; stale mutation revisions return 409
@@ -1030,6 +1442,144 @@ components:
           type: [string, "null"]
         timezone:
           type: string
+        campaignId:
+          type: [string, "null"]
+    StudioCampaign:
+      type: object
+      required: [id, clientId, name, archived, revision, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+        clientId:
+          type: string
+        name:
+          type: string
+        archived:
+          type: boolean
+        archivedAt:
+          type: [number, "null"]
+        revision:
+          type: integer
+        createdAt:
+          type: number
+        createdBy:
+          type: string
+        updatedAt:
+          type: number
+        updatedBy:
+          type: string
+    StudioRepositoryEntry:
+      type: object
+      required: [id, clientId, kind, title, description, campaignId, status, retained, revision, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+        clientId:
+          type: string
+        kind:
+          type: string
+          enum: [link, pdf]
+        title:
+          type: string
+        description:
+          type: string
+        campaignId:
+          type: [string, "null"]
+        url:
+          type: [string, "null"]
+        fileName:
+          type: [string, "null"]
+        mimeType:
+          type: [string, "null"]
+        sizeBytes:
+          type: [number, "null"]
+        status:
+          type: string
+          enum: [active, trashed]
+        trashedAt:
+          type: [number, "null"]
+        scheduledPurgeAt:
+          type: [number, "null"]
+        retained:
+          type: boolean
+        revision:
+          type: integer
+        createdAt:
+          type: number
+        createdBy:
+          type: string
+        updatedAt:
+          type: number
+        updatedBy:
+          type: string
+    StudioStorageSettings:
+      type: object
+      required: [capacityCapBytes, warnThresholdPct, criticalThresholdPct, autoPurgeEnabled, trashRetentionDays, archiveReviewMonths]
+      properties:
+        capacityCapBytes:
+          type: number
+        warnThresholdPct:
+          type: number
+        criticalThresholdPct:
+          type: number
+        autoPurgeEnabled:
+          type: boolean
+        trashRetentionDays:
+          type: integer
+        archiveReviewMonths:
+          type: integer
+        policyConfirmedAt:
+          type: [number, "null"]
+        policyConfirmedBy:
+          type: [string, "null"]
+        updatedAt:
+          type: number
+    StudioStorageSettingsInput:
+      type: object
+      additionalProperties: false
+      properties:
+        capacityCapBytes:
+          type: number
+        autoPurgeEnabled:
+          type: boolean
+        trashRetentionDays:
+          type: integer
+        archiveReviewMonths:
+          type: integer
+        confirmAutoPurge:
+          type: boolean
+    StudioStorageOverview:
+      type: object
+      required: [health, settings, usage, warnings, largestFiles, archivedCampaignReview, trashFiles]
+      properties:
+        health:
+          type: object
+          additionalProperties: true
+        settings:
+          $ref: "#/components/schemas/StudioStorageSettings"
+        usage:
+          type: object
+          additionalProperties: true
+        warnings:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        largestFiles:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        archivedCampaignReview:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        trashFiles:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
     StudioAsset:
       type: object
       required: [id, phase, kind, label, url, revision]
