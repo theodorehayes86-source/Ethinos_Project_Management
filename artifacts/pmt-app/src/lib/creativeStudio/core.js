@@ -180,6 +180,7 @@ export function createStudioApi({ base, getToken }) {
       return result;
     },
     saveDefaults: (body) => call('/defaults', { method: 'PUT', body }),
+    saveTaxonomy: (body) => call('/taxonomy', { method: 'PUT', body }),
     deliveries: (clientId) => call(`/clients/${enc(clientId)}/deliveries`),
     preview: (clientId, opts = {}) => call(`/clients/${enc(clientId)}/preview`, { method: 'POST', body: opts.phase ? { phase: opts.phase } : {} }),
     list: (clientId) => call(`/clients/${enc(clientId)}/deliverables`),

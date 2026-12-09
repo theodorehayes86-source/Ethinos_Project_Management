@@ -32,6 +32,7 @@ export default function StudioReviewPanel({
   busy,
   error,
   onSubmit,
+  taxonomy = null,
   pendingAnnotation = null,
   onAnnotationConsumed = null,
   onDraftPinsChange = null,
@@ -53,7 +54,7 @@ export default function StudioReviewPanel({
   const [localError, setLocalError] = useState('');
   const [submitKey] = useState(() => newKey());
 
-  const categories = useMemo(() => categoriesForDeliverable(item), [item]);
+  const categories = useMemo(() => categoriesForDeliverable(item, taxonomy), [item, taxonomy]);
 
   // Persist draft while navigating between assets.
   useEffect(() => {

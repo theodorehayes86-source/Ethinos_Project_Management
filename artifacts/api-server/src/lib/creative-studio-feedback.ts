@@ -261,3 +261,98 @@ export function formatReviewChatSummary(round: StructuredReviewRound): string {
   }
   return lines.join("\n").slice(0, 4900);
 }
+
+export interface CustomTaxonomyOption {
+  id: string;
+  label: string;
+  requiresInstructions?: boolean;
+  allowReplacementCopy?: boolean;
+}
+
+export interface CustomTaxonomyCategory {
+  id: string;
+  label: string;
+  formats: string[];
+  options: CustomTaxonomyOption[];
+}
+
+export interface FeedbackTaxonomyOverrides {
+  disabledOptionIds: string[];
+  customOptions: Record<string, CustomTaxonomyOption[]>;
+  customCategories: CustomTaxonomyCategory[];
+  updatedAt: number;
+  updatedBy?: string;
+}
+
+const VALID_TAX_FORMATS = new Set(["all", "caption", "video", "carousel"]);
+const TAX_ID_RE = /^[a-zA-Z0-9_-]{2,64}$/;
+
+const cleanTax = (v: unknown, max: number) => String(v || "").replace(/\s+/g, " ").trim().slice(0, max);
+
+export function normalizeTaxonomyOverrides(raw: any, updatedBy?: string): FeedbackTaxonomyOverrides {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const disabledOptionIds: string[] = Array.isArray(src.disabledOptionIds)
+    ? [...new Set<string>(src.disabledOptionIds.map((x: any) => String(x || "").trim()).filter((x: string) => TAX_ID_RE.test(x)))].slice(0, 200)
+    : [];
+
+  const customOptions: Record<string, CustomTaxonomyOption[]> = {};
+  if (src.customOptions && typeof src.customOptions === "object" && !Array.isArray(src.customOptions)) {
+    for (const [catId, list] of Object.entries(src.customOptions)) {
+      if (!TAX_ID_RE.test(catId) || !Array.isArray(list)) continue;
+      const cleaned: CustomTaxonomyOption[] = [];
+      const seen = new Set<string>();
+      for (const opt of list.slice(0, 20)) {
+        const id = String(opt?.id || "").trim();
+        const label = cleanTax(opt?.label, 120);
+        if (!TAX_ID_RE.test(id) || !label || seen.has(id)) continue;
+        seen.add(id);
+        cleaned.push({
+          id,
+          label,
+          ...(opt?.requiresInstructions ? { requiresInstructions: true } : {}),
+          ...(opt?.allowReplacementCopy ? { allowReplacementCopy: true } : {}),
+        });
+      }
+      if (cleaned.length) customOptions[catId] = cleaned;
+    }
+  }
+
+  const customCategories: CustomTaxonomyCategory[] = [];
+  if (Array.isArray(src.customCategories)) {
+    const seenCats = new Set<string>();
+    for (const cat of src.customCategories.slice(0, 10)) {
+      const id = String(cat?.id || "").trim();
+      const label = cleanTax(cat?.label, 80);
+      if (!TAX_ID_RE.test(id) || !label || seenCats.has(id)) continue;
+      seenCats.add(id);
+      const formats = Array.isArray(cat?.formats)
+        ? cat.formats.map((f: any) => String(f || "")).filter((f: string) => VALID_TAX_FORMATS.has(f))
+        : ["all"];
+      const options: CustomTaxonomyOption[] = [];
+      const seenOpts = new Set<string>();
+      for (const opt of (Array.isArray(cat?.options) ? cat.options : []).slice(0, 20)) {
+        const oid = String(opt?.id || "").trim();
+        const olabel = cleanTax(opt?.label, 120);
+        if (!TAX_ID_RE.test(oid) || !olabel || seenOpts.has(oid)) continue;
+        seenOpts.add(oid);
+        options.push({
+          id: oid,
+          label: olabel,
+          ...(opt?.requiresInstructions ? { requiresInstructions: true } : {}),
+          ...(opt?.allowReplacementCopy ? { allowReplacementCopy: true } : {}),
+        });
+      }
+      if (options.length) {
+        customCategories.push({ id, label, formats: formats.length ? formats : ["all"], options });
+      }
+    }
+  }
+
+  return {
+    disabledOptionIds,
+    customOptions,
+    customCategories,
+    updatedAt: Date.now(),
+    ...(updatedBy ? { updatedBy } : {}),
+  };
+}

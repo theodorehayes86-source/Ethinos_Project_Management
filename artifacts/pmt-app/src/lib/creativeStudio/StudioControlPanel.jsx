@@ -1,8 +1,9 @@
 // Control Center -> Creative Studio: enablement, studio settings, email automation,
 // previews; delivery log lives in StudioReminderLog. Server enforces scope. Duplicated in pmt-mobile.
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Settings2, Mail, Eye, Save, Power, Search, Clock, Tag, Plus, Pencil, Archive, ArchiveRestore, HardDrive, Check, X } from 'lucide-react';
+import { Settings2, Mail, Eye, Save, Power, Search, Clock, Tag, Plus, Pencil, Archive, ArchiveRestore, HardDrive, Check, X, ListChecks } from 'lucide-react';
 import { createStudioApi, MAX_HASHTAGS, PLATFORMS, TIMEZONES } from './core.js';
+import { FEEDBACK_CATEGORIES } from './feedbackTaxonomy.js';
 import { PREVIEW_PLATFORMS, specsForPlatform } from './previewSpecs.js';
 import { inputCls, btnPrimary, btnGhost, Field, ErrorBanner, SkeletonList, EmptyState, Sheet } from './StudioUI.jsx';
 import StudioStoragePanel from './StudioStoragePanel.jsx';
@@ -113,11 +114,28 @@ export default function StudioControlPanel({ auth, apiBase }) {
             className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 ${section === 'storage' ? 'bg-indigo-50 text-indigo-700' : 'text-slate-500 hover:text-slate-800'}`}>
             <HardDrive size={13} /> Repository storage &amp; retention
           </button>
+          <button type="button" role="tab" aria-selected={section === 'taxonomy'} data-testid="tab-control-taxonomy" onClick={() => setSection('taxonomy')}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 ${section === 'taxonomy' ? 'bg-indigo-50 text-indigo-700' : 'text-slate-500 hover:text-slate-800'}`}>
+            <ListChecks size={13} /> Review taxonomy
+          </button>
         </div>
       </div>
 
       {section === 'storage' ? (
         <StudioStoragePanel api={api} boot={boot} />
+      ) : section === 'taxonomy' ? (
+        <TaxonomyEditor
+          api={api}
+          boot={boot}
+          manageable={manageable}
+          onSaved={(scope, tax) => setBoot(b => ({
+            ...b,
+            feedbackTaxonomy: {
+              global: scope === 'global' ? tax : (b.feedbackTaxonomy?.global || null),
+              clients: scope === 'global' ? (b.feedbackTaxonomy?.clients || {}) : { ...(b.feedbackTaxonomy?.clients || {}), [scope]: tax },
+            },
+          }))}
+        />
       ) : (<>
       {boot.capabilities.canManageDefaults && <Defaults api={api} initial={boot.defaults || DEFAULT_AUTO} />}
 
@@ -618,5 +636,207 @@ function ClientCampaigns({ api, client, initial = [], onChanged }) {
         </ul>
       )}
     </section>
+  );
+}
+
+function TaxonomyEditor({ api, boot, manageable, onSaved }) {
+  const canGlobal = Boolean(boot?.capabilities?.canManageDefaults);
+  const [scope, setScope] = useState(() => (canGlobal ? 'global' : (manageable[0]?.id || 'global')));
+  const currentTax = scope === 'global'
+    ? (boot?.feedbackTaxonomy?.global || null)
+    : (boot?.feedbackTaxonomy?.clients?.[scope] || null);
+
+  const [disabledIds, setDisabledIds] = useState(() => new Set(currentTax?.disabledOptionIds || []));
+  const [customOptions, setCustomOptions] = useState(() => ({ ...(currentTax?.customOptions || {}) }));
+  const [customCategories, setCustomCategories] = useState(() => ([...(currentTax?.customCategories || [])]));
+  const [draftOpt, setDraftOpt] = useState({});
+  const [newCatLabel, setNewCatLabel] = useState('');
+  const [newCatFirstOpt, setNewCatFirstOpt] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [savedMsg, setSavedMsg] = useState('');
+
+  useEffect(() => {
+    setDisabledIds(new Set(currentTax?.disabledOptionIds || []));
+    setCustomOptions({ ...(currentTax?.customOptions || {}) });
+    setCustomCategories([...(currentTax?.customCategories || [])]);
+    setSavedMsg('');
+    setError('');
+  }, [scope, currentTax]);
+
+  const toggleDisabled = (optId) => {
+    setDisabledIds(prev => {
+      const next = new Set(prev);
+      if (next.has(optId)) next.delete(optId); else next.add(optId);
+      return next;
+    });
+  };
+
+  const addCustomOption = (catId) => {
+    const label = String(draftOpt[catId] || '').trim();
+    if (!label) return;
+    const id = `custom_${catId}_${Date.now().toString(36)}`;
+    setCustomOptions(prev => ({
+      ...prev,
+      [catId]: [...(prev[catId] || []), { id, label }],
+    }));
+    setDraftOpt(prev => ({ ...prev, [catId]: '' }));
+  };
+
+  const removeCustomOption = (catId, optId) => {
+    setCustomOptions(prev => ({
+      ...prev,
+      [catId]: (prev[catId] || []).filter(o => o.id !== optId),
+    }));
+  };
+
+  const addCustomCategory = () => {
+    const label = newCatLabel.trim();
+    const firstOpt = newCatFirstOpt.trim();
+    if (!label || !firstOpt) return;
+    const id = `custom_cat_${Date.now().toString(36)}`;
+    setCustomCategories(prev => [
+      ...prev,
+      { id, label, formats: ['all'], options: [{ id: `${id}_opt1`, label: firstOpt }] },
+    ]);
+    setNewCatLabel('');
+    setNewCatFirstOpt('');
+  };
+
+  const save = async () => {
+    setBusy(true);
+    setError('');
+    setSavedMsg('');
+    try {
+      const payload = {
+        ...(scope !== 'global' ? { clientId: scope } : {}),
+        disabledOptionIds: [...disabledIds],
+        customOptions,
+        customCategories,
+      };
+      const res = await api.saveTaxonomy(payload);
+      onSaved?.(scope, res.taxonomy);
+      setSavedMsg('Review taxonomy saved.');
+    } catch (e) {
+      setError(e.message || 'Could not save taxonomy.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div data-testid="panel-taxonomy-editor" className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="cs-display text-xl">Client review feedback taxonomy</h3>
+          <p className="text-xs text-slate-500 mt-0.5">Enable or hide built-in checklist options and add custom agency or client-specific feedback options.</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <select
+            data-testid="select-taxonomy-scope"
+            value={scope}
+            onChange={e => setScope(e.target.value)}
+            className={`${inputCls} !w-auto !py-1.5 text-xs`}
+          >
+            {canGlobal && <option value="global">Global defaults (all clients)</option>}
+            {manageable.map(c => <option key={c.id} value={c.id}>{c.name} (client override)</option>)}
+          </select>
+          <button type="button" data-testid="button-save-taxonomy" disabled={busy} onClick={save} className={btnPrimary}>
+            <Save size={12} /> {busy ? 'Saving...' : 'Save taxonomy'}
+          </button>
+        </div>
+      </div>
+
+      {error && <ErrorBanner message={error} />}
+      {savedMsg && <p data-testid="status-taxonomy-saved" className="text-xs font-bold text-emerald-700">{savedMsg}</p>}
+
+      <div className="space-y-3">
+        {FEEDBACK_CATEGORIES.map(cat => {
+          const extras = customOptions[cat.id] || [];
+          return (
+            <div key={cat.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+              <p className="text-xs font-bold text-slate-800">{cat.label}</p>
+              <div className="flex flex-wrap gap-1.5">
+                {cat.options.map(opt => {
+                  const off = disabledIds.has(opt.id);
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => toggleDisabled(opt.id)}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${
+                        off ? 'bg-white text-slate-400 border-slate-200 line-through' : 'bg-white text-slate-800 border-indigo-200'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+                {extras.map(opt => (
+                  <span key={opt.id} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                    {opt.label}
+                    <button type="button" onClick={() => removeCustomOption(cat.id, opt.id)} aria-label={`Remove ${opt.label}`} className="hover:text-red-600"><X size={10} /></button>
+                  </span>
+                ))}
+              </div>
+              <div className="flex items-center gap-1.5 pt-1">
+                <input
+                  type="text"
+                  value={draftOpt[cat.id] || ''}
+                  onChange={e => setDraftOpt(prev => ({ ...prev, [cat.id]: e.target.value }))}
+                  onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addCustomOption(cat.id); } }}
+                  placeholder={`Add custom option to ${cat.label}...`}
+                  className="flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-800 outline-none focus:border-indigo-500"
+                />
+                <button type="button" onClick={() => addCustomOption(cat.id)} className={btnGhost}>
+                  <Plus size={12} /> Add
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Custom categories */}
+      <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-3.5 space-y-2.5">
+        <p className="text-xs font-bold text-indigo-900">Custom feedback categories ({customCategories.length})</p>
+        {customCategories.length > 0 && (
+          <ul className="space-y-1.5">
+            {customCategories.map(cat => (
+              <li key={cat.id} className="flex items-center justify-between gap-2 rounded-lg bg-white border border-slate-200 px-3 py-2 text-xs">
+                <div>
+                  <span className="font-bold text-slate-900">{cat.label}</span>
+                  <span className="text-slate-500 ml-2">{cat.options.map(o => o.label).join(', ')}</span>
+                </div>
+                <button type="button" onClick={() => setCustomCategories(prev => prev.filter(c => c.id !== cat.id))} className="text-red-600 hover:underline text-[11px] font-semibold">
+                  Remove
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="grid sm:grid-cols-[1fr_1fr_auto] gap-2">
+          <input
+            type="text"
+            data-testid="input-custom-cat-label"
+            value={newCatLabel}
+            onChange={e => setNewCatLabel(e.target.value)}
+            placeholder="New category name (e.g. Legal / Pharma)"
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+          />
+          <input
+            type="text"
+            data-testid="input-custom-cat-option"
+            value={newCatFirstOpt}
+            onChange={e => setNewCatFirstOpt(e.target.value)}
+            placeholder="First option (e.g. Add medical disclaimer)"
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+          />
+          <button type="button" data-testid="button-add-custom-cat" onClick={addCustomCategory} className={btnPrimary}>
+            <Plus size={12} /> Add category
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }

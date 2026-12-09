@@ -11,6 +11,7 @@ import {
 import { deliveryEnabled, queueStudioEmail, renderStudioEmail, studioDeliveries } from "../lib/creative-studio-email";
 import {
   normalizeStructuredReview,
+  normalizeTaxonomyOverrides,
   RESOLUTION_STATUSES,
   REVIEW_ACTIONS,
   type ResolutionStatus,
@@ -194,7 +195,14 @@ router.get("/bootstrap", route(async (req, res) => {
   const campaigns: Record<string, RecordData[]> | undefined = c.external ? undefined : Object.fromEntries(
     await Promise.all(clients.map(async client => [client.id, sortCampaigns(values(await read(`creativeStudio/campaigns/${client.id}`)))]))
   );
-  res.json({ clients, configs, owners, staffCandidates, approvers, defaults, ...(campaigns !== undefined ? { campaigns } : {}), capabilities: { isClient: c.external, canAccessStudio: !c.external && hasStudioDepartmentAccess(c.user), canManageSettings: manageableClientIds.length > 0, canManageDefaults: !c.external && ["Admin", "Super Admin"].includes(c.user.role), canEdit: editableClientIds.length > 0, manageableClientIds, editableClientIds } });
+  const rawTax = await read("creativeStudio/feedbackTaxonomy");
+  const feedbackTaxonomy = {
+    global: rawTax?.global || null,
+    clients: Object.fromEntries(
+      clients.filter(cl => rawTax?.clients?.[cl.id]).map(cl => [cl.id, rawTax.clients[cl.id]])
+    ),
+  };
+  res.json({ clients, configs, owners, staffCandidates, approvers, defaults, feedbackTaxonomy, ...(campaigns !== undefined ? { campaigns } : {}), capabilities: { isClient: c.external, canAccessStudio: !c.external && hasStudioDepartmentAccess(c.user), canManageSettings: manageableClientIds.length > 0, canManageDefaults: !c.external && ["Admin", "Super Admin"].includes(c.user.role), canEdit: editableClientIds.length > 0, manageableClientIds, editableClientIds } });
 }));
 router.put("/defaults", route(async (req, res) => {
   staff(req);
@@ -202,6 +210,24 @@ router.put("/defaults", route(async (req, res) => {
   const defaults = automation(req.body);
   await db().ref("creativeStudio/defaults").set(defaults);
   res.json({ defaults: automationSettings(defaults) });
+}));
+router.put("/taxonomy", route(async (req, res) => {
+  staff(req);
+  const c = ctx(req);
+  const clientId = req.body?.clientId ? String(req.body.clientId).trim() : null;
+  if (clientId) {
+    if (!safeKey(clientId)) fail(400, "Invalid client.");
+    const client = c.clients.find(cl => cl.id === clientId);
+    if (!client) fail(404, "Client not found.");
+    const p = permissions(c.user, client!, c.configs[clientId] ?? {});
+    if (!p.manager) fail(403, "Client manager or administrator required.");
+  } else if (!["Admin", "Super Admin"].includes(c.user.role)) {
+    fail(403, "Administrator required to update global taxonomy.");
+  }
+  const normalized = normalizeTaxonomyOverrides(req.body, c.uid);
+  const path = clientId ? `creativeStudio/feedbackTaxonomy/clients/${clientId}` : "creativeStudio/feedbackTaxonomy/global";
+  await db().ref(path).set(normalized);
+  res.json({ scope: clientId || "global", taxonomy: normalized });
 }));
 router.put("/clients/:clientId/config", route(async (req, res) => {
   const { clientId, client, config: previous } = await scope(req, true);

@@ -2,7 +2,7 @@
 // Server projects external data. Duplicated in pmt-mobile; keep in sync.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, CalendarDays, LayoutList, ExternalLink, CheckCircle2, MessageSquare, Palette, RefreshCw, Minimize2, Maximize2, Eye, EyeOff, AlertCircle, X } from 'lucide-react';
-import { createStudioApi, peekStudioLink, writeStudioLink, isHttps, fmtInstant, tzShort, relativeDay, ASSET_KINDS, fmtStamp, utcToLocal, monthKey, formatBytes } from './core.js';
+import { createStudioApi, peekStudioLink, writeStudioLink, isHttps, fmtInstant, tzShort, relativeDay, ASSET_KINDS, fmtStamp, utcToLocal, monthKey, formatBytes, newKey } from './core.js';
 import StudioCalendar from './StudioCalendar.jsx';
 import StudioCreativePreview from './StudioCreativePreview.jsx';
 import StudioReviewPanel from './StudioReviewPanel.jsx';
@@ -38,10 +38,15 @@ export default function PortalStudio({ auth, apiBase, onRevoked, api: injectedAp
   const api = injectedApi || realApi;
   const [items, setItems] = useState(null);
   const [clients, setClients] = useState([]);
+  const [feedbackTaxonomy, setFeedbackTaxonomy] = useState(null);
   const [error, setError] = useState('');
   const [openId, setOpenIdRaw] = useState(() => peekStudioLink()?.item || null);
   const [previewMinimised, setPreviewMinimised] = useState(false);
   const [actionFilter, setActionFilter] = useState('all'); // 'all' | 'action'
+  const [bulkIds, setBulkIds] = useState(() => new Set());
+  const [bulkNote, setBulkNote] = useState('');
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkStatus, setBulkStatus] = useState('');
   const setOpenId = useCallback((id) => {
     setOpenIdRaw(id);
     if (id) setPreviewMinimised(false);
@@ -64,7 +69,7 @@ export default function PortalStudio({ auth, apiBase, onRevoked, api: injectedAp
       const cl = b.clients || [];
       const lists = await Promise.all(cl.map(c => api.list(c.id).then(d => d.deliverables || [])));
       if (s !== seq.current) return;
-      setClients(cl); setItems(lists.flat()); setError('');
+      setClients(cl); setFeedbackTaxonomy(b.feedbackTaxonomy || null); setItems(lists.flat()); setError('');
     } catch (e) {
       if (s !== seq.current) return;
       setItems(null); setError(e.message);
@@ -90,6 +95,61 @@ export default function PortalStudio({ auth, apiBase, onRevoked, api: injectedAp
   const rest = items.filter(i => !mine(i));
   const showSplitDetail = Boolean(open && !previewMinimised);
   const openPhase = open ? phaseFor(open) : null;
+  const taxonomyFor = (clientId) => feedbackTaxonomy
+    ? { global: feedbackTaxonomy.global || null, client: feedbackTaxonomy.clients?.[clientId] || null }
+    : null;
+
+  const selectedPending = waiting.filter(w => bulkIds.has(w.id));
+  const toggleBulkId = (id) => setBulkIds(prev => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+  const handleBulkApprove = async () => {
+    if (readOnly || !selectedPending.length || bulkBusy) return;
+    setBulkBusy(true);
+    setBulkStatus('');
+    let okCount = 0;
+    let failCount = 0;
+    const updatedMap = new Map();
+    for (const target of selectedPending) {
+      const ph = phaseFor(target);
+      if (!ph) continue;
+      try {
+        const res = await api.action(target.clientId, target.id, {
+          revision: target.revision,
+          action: 'decide',
+          phase: ph,
+          decision: 'approved',
+          idempotencyKey: newKey(),
+          ...(bulkNote.trim() ? { feedback: bulkNote.trim() } : {}),
+          structuredReview: {
+            reviewAction: 'approved',
+            requiresReReview: false,
+            comment: bulkNote.trim(),
+            items: [],
+            elementsToRetain: [],
+          },
+        });
+        if (res?.deliverable) updatedMap.set(res.deliverable.id, res.deliverable);
+        okCount += 1;
+      } catch {
+        failCount += 1;
+      }
+    }
+    if (updatedMap.size > 0) {
+      setItems(prev => (prev || []).map(i => updatedMap.get(i.id) || i));
+    }
+    setBulkIds(new Set());
+    setBulkNote('');
+    setBulkBusy(false);
+    setBulkStatus(
+      failCount > 0
+        ? `Approved ${okCount} item${okCount === 1 ? '' : 's'}. ${failCount} could not be approved (please refresh and review individually).`
+        : `Bulk approved ${okCount} deliverable${okCount === 1 ? '' : 's'}.`
+    );
+    if (failCount > 0) load();
+  };
 
   return (
     <div className="cs-root space-y-4 text-left text-slate-900">
@@ -159,18 +219,69 @@ export default function PortalStudio({ auth, apiBase, onRevoked, api: injectedAp
         <div className={showSplitDetail ? '@4xl:grid @4xl:grid-cols-[minmax(320px,40%)_minmax(0,60%)] gap-4 items-start' : ''}>
           <div className={showSplitDetail ? 'hidden @4xl:block space-y-5' : 'space-y-5'}>
             <section>
-              <div className="flex items-center gap-2 mb-2">
-                <h3 className="cs-display text-xl">{readOnly ? 'Waiting on a client decision' : 'Waiting on your decision'} <span className="text-sm text-slate-400">({waiting.length})</span></h3>
-                {waiting.length > 0 && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 border border-amber-200 text-[10px] font-bold uppercase tracking-wide text-amber-800">
-                    <AlertCircle size={10} /> Action needed
-                  </span>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <div className="flex items-center gap-2">
+                  <h3 className="cs-display text-xl">{readOnly ? 'Waiting on a client decision' : 'Waiting on your decision'} <span className="text-sm text-slate-400">({waiting.length})</span></h3>
+                  {waiting.length > 0 && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 border border-amber-200 text-[10px] font-bold uppercase tracking-wide text-amber-800">
+                      <AlertCircle size={10} /> Action needed
+                    </span>
+                  )}
+                </div>
+                {!readOnly && waiting.length > 1 && (
+                  <div className="flex items-center gap-2 text-xs">
+                    <button
+                      type="button"
+                      data-testid="button-portal-select-all-pending"
+                      onClick={() => setBulkIds(selectedPending.length === waiting.length ? new Set() : new Set(waiting.map(w => w.id)))}
+                      className="text-indigo-600 font-semibold hover:underline"
+                    >
+                      {selectedPending.length === waiting.length ? 'Clear selection' : `Select all (${waiting.length})`}
+                    </button>
+                  </div>
                 )}
               </div>
+              {bulkStatus && (
+                <p data-testid="status-portal-bulk-approve" className="mb-2 text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
+                  {bulkStatus}
+                </p>
+              )}
+              {!readOnly && selectedPending.length > 0 && (
+                <div data-testid="bar-portal-bulk-approve" className="mb-2.5 rounded-2xl border border-emerald-200 bg-emerald-50 p-3 flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-bold text-emerald-900">{selectedPending.length} selected for approval</span>
+                  <input
+                    type="text"
+                    data-testid="input-portal-bulk-note"
+                    value={bulkNote}
+                    onChange={e => setBulkNote(e.target.value)}
+                    placeholder="Optional note for all selected..."
+                    className="flex-1 min-w-[160px] rounded-lg border border-emerald-200 bg-white px-2.5 py-1 text-xs text-slate-800 outline-none focus:border-emerald-500"
+                  />
+                  <button
+                    type="button"
+                    data-testid="button-portal-bulk-approve"
+                    disabled={bulkBusy}
+                    onClick={handleBulkApprove}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 disabled:opacity-50"
+                  >
+                    <CheckCircle2 size={13} /> {bulkBusy ? 'Approving...' : `Approve ${selectedPending.length}`}
+                  </button>
+                </div>
+              )}
               {waiting.length === 0 ? (
                 <p className="text-xs text-slate-400">{readOnly ? 'No client approvals pending.' : 'No approvals assigned to you right now.'}</p>
               ) : (
-                <List list={waiting} name={name} phaseFor={phaseFor} selectedId={openId} onOpen={setOpenId} accent compact={showSplitDetail} />
+                <List
+                  list={waiting}
+                  name={name}
+                  phaseFor={phaseFor}
+                  selectedId={openId}
+                  onOpen={setOpenId}
+                  accent
+                  compact={showSplitDetail}
+                  bulkIds={!readOnly && waiting.length > 1 ? bulkIds : null}
+                  onToggleBulk={!readOnly && waiting.length > 1 ? toggleBulkId : null}
+                />
               )}
             </section>
             {actionFilter === 'all' && (
@@ -211,6 +322,7 @@ export default function PortalStudio({ auth, apiBase, onRevoked, api: injectedAp
                 uid={uid}
                 readOnly={readOnly}
                 clientName={name(open.clientId)}
+                taxonomy={taxonomyFor(open.clientId)}
                 onBack={() => { setOpenId(null); setPreviewMinimised(false); }}
                 onMinimise={() => setPreviewMinimised(true)}
                 onChange={(d) => setItems(l => l.map(i => (i.id === d.id ? d : i)))}
@@ -224,12 +336,13 @@ export default function PortalStudio({ auth, apiBase, onRevoked, api: injectedAp
   );
 }
 
-function List({ list, name, phaseFor, selectedId, onOpen, accent, compact = false }) {
+function List({ list, name, phaseFor, selectedId, onOpen, accent, compact = false, bulkIds = null, onToggleBulk = null }) {
   return (
     <div className={`grid gap-2 ${compact ? 'grid-cols-1' : '@xl:grid-cols-2'}`}>
       {list.map(i => {
         const pending = phaseFor?.(i);
         const isSelected = selectedId === i.id;
+        const checked = bulkIds?.has(i.id) || false;
         return (
           <div
             key={i.id}
@@ -247,7 +360,20 @@ function List({ list, name, phaseFor, selectedId, onOpen, accent, compact = fals
             }`}
           >
             <div className="flex items-center justify-between gap-2">
-              <p className="text-[10px] font-black uppercase tracking-wider text-slate-400 truncate">{name(i.clientId)} · {i.type}</p>
+              <div className="flex items-center gap-2 min-w-0">
+                {onToggleBulk && pending && (
+                  <input
+                    type="checkbox"
+                    data-testid={`checkbox-bulk-approve-${i.id}`}
+                    aria-label={`Select ${i.title} for bulk approval`}
+                    checked={checked}
+                    onClick={e => e.stopPropagation()}
+                    onChange={() => onToggleBulk(i.id)}
+                    className="rounded border-slate-300 text-emerald-600 shrink-0"
+                  />
+                )}
+                <p className="text-[10px] font-black uppercase tracking-wider text-slate-400 truncate">{name(i.clientId)} · {i.type}</p>
+              </div>
               {pending ? (
                 <span data-testid={`badge-action-needed-${i.id}`} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 border border-amber-200 text-[10px] font-bold text-amber-800 whitespace-nowrap shrink-0">
                   <AlertCircle size={10} /> Action needed · {pending === 'reference' ? 'Ref' : 'Final'}
@@ -276,7 +402,7 @@ function PreviewNotice() {
   return <p data-testid="notice-client-preview" role="note" className="text-[11px] font-semibold text-indigo-700 bg-indigo-50 border border-indigo-100 rounded-xl px-3 py-2">Staff preview. Read-only: this is what the client sees. Decisions and replies can only be made by the assigned client approver.</p>;
 }
 
-function PortalDetail({ item, api, uid, readOnly, clientName, onBack, onMinimise, onChange, onReload }) {
+function PortalDetail({ item, api, uid, readOnly, clientName, taxonomy = null, onBack, onMinimise, onChange, onReload }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
@@ -505,6 +631,7 @@ function PortalDetail({ item, api, uid, readOnly, clientName, onBack, onMinimise
             busy={busy}
             error={error}
             onSubmit={submitReview}
+            taxonomy={taxonomy}
             pendingAnnotation={pendingAnnotation}
             onAnnotationConsumed={() => setPendingAnnotation(null)}
             onDraftPinsChange={setDraftPins}

@@ -310,19 +310,64 @@ export function guidedFollowUpFor(option) {
   return option?.followUpKey ? GUIDED_FOLLOW_UPS[option.followUpKey] || null : null;
 }
 
+/** Merge global and per-client admin taxonomy overrides onto the built-in FEEDBACK_CATEGORIES. */
+export function mergeTaxonomyCategories(globalOverrides = null, clientOverrides = null) {
+  const disabled = new Set([
+    ...(Array.isArray(globalOverrides?.disabledOptionIds) ? globalOverrides.disabledOptionIds : []),
+    ...(Array.isArray(clientOverrides?.disabledOptionIds) ? clientOverrides.disabledOptionIds : []),
+  ]);
+  const merged = FEEDBACK_CATEGORIES.map(cat => {
+    const extras = [
+      ...(Array.isArray(globalOverrides?.customOptions?.[cat.id]) ? globalOverrides.customOptions[cat.id] : []),
+      ...(Array.isArray(clientOverrides?.customOptions?.[cat.id]) ? clientOverrides.customOptions[cat.id] : []),
+    ];
+    const seen = new Set();
+    const options = [...cat.options, ...extras].filter(opt => {
+      if (!opt?.id || disabled.has(opt.id) || seen.has(opt.id)) return false;
+      seen.add(opt.id);
+      return true;
+    });
+    return { ...cat, options };
+  }).filter(cat => cat.options.length > 0);
+
+  const customCats = [
+    ...(Array.isArray(globalOverrides?.customCategories) ? globalOverrides.customCategories : []),
+    ...(Array.isArray(clientOverrides?.customCategories) ? clientOverrides.customCategories : []),
+  ];
+  const seenCatIds = new Set(merged.map(c => c.id));
+  for (const cat of customCats) {
+    if (!cat?.id || seenCatIds.has(cat.id) || !Array.isArray(cat.options) || !cat.options.length) continue;
+    const opts = cat.options.filter(o => o?.id && !disabled.has(o.id));
+    if (!opts.length) continue;
+    seenCatIds.add(cat.id);
+    merged.push({
+      id: cat.id,
+      label: cat.label || cat.id,
+      formats: Array.isArray(cat.formats) && cat.formats.length ? cat.formats : ['all'],
+      options: opts,
+      isCustom: true,
+    });
+  }
+  return merged;
+}
+
 /** Return dynamically ordered & filtered feedback categories for a deliverable format. */
-export function categoriesForDeliverable(item) {
+export function categoriesForDeliverable(item, taxonomyOverrides = null) {
+  const baseCategories = taxonomyOverrides
+    ? mergeTaxonomyCategories(taxonomyOverrides.global || taxonomyOverrides, taxonomyOverrides.client || null)
+    : FEEDBACK_CATEGORIES;
   const type = String(item?.type || '').toLowerCase();
   const isVideo = type === 'video' || type === 'reel' || (item?.assets || []).some(a => a.mediaKind === 'video');
   const isCarousel = type === 'carousel' || (item?.assets || []).filter(a => a.kind === 'slide').length > 1;
   const isStory = type === 'story';
   const hasCaption = Boolean(String(item?.caption || '').trim());
 
-  const list = FEEDBACK_CATEGORIES.filter(cat => {
-    if (cat.formats.includes('all')) return true;
-    if (cat.formats.includes('caption') && hasCaption) return true;
-    if (cat.formats.includes('video') && isVideo) return true;
-    if (cat.formats.includes('carousel') && isCarousel) return true;
+  const list = baseCategories.filter(cat => {
+    const fmts = Array.isArray(cat.formats) ? cat.formats : ['all'];
+    if (fmts.includes('all')) return true;
+    if (fmts.includes('caption') && hasCaption) return true;
+    if (fmts.includes('video') && isVideo) return true;
+    if (fmts.includes('carousel') && isCarousel) return true;
     return false;
   });
 
@@ -349,4 +394,89 @@ export function categoriesForDeliverable(item) {
     });
   }
   return list;
+}
+
+/** Compute Creative Review & Approval analytics across a list of deliverables. */
+export function computeReviewAnalytics(items = []) {
+  const active = (items || []).filter(i => i && !i.archived);
+  const actionCounts = { approved: 0, approved_with_minor_changes: 0, changes_requested: 0, rework_requested: 0 };
+  const resolutionCounts = { open: 0, in_progress: 0, addressed: 0, clarification_required: 0, not_implemented: 0 };
+  const categoryMap = new Map();
+  const optionMap = new Map();
+
+  let totalRounds = 0;
+  let totalFeedbackItems = 0;
+  let reviewedDeliverables = 0;
+  let firstPassApproved = 0;
+  let approvedDeliverables = 0;
+  let revisionSum = 0;
+  let turnaroundHoursSum = 0;
+  let turnaroundCount = 0;
+
+  for (const item of active) {
+    const rounds = Array.isArray(item.feedbackRounds) ? item.feedbackRounds : [];
+    if (rounds.length > 0) {
+      reviewedDeliverables += 1;
+      const earliest = rounds[rounds.length - 1]; // rounds are stored newest-first
+      if (earliest?.reviewAction === 'approved' || (earliest?.reviewAction === 'approved_with_minor_changes' && !earliest.requiresReReview)) {
+        firstPassApproved += 1;
+      }
+    }
+    if (item.stage === 'final_approved' || item.approvals?.final?.status === 'approved') {
+      approvedDeliverables += 1;
+      revisionSum += Math.max(1, Number(item.revision) || 1);
+    }
+    for (const ph of ['reference', 'final']) {
+      const ap = item.approvals?.[ph];
+      if (ap?.requestedAt && ap?.decidedAt && ap.decidedAt >= ap.requestedAt) {
+        turnaroundHoursSum += (ap.decidedAt - ap.requestedAt) / 3600000;
+        turnaroundCount += 1;
+      }
+    }
+    for (const round of rounds) {
+      totalRounds += 1;
+      if (round.reviewAction && actionCounts[round.reviewAction] !== undefined) {
+        actionCounts[round.reviewAction] += 1;
+      }
+      for (const fb of round.items || []) {
+        totalFeedbackItems += 1;
+        const st = fb.resolutionStatus || 'open';
+        if (resolutionCounts[st] !== undefined) resolutionCounts[st] += 1;
+        const cKey = fb.categoryId || 'other';
+        const cEntry = categoryMap.get(cKey) || { categoryId: cKey, categoryLabel: fb.categoryLabel || cKey, count: 0 };
+        cEntry.count += 1;
+        categoryMap.set(cKey, cEntry);
+
+        const oKey = `${cKey}::${fb.optionLabel || fb.optionId}`;
+        const oEntry = optionMap.get(oKey) || { optionId: fb.optionId || oKey, optionLabel: fb.optionLabel || fb.optionId, categoryLabel: fb.categoryLabel || cKey, count: 0 };
+        oEntry.count += 1;
+        optionMap.set(oKey, oEntry);
+      }
+    }
+  }
+
+  const topCategories = [...categoryMap.values()]
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 6)
+    .map(c => ({ ...c, pct: totalFeedbackItems > 0 ? Math.round((c.count / totalFeedbackItems) * 100) : 0 }));
+
+  const topOptions = [...optionMap.values()]
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 8);
+
+  return {
+    totalDeliverables: active.length,
+    reviewedDeliverables,
+    approvedDeliverables,
+    totalRounds,
+    totalFeedbackItems,
+    firstPassApproved,
+    firstPassRate: reviewedDeliverables > 0 ? Math.round((firstPassApproved / reviewedDeliverables) * 100) : null,
+    avgRevisionsToApprove: approvedDeliverables > 0 ? Math.round((revisionSum / approvedDeliverables) * 10) / 10 : null,
+    avgTurnaroundHours: turnaroundCount > 0 ? Math.round((turnaroundHoursSum / turnaroundCount) * 10) / 10 : null,
+    actionCounts,
+    resolutionCounts,
+    topCategories,
+    topOptions,
+  };
 }

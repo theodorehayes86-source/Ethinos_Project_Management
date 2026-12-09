@@ -5,7 +5,7 @@ import {
   Plus, ChevronLeft, ChevronRight, CalendarDays, LayoutList, Eye, Users, Copy, Archive, ArchiveRestore,
   Pencil, Share2, EyeOff, CalendarCheck, Undo2, BellRing, ExternalLink, Link2, CheckCircle2,
   AlertTriangle, Sparkles, X, Clock, RefreshCw, Lock, Settings2, Upload, ArrowUp, ArrowDown, Film, FileText, Image as ImageIcon, Tag,
-  Maximize2, Minimize2,
+  Maximize2, Minimize2, BarChart3,
 } from 'lucide-react';
 import {
   createStudioApi, TYPES, PLATFORMS, ASSET_KINDS, TIMEZONES, stageLabel, isHttps, localToUtc, utcToLocal,
@@ -19,6 +19,7 @@ import StudioCalendar, { StudioDeadlineLegend } from './StudioCalendar.jsx';
 import PortalStudio, { studioPreviewApi } from './PortalStudio.jsx';
 import StudioCreativePreview from './StudioCreativePreview.jsx';
 import StudioFeedbackList from './StudioFeedbackList.jsx';
+import { computeReviewAnalytics, REVIEW_ACTION_META, RESOLUTION_STATUSES } from './feedbackTaxonomy.js';
 import { CTA_LABELS, CTA_OPTIONS, PLACEMENT_BY_ID, PLACEMENT_GROUPS, PREVIEW_PLATFORMS, placementsForGroup, specsForPlatform, evaluateAssetSizingForDeliverable } from './previewSpecs.js';
 import { isStudioLayout, DEADLINE_TONES, mostUrgentStudioTone } from './calendar.js';
 import { isStudioCard, matchesStudioCard, studioCardCounts } from './summary.js';
@@ -261,7 +262,7 @@ export default function StudioWorkspace({ auth, apiBase, currentUser }) {
       <div className="flex flex-col @3xl:flex-row @3xl:flex-wrap @3xl:items-center gap-2.5 @3xl:gap-3 @3xl:justify-between mb-4 @3xl:mb-5">
         <div className="flex items-baseline gap-2 min-w-0 flex-wrap">
           <h2 className="text-lg font-black tracking-tight uppercase">Creative Studio</h2>
-          <span className="text-xs text-slate-400">/ {activeView === 'plan' ? 'Content calendar' : activeView === 'campaigns' ? 'Campaigns overview' : activeView === 'repository' ? 'Asset repository' : activeView === 'log' ? 'Reminder log' : 'Deliverables tracker'}</span>
+          <span className="text-xs text-slate-400">/ {activeView === 'plan' ? 'Content calendar' : activeView === 'campaigns' ? 'Campaigns overview' : activeView === 'analytics' ? 'Review analytics' : activeView === 'repository' ? 'Asset repository' : activeView === 'log' ? 'Reminder log' : 'Deliverables tracker'}</span>
         </div>
         <ClientSelect clients={enabledClients} value={clientF} onChange={selectClient} />
         <div role="tablist" aria-label="Viewing as" className="flex items-center gap-1 p-1 rounded-xl bg-white border border-slate-200 w-full @3xl:w-auto">
@@ -293,7 +294,7 @@ export default function StudioWorkspace({ auth, apiBase, currentUser }) {
 
       <div className="grid grid-cols-2 @3xl:flex @3xl:flex-wrap items-center gap-2 mb-4">
         <div className="col-span-2 flex p-1 rounded-xl bg-white border border-slate-200 overflow-x-auto">
-          {[['plan', 'Content plan'], ['tracker', 'Deliverables'], ['campaigns', 'Campaigns'], ['repository', 'Repository'], ...(showLog ? [['log', 'Reminder log']] : [])].map(([id, label]) => (
+          {[['plan', 'Content plan'], ['tracker', 'Deliverables'], ['campaigns', 'Campaigns'], ['analytics', 'Analytics'], ['repository', 'Repository'], ...(showLog ? [['log', 'Reminder log']] : [])].map(([id, label]) => (
             <button key={id} data-testid={`button-view-${id}`} onClick={() => setView(id)} className={seg(activeView === id)}>{label}</button>
           ))}
         </div>
@@ -357,6 +358,10 @@ export default function StudioWorkspace({ auth, apiBase, currentUser }) {
             clientFilter={clientF}
             onCampaignCreated={handleCampaignCreated}
           />
+        </div>
+      ) : activeView === 'analytics' ? (
+        <div className="min-w-0 bg-white rounded-2xl border border-slate-200 p-4 @3xl:p-5">
+          <ReviewAnalyticsView items={filtered} />
         </div>
       ) : (
       <div className={
@@ -1680,5 +1685,121 @@ function Editor({ api, boot, item, clients, defaultClient, onCampaignCreated, on
         {f.clientId && owners.length === 0 && <p className="@xl:col-span-2 text-[11px] text-slate-500 flex gap-1.5"><CheckCircle2 size={12} /> No eligible creative owners for this client. Assign editors in Control Center.</p>}
       </form>
     </Sheet>
+  );
+}
+
+function ReviewAnalyticsView({ items }) {
+  const stats = useMemo(() => computeReviewAnalytics(items), [items]);
+  const openCount = (stats.resolutionCounts.open || 0) + (stats.resolutionCounts.in_progress || 0) + (stats.resolutionCounts.clarification_required || 0);
+  const addressedCount = stats.resolutionCounts.addressed || 0;
+
+  return (
+    <div data-testid="panel-review-analytics" className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="cs-display text-2xl flex items-center gap-2"><BarChart3 size={18} className="text-indigo-600" /> Creative Review Analytics</h3>
+          <p className="text-xs text-slate-500 mt-0.5">Approval turnaround, revision volume, and recurring client feedback themes across the currently filtered deliverables.</p>
+        </div>
+      </div>
+
+      {/* KPI Cards */}
+      <div className="grid grid-cols-2 @3xl:grid-cols-5 gap-3">
+        <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5">
+          <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">Review Rounds</p>
+          <p data-testid="metric-review-rounds" className="cs-display text-2xl mt-1 tabular-nums text-slate-900">{stats.totalRounds}</p>
+          <p className="text-[11px] text-slate-500">{stats.reviewedDeliverables} of {stats.totalDeliverables} deliverables</p>
+        </div>
+        <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-3.5">
+          <p className="text-[10px] font-black uppercase tracking-wider text-emerald-700">First-Pass Approval</p>
+          <p data-testid="metric-first-pass-rate" className="cs-display text-2xl mt-1 tabular-nums text-emerald-800">{stats.firstPassRate !== null ? `${stats.firstPassRate}%` : '—'}</p>
+          <p className="text-[11px] text-emerald-700">{stats.firstPassApproved} approved round 1</p>
+        </div>
+        <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5">
+          <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">Avg Revisions</p>
+          <p data-testid="metric-avg-revisions" className="cs-display text-2xl mt-1 tabular-nums text-slate-900">{stats.avgRevisionsToApprove !== null ? stats.avgRevisionsToApprove : '—'}</p>
+          <p className="text-[11px] text-slate-500">across {stats.approvedDeliverables} approved</p>
+        </div>
+        <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5">
+          <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">Avg Turnaround</p>
+          <p data-testid="metric-avg-turnaround" className="cs-display text-2xl mt-1 tabular-nums text-slate-900">{stats.avgTurnaroundHours !== null ? `${stats.avgTurnaroundHours}h` : '—'}</p>
+          <p className="text-[11px] text-slate-500">request to client decision</p>
+        </div>
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3.5">
+          <p className="text-[10px] font-black uppercase tracking-wider text-amber-800">Feedback Items</p>
+          <p data-testid="metric-open-feedback" className="cs-display text-2xl mt-1 tabular-nums text-amber-900">{openCount} open</p>
+          <p className="text-[11px] text-amber-800">{addressedCount} addressed · {stats.totalFeedbackItems} total</p>
+        </div>
+      </div>
+
+      {/* Decision Breakdown + Resolution Status */}
+      <div className="grid @3xl:grid-cols-2 gap-4">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2.5">
+          <p className="text-xs font-bold text-slate-800">Decision Breakdown</p>
+          <div className="grid grid-cols-2 gap-2">
+            {Object.values(REVIEW_ACTION_META).map(meta => (
+              <div key={meta.id} className={`rounded-xl border px-3 py-2 flex items-center justify-between ${meta.tone}`}>
+                <span className="text-xs font-semibold">{meta.shortLabel}</span>
+                <span className="text-sm font-black tabular-nums">{stats.actionCounts[meta.id] || 0}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2.5">
+          <p className="text-xs font-bold text-slate-800">Feedback Resolution Status</p>
+          <div className="flex flex-wrap gap-2">
+            {RESOLUTION_STATUSES.map(st => (
+              <div key={st.id} className={`rounded-xl border px-3 py-1.5 text-xs font-semibold flex items-center gap-2 ${st.tone}`}>
+                <span>{st.label}</span>
+                <span className="font-black tabular-nums">{stats.resolutionCounts[st.id] || 0}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Top Categories + Top Recurring Options */}
+      <div className="grid @3xl:grid-cols-2 gap-4">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+          <p className="text-xs font-bold text-slate-800">Top Feedback Categories</p>
+          {stats.topCategories.length === 0 ? (
+            <p className="text-xs text-slate-400">No structured feedback items recorded yet for the active filter.</p>
+          ) : (
+            <div className="space-y-2.5">
+              {stats.topCategories.map(cat => (
+                <div key={cat.categoryId} className="space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-slate-800">{cat.categoryLabel}</span>
+                    <span className="text-slate-500 tabular-nums">{cat.count} ({cat.pct}%)</span>
+                  </div>
+                  <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                    <div className="h-full rounded-full bg-indigo-600" style={{ width: `${Math.max(4, cat.pct)}%` }} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+          <p className="text-xs font-bold text-slate-800">Most Frequent Feedback Items</p>
+          {stats.topOptions.length === 0 ? (
+            <p className="text-xs text-slate-400">No structured feedback items recorded yet.</p>
+          ) : (
+            <ul className="divide-y divide-slate-100">
+              {stats.topOptions.map((opt, idx) => (
+                <li key={idx} className="py-1.5 flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-slate-800 truncate">{opt.optionLabel}</p>
+                    <p className="text-[10px] text-slate-400 truncate">{opt.categoryLabel}</p>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-bold tabular-nums shrink-0">{opt.count}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }
