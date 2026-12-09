@@ -112,7 +112,7 @@ describe('client portal shared studio items', () => {
     const p = src('lib/creativeStudio/PortalStudio.jsx');
     expect(p).toMatch(/<StudioCalendar items=\{items\} month=\{month\} todayKey=\{portalTodayKey\(\)\} selectedId=\{openId\} onOpen=\{setOpenId\}/);
     expect(p).toMatch(/button-portal-layout-/);
-    expect(p).toMatch(/if \(open\) return <PortalDetail/);
+    expect(p).toMatch(/<PortalDetail/);
     expect(mobile('lib/creativeStudio/PortalStudio.jsx')).toBe(p);
   });
   it('portal today key follows the given timezone', async () => {

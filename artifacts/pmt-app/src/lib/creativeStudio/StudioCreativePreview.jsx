@@ -143,6 +143,7 @@ export default function StudioCreativePreview({
   isClientView = false,
   isSubmittedSnapshot = false,
   snapshotPhase = null,
+  selectedAssetId = null,
 }) {
   const deliverablePlacements = useMemo(() => resolveDeliverablePlacements(item), [item]);
   const [viewMode, setViewMode] = useState('platform'); // 'platform' | 'assets'
@@ -179,6 +180,14 @@ export default function StudioCreativePreview({
   }, [item?.assets, isClientView, selectedPhase]);
 
   const { slides, reelCover, profilePhoto } = useMemo(() => organizeDeliverableMedia(visibleAssets), [visibleAssets]);
+  useEffect(() => {
+    if (!selectedAssetId) return;
+    const idx = slides.findIndex(s => s.id === selectedAssetId);
+    if (idx >= 0) {
+      setSlideIdx(idx);
+      setViewMode('platform');
+    }
+  }, [selectedAssetId, slides]);
   const clampedIdx = slides.length ? Math.min(slideIdx, slides.length - 1) : 0;
   const activeAsset = slides[clampedIdx] || reelCover || profilePhoto || null;
 
