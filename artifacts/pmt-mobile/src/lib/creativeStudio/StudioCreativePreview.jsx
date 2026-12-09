@@ -4,9 +4,9 @@
 // Duplicated in pmt-mobile; keep in sync.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle, Bookmark, ChevronLeft, ChevronRight, Eye, Film, Globe, Grid3X3, Heart,
-  Images, Info, Layers, Lock, MessageCircle, Monitor, MoreHorizontal, Play, Repeat2,
-  Send, Share2, ShieldAlert, Smartphone, Sparkles, ThumbsDown, ThumbsUp, Volume2,
+  AlertTriangle, Bookmark, Camera, ChevronLeft, ChevronRight, Clapperboard, Eye, Film, Globe, Grid3X3, Heart, Home,
+  Images, Info, Layers, Lock, MessageCircle, Monitor, MoreHorizontal, Music2, Play, PlusSquare, Repeat2, Search,
+  Send, Share2, ShieldAlert, Smartphone, Sparkles, ThumbsDown, ThumbsUp, User, Volume2, X,
   MapPin, Clock, Columns2,
 } from 'lucide-react';
 import {
@@ -137,6 +137,40 @@ function CarouselControls({ count, index, onPrev, onNext, onSelect, showDots = t
   );
 }
 
+function PhoneStatusBar({ dark = false }) {
+  return (
+    <div className={`px-4 pt-2 pb-1 flex items-center justify-between text-[10px] font-bold select-none ${dark ? 'bg-black text-white' : 'bg-white text-slate-900'}`}>
+      <span>9:41</span>
+      <div className="flex items-center gap-1.5">
+        <span className="inline-flex items-end gap-[1.5px] h-2.5">
+          <span className={`w-[2px] h-1 rounded-sm ${dark ? 'bg-white' : 'bg-slate-900'}`} />
+          <span className={`w-[2px] h-1.5 rounded-sm ${dark ? 'bg-white' : 'bg-slate-900'}`} />
+          <span className={`w-[2px] h-2 rounded-sm ${dark ? 'bg-white' : 'bg-slate-900'}`} />
+          <span className={`w-[2px] h-2.5 rounded-sm ${dark ? 'bg-white' : 'bg-slate-900'}`} />
+        </span>
+        <span className="text-[9px]">5G</span>
+        <span className={`inline-flex items-center w-4 h-2 rounded-[2px] border p-[1px] ${dark ? 'border-white/70' : 'border-slate-700'}`}>
+          <span className={`block w-full h-full rounded-[1px] ${dark ? 'bg-white' : 'bg-slate-900'}`} />
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function InstagramBottomNav({ dark = false, avatarUrl, displayName }) {
+  return (
+    <div className={`px-5 py-2.5 border-t flex items-center justify-between ${dark ? 'bg-black border-white/15 text-white' : 'bg-white border-slate-200 text-slate-900'}`}>
+      <Home size={18} />
+      <Search size={18} />
+      <PlusSquare size={18} />
+      <Clapperboard size={18} />
+      <div className="w-5 h-5 rounded-full overflow-hidden border border-current/40 flex items-center justify-center bg-slate-200 text-[9px] font-bold text-slate-700">
+        {avatarUrl ? <img src={avatarUrl} alt={displayName} className="w-full h-full object-cover" /> : <User size={11} />}
+      </div>
+    </div>
+  );
+}
+
 function formatTs(sec) {
   const s = Math.max(0, Math.floor(Number(sec) || 0));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -255,7 +289,8 @@ export default function StudioCreativePreview({
   const [placementId, setPlacementId] = useState(() => deliverablePlacements[0]?.id || 'meta_ig_feed_portrait');
   const [requestedDevice, setRequestedDevice] = useState('mobile');
   const [igGridMode, setIgGridMode] = useState(false);
-  const [showSafeZone, setShowSafeZone] = useState(true);
+  const isFinalInitial = snapshotPhase === 'final' || item?.stage === 'final_approved' || item?.stage === 'awaiting_final' || isClientView;
+  const [showSafeZone, setShowSafeZone] = useState(!isFinalInitial);
   const [showCropGuides, setShowCropGuides] = useState(false);
   const [slideIdx, setSlideIdx] = useState(0);
   const [captionExpanded, setCaptionExpanded] = useState(false);
@@ -452,6 +487,8 @@ export default function StudioCreativePreview({
         mediaState={primaryMedia}
         spec={placement}
         compact={compact}
+        nativeHud={true}
+        overlayOffsetBottom={isVertical9x16}
         onDimensions={setMeasuredDims}
         videoRef={videoRef}
       />
@@ -517,38 +554,49 @@ export default function StudioCreativePreview({
     // ---- INSTAGRAM REEL (9:16) ----
     if (placement.id === 'meta_ig_reel') {
       return (
-        <div data-testid="mockup-meta_ig_reel" className="w-full max-w-[270px] rounded-[26px] border-4 border-slate-900 bg-black overflow-hidden shadow-lg">
+        <div data-testid="mockup-meta_ig_reel" className="w-full max-w-[300px] rounded-[34px] border-[6px] border-slate-900 bg-black overflow-hidden shadow-xl">
+          <PhoneStatusBar dark />
           {renderMediaViewport('9 / 16', (
             <>
-              <div className="pointer-events-none absolute top-3 left-3 right-3 z-20 flex items-center justify-between text-white drop-shadow">
-                <span className="text-xs font-black tracking-tight">Reels</span>
-                <span className="text-[10px] font-semibold bg-black/40 px-1.5 py-0.5 rounded">9:16</span>
+              <div className="pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-black/60 to-transparent z-10" />
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-black/85 via-black/40 to-transparent z-10" />
+              <div className="pointer-events-none absolute top-11 left-3 right-3 z-20 flex items-center justify-between text-white drop-shadow">
+                <span className="text-sm font-black tracking-tight">Reels</span>
+                <Camera size={17} />
               </div>
-              <div className="pointer-events-none absolute right-2.5 bottom-16 z-20 flex flex-col items-center gap-3 text-white drop-shadow">
-                <span className="flex flex-col items-center"><Heart size={18} /><span className="text-[9px] font-semibold">1.2K</span></span>
-                <span className="flex flex-col items-center"><MessageCircle size={18} /><span className="text-[9px] font-semibold">48</span></span>
-                <span className="flex flex-col items-center"><Send size={17} /><span className="text-[9px] font-semibold">Share</span></span>
-                <MoreHorizontal size={16} />
+              <div className="pointer-events-none absolute right-2.5 bottom-4 z-20 flex flex-col items-center gap-3.5 text-white drop-shadow">
+                <span className="flex flex-col items-center gap-0.5"><Heart size={20} /><span className="text-[10px] font-semibold">12.4K</span></span>
+                <span className="flex flex-col items-center gap-0.5"><MessageCircle size={20} /><span className="text-[10px] font-semibold">318</span></span>
+                <span className="flex flex-col items-center gap-0.5"><Send size={19} /><span className="text-[10px] font-semibold">1.1K</span></span>
+                <MoreHorizontal size={18} />
+                <div className="w-6 h-6 rounded-md border-2 border-white overflow-hidden bg-slate-800">
+                  {avatarMedia.url ? <img src={avatarMedia.url} alt="" className="w-full h-full object-cover" /> : <Music2 size={12} className="m-auto mt-1 text-white" />}
+                </div>
               </div>
               <div className="pointer-events-none absolute bottom-3 left-3 right-12 z-20 text-white space-y-1.5 drop-shadow">
                 <div className="flex items-center gap-1.5">
-                  <AvatarCircle url={avatarMedia.url} name={displayName} size="w-6 h-6" />
-                  <span className="text-[11px] font-bold truncate">{handle}</span>
-                  <span className="text-[9px] font-bold border border-white/80 rounded px-1.5 py-0.5">Follow</span>
+                  <AvatarCircle url={avatarMedia.url} name={displayName} size="w-7 h-7" ring />
+                  <span className="text-xs font-bold truncate">{handle}</span>
+                  <span className="text-[10px] font-bold border border-white/80 rounded-md px-2 py-0.5">Follow</span>
                 </div>
-                {isSponsored && <p className="text-[9px] font-semibold text-white/80">Sponsored</p>}
+                {isSponsored && <p className="text-[10px] font-semibold text-white/85">Sponsored</p>}
                 {captionData.fullText && (
-                  <p className="text-[10px] text-white/95 line-clamp-2">{captionData.fullText}</p>
+                  <p className="text-[11px] text-white/95 line-clamp-2 leading-snug">{captionData.fullText}</p>
                 )}
                 {ctaLabel && (
-                  <div className="bg-blue-500/95 text-white text-[10px] font-bold px-2.5 py-1.5 rounded-lg flex items-center justify-between">
+                  <div className="bg-[#0095f6] text-white text-[11px] font-bold px-3 py-1.5 rounded-lg flex items-center justify-between">
                     <span>{ctaLabel}</span>
-                    <ChevronRight size={12} />
+                    <ChevronRight size={13} />
                   </div>
                 )}
+                <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-black/45 backdrop-blur-sm text-[10px] text-white/95 max-w-full">
+                  <Music2 size={10} className="shrink-0" />
+                  <span className="truncate">{displayName} · Original audio</span>
+                </div>
               </div>
             </>
           ))}
+          <InstagramBottomNav dark avatarUrl={avatarMedia.url} displayName={displayName} />
         </div>
       );
     }
@@ -556,34 +604,38 @@ export default function StudioCreativePreview({
     // ---- INSTAGRAM STORY (9:16) ----
     if (placement.id === 'meta_ig_story') {
       return (
-        <div data-testid="mockup-meta_ig_story" className="w-full max-w-[270px] rounded-[26px] border-4 border-slate-900 bg-black overflow-hidden shadow-lg">
+        <div data-testid="mockup-meta_ig_story" className="w-full max-w-[300px] rounded-[34px] border-[6px] border-slate-900 bg-black overflow-hidden shadow-xl">
+          <PhoneStatusBar dark />
           {renderMediaViewport('9 / 16', (
             <>
-              <div className="pointer-events-none absolute top-2 left-2.5 right-2.5 z-20 space-y-2">
+              <div className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/65 to-transparent z-10" />
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/70 to-transparent z-10" />
+              <div className="pointer-events-none absolute top-11 left-2.5 right-2.5 z-20 space-y-2">
                 <div className="flex gap-1">
                   {(slides.length > 1 ? slides : [0]).map((_, i) => (
-                    <span key={i} className={`h-0.5 flex-1 rounded-full ${i <= clampedIdx ? 'bg-white' : 'bg-white/40'}`} />
+                    <span key={i} className={`h-[2.5px] flex-1 rounded-full ${i <= clampedIdx ? 'bg-white' : 'bg-white/40'}`} />
                   ))}
                 </div>
                 <div className="flex items-center gap-2 text-white drop-shadow">
-                  <AvatarCircle url={avatarMedia.url} name={displayName} size="w-6 h-6" />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[11px] font-bold truncate leading-tight">{handle}</p>
-                    <p className="text-[9px] text-white/80 leading-tight">{isSponsored ? 'Sponsored' : '2h'}</p>
+                  <AvatarCircle url={avatarMedia.url} name={displayName} size="w-7 h-7" ring />
+                  <div className="min-w-0 flex-1 flex items-center gap-1.5">
+                    <p className="text-xs font-bold truncate leading-tight">{handle}</p>
+                    <p className="text-[10px] text-white/75 leading-tight shrink-0">{isSponsored ? 'Sponsored' : '2h'}</p>
                   </div>
-                  <MoreHorizontal size={15} />
+                  <MoreHorizontal size={16} />
+                  <X size={17} />
                 </div>
               </div>
-              <div className="pointer-events-none absolute bottom-3 left-3 right-3 z-20 flex items-center gap-2">
+              <div className="pointer-events-none absolute bottom-3 left-3 right-3 z-20 flex items-center gap-2.5">
                 {ctaLabel ? (
-                  <div className="w-full bg-white text-slate-900 text-[11px] font-bold py-2 rounded-full text-center shadow">
+                  <div className="w-full bg-white text-slate-900 text-xs font-bold py-2.5 rounded-full text-center shadow-md">
                     {ctaLabel}
                   </div>
                 ) : (
                   <>
-                    <div className="flex-1 rounded-full border border-white/70 bg-black/30 px-3 py-1.5 text-[10px] text-white/90">Send message</div>
-                    <Heart size={17} className="text-white" />
-                    <Send size={16} className="text-white" />
+                    <div className="flex-1 rounded-full border border-white/70 bg-black/25 backdrop-blur-sm px-3.5 py-2 text-[11px] text-white/90">Send message</div>
+                    <Heart size={20} className="text-white" />
+                    <Send size={19} className="text-white" />
                   </>
                 )}
               </div>
@@ -595,8 +647,24 @@ export default function StudioCreativePreview({
 
     // ---- INSTAGRAM FEED (1:1, 4:5) & CAROUSEL ----
     if (placement.channel === 'instagram') {
+      const isMobileFrame = device !== 'desktop';
       return (
-        <div data-testid={`mockup-${placement.id}`} className={`w-full ${device === 'desktop' ? 'max-w-[440px]' : 'max-w-[340px]'} rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-sm text-slate-900`}>
+        <div
+          data-testid={`mockup-${placement.id}`}
+          className={`w-full ${isMobileFrame ? 'max-w-[360px] rounded-[34px] border-[6px] border-slate-900 shadow-xl' : 'max-w-[468px] rounded-xl border border-slate-200 shadow-sm'} bg-white overflow-hidden text-slate-900`}
+        >
+          {isMobileFrame && (
+            <>
+              <PhoneStatusBar />
+              <div className="px-3.5 py-2 flex items-center justify-between border-b border-slate-100">
+                <span className="font-serif italic font-black text-lg tracking-tight text-slate-900">Instagram</span>
+                <div className="flex items-center gap-4 text-slate-800">
+                  <Heart size={18} />
+                  <Send size={17} />
+                </div>
+              </div>
+            </>
+          )}
           <div className="px-3 py-2.5 flex items-center gap-2.5 border-b border-slate-100">
             <AvatarCircle url={avatarMedia.url} name={displayName} size="w-8 h-8" ring />
             <div className="min-w-0 flex-1">
@@ -604,39 +672,46 @@ export default function StudioCreativePreview({
               <p className="text-[10px] text-slate-500 truncate leading-tight">{isSponsored ? 'Sponsored' : displayName}</p>
             </div>
             {slides.length > 1 && (
-              <span data-testid="badge-carousel-counter" className="text-[10px] font-bold bg-slate-900 text-white px-2 py-0.5 rounded-full">
-                {clampedIdx + 1} / {slides.length}
+              <span data-testid="badge-carousel-counter" className="text-[10px] font-bold bg-black/75 text-white px-2 py-0.5 rounded-full">
+                {clampedIdx + 1}/{slides.length}
               </span>
             )}
-            <MoreHorizontal size={15} className="text-slate-500 shrink-0" />
+            <MoreHorizontal size={16} className="text-slate-600 shrink-0" />
           </div>
 
           {renderMediaViewport(`${placement.w} / ${placement.h}`)}
 
           {isSponsored && (ctaLabel || adHeadline) && (
-            <div className="px-3 py-2 bg-slate-50 border-b border-slate-100 flex items-center justify-between gap-2">
+            <div className="px-3 py-2.5 bg-white border-b border-slate-100 flex items-center justify-between gap-2">
               <div className="min-w-0">
                 {adHeadline && <p className="text-xs font-bold text-slate-900 truncate">{adHeadline}</p>}
                 {displayDomain && <p className="text-[10px] text-slate-500 truncate">{displayDomain}</p>}
               </div>
               {ctaLabel && (
-                <span className="px-2.5 py-1 rounded-md bg-blue-600 text-white text-[11px] font-bold shrink-0">{ctaLabel}</span>
+                <span className="px-3 py-1.5 rounded-lg bg-[#0095f6] text-white text-[11px] font-bold shrink-0">{ctaLabel}</span>
               )}
             </div>
           )}
 
-          {/* IG Engagement Bar */}
-          <div className="px-3 pt-2.5 pb-1 flex items-center justify-between text-slate-800">
-            <div className="flex items-center gap-3.5">
-              <Heart size={18} />
-              <MessageCircle size={18} />
-              <Send size={17} />
+          {/* IG Engagement Bar + Carousel Dots */}
+          <div className="px-3 pt-2.5 pb-1 flex items-center justify-between text-slate-900">
+            <div className="flex items-center gap-4">
+              <Heart size={20} />
+              <MessageCircle size={20} />
+              <Send size={19} />
             </div>
-            <Bookmark size={18} />
+            {slides.length > 1 && (
+              <div className="flex items-center gap-1">
+                {slides.slice(0, 7).map((_, i) => (
+                  <span key={i} className={`w-1.5 h-1.5 rounded-full ${i === clampedIdx ? 'bg-[#0095f6]' : 'bg-slate-300'}`} />
+                ))}
+              </div>
+            )}
+            <Bookmark size={20} />
           </div>
 
           {/* Caption + Hashtags */}
-          <div className="px-3 pb-3 pt-1 space-y-1.5 text-xs text-slate-800">
+          <div className="px-3 pb-3 pt-1 space-y-1 text-xs text-slate-900">
             <p className="text-[11px] font-bold text-slate-900">1,240 likes</p>
             {captionData.fullText ? (
               <div data-testid="preview-caption-text" className="whitespace-pre-wrap break-words leading-relaxed">
@@ -647,7 +722,7 @@ export default function StudioCreativePreview({
                     type="button"
                     data-testid="button-caption-toggle"
                     onClick={() => setCaptionExpanded(v => !v)}
-                    className="ml-1 font-bold text-slate-400 hover:text-slate-700"
+                    className="ml-1 font-semibold text-slate-400 hover:text-slate-700"
                   >
                     {captionExpanded ? 'less' : 'more'}
                   </button>
@@ -656,7 +731,10 @@ export default function StudioCreativePreview({
             ) : (
               <p className="text-slate-400 italic">No caption added yet.</p>
             )}
+            <p className="text-[10px] text-slate-400 uppercase pt-0.5">Just now</p>
           </div>
+
+          {isMobileFrame && <InstagramBottomNav avatarUrl={avatarMedia.url} displayName={displayName} />}
         </div>
       );
     }
@@ -683,44 +761,50 @@ export default function StudioCreativePreview({
     if (placement.id === 'meta_fb_reel' || placement.id === 'meta_fb_story') {
       const isStory = placement.id === 'meta_fb_story';
       return (
-        <div data-testid={`mockup-${placement.id}`} className="w-full max-w-[270px] rounded-[26px] border-4 border-slate-900 bg-black overflow-hidden shadow-lg">
+        <div data-testid={`mockup-${placement.id}`} className="w-full max-w-[300px] rounded-[34px] border-[6px] border-slate-900 bg-black overflow-hidden shadow-xl">
+          <PhoneStatusBar dark />
           {renderMediaViewport('9 / 16', (
             <>
+              <div className="pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-black/60 to-transparent z-10" />
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-40 bg-gradient-to-t from-black/85 via-black/35 to-transparent z-10" />
               {isStory ? (
-                <div className="pointer-events-none absolute top-2 left-2.5 right-2.5 z-20 space-y-2">
+                <div className="pointer-events-none absolute top-11 left-2.5 right-2.5 z-20 space-y-2">
                   <div className="flex gap-1">
                     {(slides.length > 1 ? slides : [0]).map((_, i) => (
-                      <span key={i} className={`h-0.5 flex-1 rounded-full ${i <= clampedIdx ? 'bg-white' : 'bg-white/40'}`} />
+                      <span key={i} className={`h-[2.5px] flex-1 rounded-full ${i <= clampedIdx ? 'bg-white' : 'bg-white/40'}`} />
                     ))}
                   </div>
                   <div className="flex items-center gap-2 text-white drop-shadow">
                     <AvatarCircle url={avatarMedia.url} name={displayName} size="w-7 h-7" />
                     <div className="min-w-0 flex-1">
-                      <p className="text-[11px] font-bold truncate leading-tight">{displayName}</p>
-                      <p className="text-[9px] text-white/80 leading-tight">{isSponsored ? 'Sponsored · 🌐' : '1h · 🌐'}</p>
+                      <p className="text-xs font-bold truncate leading-tight">{displayName}</p>
+                      <p className="text-[10px] text-white/80 leading-tight">{isSponsored ? 'Sponsored · 🌐' : '1h · 🌐'}</p>
                     </div>
+                    <MoreHorizontal size={16} />
+                    <X size={17} />
                   </div>
                 </div>
               ) : (
-                <div className="pointer-events-none absolute right-2.5 bottom-16 z-20 flex flex-col items-center gap-3 text-white drop-shadow">
-                  <span className="flex flex-col items-center"><ThumbsUp size={17} /><span className="text-[9px] font-semibold">412</span></span>
-                  <span className="flex flex-col items-center"><MessageCircle size={17} /><span className="text-[9px] font-semibold">24</span></span>
-                  <span className="flex flex-col items-center"><Share2 size={17} /><span className="text-[9px] font-semibold">Share</span></span>
+                <div className="pointer-events-none absolute right-2.5 bottom-4 z-20 flex flex-col items-center gap-3.5 text-white drop-shadow">
+                  <span className="flex flex-col items-center gap-0.5"><ThumbsUp size={19} /><span className="text-[10px] font-semibold">412</span></span>
+                  <span className="flex flex-col items-center gap-0.5"><MessageCircle size={19} /><span className="text-[10px] font-semibold">24</span></span>
+                  <span className="flex flex-col items-center gap-0.5"><Share2 size={19} /><span className="text-[10px] font-semibold">Share</span></span>
+                  <MoreHorizontal size={17} />
                 </div>
               )}
               <div className="pointer-events-none absolute bottom-3 left-3 right-12 z-20 text-white space-y-1.5 drop-shadow">
                 {!isStory && (
                   <div className="flex items-center gap-1.5">
-                    <AvatarCircle url={avatarMedia.url} name={displayName} size="w-6 h-6" />
-                    <span className="text-[11px] font-bold truncate">{displayName}</span>
-                    <span className="text-[9px] font-bold text-blue-300">· Follow</span>
+                    <AvatarCircle url={avatarMedia.url} name={displayName} size="w-7 h-7" />
+                    <span className="text-xs font-bold truncate">{displayName}</span>
+                    <span className="text-[10px] font-bold text-[#4599ff]">· Follow</span>
                   </div>
                 )}
                 {captionData.fullText && !isStory && (
-                  <p className="text-[10px] text-white/95 line-clamp-2">{captionData.fullText}</p>
+                  <p className="text-[11px] text-white/95 line-clamp-2 leading-snug">{captionData.fullText}</p>
                 )}
                 {ctaLabel && (
-                  <div className="bg-blue-600 text-white text-[10px] font-bold px-3 py-1.5 rounded-lg text-center">{ctaLabel}</div>
+                  <div className="bg-[#1877f2] text-white text-[11px] font-bold px-3 py-1.5 rounded-lg text-center">{ctaLabel}</div>
                 )}
               </div>
             </>
@@ -731,8 +815,24 @@ export default function StudioCreativePreview({
 
     // ---- FACEBOOK FEED / CAROUSEL / SPONSORED FEED AD ----
     if (placement.channel === 'facebook') {
+      const isMobileFrame = device !== 'desktop';
       return (
-        <div data-testid={`mockup-${placement.id}`} className={`w-full ${frameWidth} rounded-xl border border-slate-200 bg-white overflow-hidden shadow-sm text-slate-900`}>
+        <div
+          data-testid={`mockup-${placement.id}`}
+          className={`w-full ${isMobileFrame ? 'max-w-[360px] rounded-[34px] border-[6px] border-slate-900 shadow-xl' : `${frameWidth} rounded-xl border border-slate-200 shadow-sm`} bg-white overflow-hidden text-slate-900`}
+        >
+          {isMobileFrame && (
+            <>
+              <PhoneStatusBar />
+              <div className="px-3.5 py-2 flex items-center justify-between border-b border-slate-100">
+                <span className="font-black text-xl tracking-tight text-[#1877f2]">facebook</span>
+                <div className="flex items-center gap-2">
+                  <span className="w-7 h-7 rounded-full bg-[#f0f2f5] flex items-center justify-center text-slate-800"><Search size={14} /></span>
+                  <span className="w-7 h-7 rounded-full bg-[#f0f2f5] flex items-center justify-center text-slate-800"><MessageCircle size={14} /></span>
+                </div>
+              </div>
+            </>
+          )}
           {/* FB Header */}
           <div className="px-3.5 py-2.5 flex items-center gap-2.5">
             <AvatarCircle url={avatarMedia.url} name={displayName} size="w-9 h-9" />
@@ -779,10 +879,20 @@ export default function StudioCreativePreview({
                 {item?.description && <p className="text-[11px] text-slate-600 truncate">{item.description}</p>}
               </div>
               {ctaLabel && (
-                <span className="px-3 py-1.5 rounded-md bg-slate-200 text-slate-900 text-[11px] font-bold shrink-0">{ctaLabel}</span>
+                <span className="px-3 py-1.5 rounded-md bg-[#e4e6eb] text-slate-900 text-[11px] font-bold shrink-0">{ctaLabel}</span>
               )}
             </div>
           )}
+
+          {/* FB Reactions summary */}
+          <div className="px-3.5 py-1.5 flex items-center justify-between text-[10px] text-slate-500">
+            <span className="inline-flex items-center gap-1">
+              <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-[#1877f2] text-white"><ThumbsUp size={9} /></span>
+              <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-red-500 text-white -ml-1.5"><Heart size={9} /></span>
+              <span className="ml-0.5">248</span>
+            </span>
+            <span>32 comments · 14 shares</span>
+          </div>
 
           {/* FB Footer */}
           <div className="px-2 py-1.5 border-t border-slate-200 grid grid-cols-3 text-slate-600 text-[11px] font-semibold">
@@ -844,24 +954,26 @@ export default function StudioCreativePreview({
     // ---- YOUTUBE SHORTS (9:16) ----
     if (placement.id === 'yt_shorts') {
       return (
-        <div data-testid="mockup-yt_shorts" className="w-full max-w-[270px] rounded-[26px] border-4 border-slate-900 bg-black overflow-hidden shadow-lg">
+        <div data-testid="mockup-yt_shorts" className="w-full max-w-[300px] rounded-[34px] border-[6px] border-slate-900 bg-black overflow-hidden shadow-xl">
+          <PhoneStatusBar dark />
           {renderMediaViewport('9 / 16', (
             <>
-              <div className="pointer-events-none absolute right-2 bottom-16 z-20 flex flex-col items-center gap-3 text-white drop-shadow">
-                <span className="flex flex-col items-center"><ThumbsUp size={18} /><span className="text-[9px] font-semibold">2.4K</span></span>
-                <span className="flex flex-col items-center"><ThumbsDown size={18} /><span className="text-[9px] font-semibold">Dislike</span></span>
-                <span className="flex flex-col items-center"><MessageCircle size={18} /><span className="text-[9px] font-semibold">96</span></span>
-                <span className="flex flex-col items-center"><Share2 size={17} /><span className="text-[9px] font-semibold">Share</span></span>
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-black/85 via-black/35 to-transparent z-10" />
+              <div className="pointer-events-none absolute right-2.5 bottom-4 z-20 flex flex-col items-center gap-3.5 text-white drop-shadow">
+                <span className="flex flex-col items-center gap-0.5"><ThumbsUp size={19} /><span className="text-[10px] font-semibold">2.4K</span></span>
+                <span className="flex flex-col items-center gap-0.5"><ThumbsDown size={19} /><span className="text-[10px] font-semibold">Dislike</span></span>
+                <span className="flex flex-col items-center gap-0.5"><MessageCircle size={19} /><span className="text-[10px] font-semibold">96</span></span>
+                <span className="flex flex-col items-center gap-0.5"><Share2 size={18} /><span className="text-[10px] font-semibold">Share</span></span>
               </div>
               <div className="pointer-events-none absolute bottom-3 left-3 right-14 z-20 text-white space-y-1.5 drop-shadow">
                 <div className="flex items-center gap-1.5">
-                  <AvatarCircle url={avatarMedia.url} name={displayName} size="w-6 h-6" />
-                  <span className="text-[11px] font-bold truncate">{handle}</span>
-                  <span className="px-2 py-0.5 rounded-full bg-white text-slate-950 text-[9px] font-bold">Subscribe</span>
+                  <AvatarCircle url={avatarMedia.url} name={displayName} size="w-7 h-7" />
+                  <span className="text-xs font-bold truncate">{handle}</span>
+                  <span className="px-2.5 py-0.5 rounded-full bg-white text-slate-950 text-[10px] font-bold">Subscribe</span>
                 </div>
-                <p className="text-[11px] font-semibold line-clamp-2">{adHeadline || item?.title || captionData.truncatedText}</p>
+                <p className="text-[11px] font-semibold line-clamp-2 leading-snug">{adHeadline || item?.title || captionData.truncatedText}</p>
                 {ctaLabel && (
-                  <div className="bg-blue-600 text-white text-[10px] font-bold px-2.5 py-1 rounded-full text-center">{ctaLabel}</div>
+                  <div className="bg-[#065fd4] text-white text-[11px] font-bold px-3 py-1.5 rounded-full text-center">{ctaLabel}</div>
                 )}
               </div>
             </>
@@ -932,8 +1044,24 @@ export default function StudioCreativePreview({
     }
 
     // ---- LINKEDIN (Organic Feed, Carousel/Document, Sponsored Ad) ----
+    const isLiMobile = device !== 'desktop';
     return (
-      <div data-testid={`mockup-${placement.id}`} className={`w-full ${frameWidth} rounded-xl border border-slate-200 bg-white overflow-hidden shadow-sm text-slate-900`}>
+      <div
+        data-testid={`mockup-${placement.id}`}
+        className={`w-full ${isLiMobile ? 'max-w-[360px] rounded-[34px] border-[6px] border-slate-900 shadow-xl' : `${frameWidth} rounded-xl border border-slate-200 shadow-sm`} bg-white overflow-hidden text-slate-900`}
+      >
+        {isLiMobile && (
+          <>
+            <PhoneStatusBar />
+            <div className="px-3.5 py-2 flex items-center gap-2 border-b border-slate-100">
+              <span className="w-6 h-6 rounded bg-[#0a66c2] text-white font-black text-xs flex items-center justify-center shrink-0">in</span>
+              <div className="flex-1 rounded-md bg-[#eef3f8] px-2.5 py-1 text-[11px] text-slate-500 flex items-center gap-1.5">
+                <Search size={11} /> Search
+              </div>
+              <MessageCircle size={17} className="text-slate-600 shrink-0" />
+            </div>
+          </>
+        )}
         {/* LinkedIn Company Header */}
         <div className="px-3.5 py-3 flex items-start gap-2.5">
           <AvatarCircle url={avatarMedia.url} name={displayName} size="w-10 h-10" square />
@@ -986,6 +1114,15 @@ export default function StudioCreativePreview({
             )}
           </div>
         )}
+
+        {/* LinkedIn Reactions */}
+        <div className="px-3.5 py-1.5 flex items-center justify-between text-[10px] text-slate-500">
+          <span className="inline-flex items-center gap-1">
+            <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-[#0a66c2] text-white"><ThumbsUp size={9} /></span>
+            <span>142</span>
+          </span>
+          <span>18 comments · 9 reposts</span>
+        </div>
 
         {/* LinkedIn Footer */}
         <div className="px-2 py-1.5 border-t border-slate-200 grid grid-cols-4 text-slate-600 text-[10px] font-semibold">

@@ -5,7 +5,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle, ChevronLeft, ChevronRight, Download, ExternalLink, FileText, Film,
-  Image as ImageIcon, Layers, Lock, Maximize2, RefreshCw, ShieldAlert, WifiOff, X,
+  Image as ImageIcon, Layers, Lock, Maximize2, Pause, Play, RefreshCw, ShieldAlert, Volume2, VolumeX, WifiOff, X,
 } from 'lucide-react';
 import { classifyAssetSource, organizeDeliverableMedia } from './previewSpecs.js';
 import { ASSET_KINDS, formatBytes, isHttps } from './core.js';
@@ -31,9 +31,15 @@ export function useAssetMediaUrl(api, clientId, deliverableId, asset) {
     let objectUrl = null;
     setState(s => ({ url: null, loading: true, error: '', retryCount: s.retryCount }));
     api.fetchDeliverableAssetBlob(clientId, deliverableId, asset.id)
-      .then(({ blob }) => {
+      .then(({ blob, mimeType }) => {
         if (!alive) return;
-        objectUrl = URL.createObjectURL(blob);
+        const resolvedMime = (mimeType && mimeType !== 'application/octet-stream')
+          ? mimeType
+          : (asset.mimeType && asset.mimeType !== 'application/octet-stream' ? asset.mimeType : blob.type);
+        const typedBlob = resolvedMime && blob.type !== resolvedMime
+          ? new Blob([blob], { type: resolvedMime })
+          : blob;
+        objectUrl = URL.createObjectURL(typedBlob);
         setState(s => ({ url: objectUrl, loading: false, error: '', retryCount: s.retryCount }));
       })
       .catch((err) => {
@@ -50,6 +56,170 @@ export function useAssetMediaUrl(api, clientId, deliverableId, asset) {
   return { ...state, sourceInfo, retry };
 }
 
+function fmtVideoTime(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function ProductionVideoPlayer({ src, videoRef, className, alt, onDimensions, onError, compact = false, overlayOffsetBottom = false }) {
+  const internalRef = useRef(null);
+  const elRef = videoRef || internalRef;
+  const [playing, setPlaying] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [audioNotice, setAudioNotice] = useState('');
+
+  useEffect(() => {
+    setPlaying(false);
+    setCurrentTime(0);
+    setDuration(0);
+    setAudioNotice('');
+  }, [src]);
+
+  const togglePlay = async (e) => {
+    if (e) e.stopPropagation();
+    const v = elRef.current;
+    if (!v) return;
+    setAudioNotice('');
+    if (v.paused || v.ended) {
+      v.muted = muted;
+      v.volume = 1;
+      try {
+        await v.play();
+        setPlaying(true);
+      } catch {
+        // Autoplay/audio policy fallback: start muted and prompt user to unmute
+        v.muted = true;
+        setMuted(true);
+        try {
+          await v.play();
+          setPlaying(true);
+          setAudioNotice('Muted by browser — tap sound icon for audio');
+        } catch {
+          setAudioNotice('Tap play to start video');
+        }
+      }
+    } else {
+      v.pause();
+      setPlaying(false);
+    }
+  };
+
+  const toggleMute = (e) => {
+    e.stopPropagation();
+    const v = elRef.current;
+    if (!v) return;
+    const nextMuted = !muted;
+    v.muted = nextMuted;
+    if (!nextMuted) v.volume = 1;
+    setMuted(nextMuted);
+    setAudioNotice('');
+  };
+
+  const handleSeek = (e) => {
+    e.stopPropagation();
+    const v = elRef.current;
+    if (!v || !duration) return;
+    const next = Number(e.target.value);
+    v.currentTime = next;
+    setCurrentTime(next);
+  };
+
+  return (
+    <div className="relative w-full h-full bg-black group" onClick={togglePlay}>
+      <video
+        ref={elRef}
+        src={src}
+        playsInline
+        preload="auto"
+        muted={muted}
+        onLoadedMetadata={(e) => {
+          const v = e.currentTarget;
+          if (Number.isFinite(v.duration)) setDuration(v.duration);
+          if (v.videoWidth > 0 && v.videoHeight > 0) onDimensions?.({ width: v.videoWidth, height: v.videoHeight });
+        }}
+        onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime || 0)}
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onEnded={() => setPlaying(false)}
+        onVolumeChange={(e) => setMuted(e.currentTarget.muted || e.currentTarget.volume === 0)}
+        onError={onError}
+        className={`${className} cursor-pointer`}
+        aria-label={alt}
+      />
+
+      {/* Center Play Overlay when paused */}
+      {!playing && (
+        <button
+          type="button"
+          data-testid="button-video-play"
+          aria-label="Play video with audio"
+          onClick={togglePlay}
+          className="absolute inset-0 z-30 flex items-center justify-center bg-black/25 hover:bg-black/35 transition-colors"
+        >
+          <span className="w-12 h-12 rounded-full bg-black/65 backdrop-blur-sm border border-white/30 text-white flex items-center justify-center shadow-lg">
+            <Play size={20} className="ml-0.5 fill-white" />
+          </span>
+        </button>
+      )}
+
+      {/* Top-right Sound Toggle (never obstructed by Reels/Stories bottom chrome) */}
+      {!compact && (
+        <button
+          type="button"
+          data-testid="button-video-mute"
+          aria-label={muted ? 'Unmute video audio' : 'Mute video audio'}
+          onClick={toggleMute}
+          className="absolute top-11 right-2.5 z-30 inline-flex items-center gap-1 px-2 py-1 rounded-full bg-black/65 hover:bg-black/80 text-white text-[10px] font-bold backdrop-blur-sm border border-white/20 shadow"
+        >
+          {muted ? <VolumeX size={12} /> : <Volume2 size={12} />}
+          <span>{muted ? 'Muted' : 'Sound'}</span>
+        </button>
+      )}
+
+      {audioNotice && (
+        <div className="pointer-events-none absolute top-20 left-3 right-3 z-30 flex justify-center">
+          <span className="px-2.5 py-1 rounded-full bg-black/75 text-white text-[10px] font-semibold">{audioNotice}</span>
+        </div>
+      )}
+
+      {/* Interactive Scrubber & Play/Time Bar */}
+      {!compact && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className={`absolute left-2 right-2 z-30 flex items-center gap-2 px-2 py-1 rounded-full bg-black/65 backdrop-blur-sm border border-white/15 text-white ${
+            overlayOffsetBottom ? 'top-2.5' : 'bottom-2'
+          }`}
+        >
+          <button
+            type="button"
+            data-testid="button-video-toggle-play"
+            aria-label={playing ? 'Pause video' : 'Play video'}
+            onClick={togglePlay}
+            className="p-0.5 text-white hover:text-indigo-200 shrink-0"
+          >
+            {playing ? <Pause size={12} /> : <Play size={12} className="fill-white" />}
+          </button>
+          <input
+            type="range"
+            aria-label="Seek video"
+            min={0}
+            max={duration || 1}
+            step={0.1}
+            value={Math.min(currentTime, duration || 1)}
+            onChange={handleSeek}
+            className="flex-1 h-1 accent-white cursor-pointer"
+          />
+          <span className="text-[9px] font-semibold tabular-nums text-white/90 shrink-0">
+            {fmtVideoTime(currentTime)} / {fmtVideoTime(duration)}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function MediaSurface({
   asset,
   mediaState,
@@ -57,6 +227,8 @@ export function MediaSurface({
   alt,
   className = 'w-full h-full object-cover',
   controls = true,
+  nativeHud = false,
+  overlayOffsetBottom = false,
   onDimensions,
   onOpenLightbox,
   compact = false,
@@ -193,12 +365,27 @@ export function MediaSurface({
   }
 
   if (isVideo && mediaState?.url) {
+    if (nativeHud && controls) {
+      return (
+        <ProductionVideoPlayer
+          src={mediaState.url}
+          videoRef={videoRef}
+          className={className}
+          alt={alt || asset.altText || asset.label}
+          onDimensions={onDimensions}
+          onError={() => setLoadFailed(true)}
+          compact={compact}
+          overlayOffsetBottom={overlayOffsetBottom}
+        />
+      );
+    }
     return (
       <video
         ref={videoRef}
         src={mediaState.url}
         controls={controls}
         playsInline
+        preload="metadata"
         muted={!controls}
         loop={!controls}
         onLoadedMetadata={(e) => {
