@@ -9,6 +9,8 @@ export const fail = (status: number, message: string, code?: string): never => {
 export const MAX_PDF_BYTES = 20 * 1024 * 1024; // 20 MB
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024; // 20 MB
 export const MAX_VIDEO_BYTES = 100 * 1024 * 1024; // 100 MB
+export const MAX_OFFICE_BYTES = 25 * 1024 * 1024; // 25 MB
+export const MAX_CSV_BYTES = 10 * 1024 * 1024; // 10 MB
 export const MAX_CREATIVE_UPLOAD_BYTES = MAX_VIDEO_BYTES;
 export const MAX_CAROUSEL_SLIDES = 20;
 export const MAX_HASHTAGS = 30;
@@ -17,9 +19,12 @@ export const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 
 export const JPEG_MAGIC = Buffer.from([0xff, 0xd8, 0xff]);
 export const WEBM_MAGIC = Buffer.from([0x1a, 0x45, 0xdf, 0xa3]);
 export const MP4_FTYP = Buffer.from("ftyp", "ascii");
+export const ZIP_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04]); // OOXML: .xlsx, .docx, .pptx
+export const OLE2_MAGIC = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]); // Legacy Office: .xls, .doc, .ppt
 
-export type CreativeMediaKind = "pdf" | "image" | "video";
-export type CreativeFormatKey = "pdf" | "png" | "jpeg" | "mp4" | "webm";
+export type CreativeMediaKind = "pdf" | "image" | "video" | "spreadsheet" | "document" | "presentation";
+export type CreativeFormatKey = "pdf" | "png" | "jpeg" | "mp4" | "webm" | "xlsx" | "xls" | "csv" | "docx" | "doc" | "pptx" | "ppt";
+export const STORED_MEDIA_KINDS: readonly CreativeMediaKind[] = ["pdf", "image", "video", "spreadsheet", "document", "presentation"] as const;
 export type CreativeFormatSpec = {
   formatKey: CreativeFormatKey;
   mediaKind: CreativeMediaKind;
@@ -35,11 +40,238 @@ export const CREATIVE_FORMATS: Record<CreativeFormatKey, CreativeFormatSpec> = {
   jpeg: { formatKey: "jpeg", mediaKind: "image", ext: "jpg", mimeType: "image/jpeg", maxBytes: MAX_IMAGE_BYTES, minHeaderBytes: 3 },
   mp4: { formatKey: "mp4", mediaKind: "video", ext: "mp4", mimeType: "video/mp4", maxBytes: MAX_VIDEO_BYTES, minHeaderBytes: 12 },
   webm: { formatKey: "webm", mediaKind: "video", ext: "webm", mimeType: "video/webm", maxBytes: MAX_VIDEO_BYTES, minHeaderBytes: 4 },
+  xlsx: { formatKey: "xlsx", mediaKind: "spreadsheet", ext: "xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", maxBytes: MAX_OFFICE_BYTES, minHeaderBytes: 4 },
+  xls: { formatKey: "xls", mediaKind: "spreadsheet", ext: "xls", mimeType: "application/vnd.ms-excel", maxBytes: MAX_OFFICE_BYTES, minHeaderBytes: 8 },
+  csv: { formatKey: "csv", mediaKind: "spreadsheet", ext: "csv", mimeType: "text/csv", maxBytes: MAX_CSV_BYTES, minHeaderBytes: 1 },
+  docx: { formatKey: "docx", mediaKind: "document", ext: "docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", maxBytes: MAX_OFFICE_BYTES, minHeaderBytes: 4 },
+  doc: { formatKey: "doc", mediaKind: "document", ext: "doc", mimeType: "application/msword", maxBytes: MAX_OFFICE_BYTES, minHeaderBytes: 8 },
+  pptx: { formatKey: "pptx", mediaKind: "presentation", ext: "pptx", mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation", maxBytes: MAX_OFFICE_BYTES, minHeaderBytes: 4 },
+  ppt: { formatKey: "ppt", mediaKind: "presentation", ext: "ppt", mimeType: "application/vnd.ms-powerpoint", maxBytes: MAX_OFFICE_BYTES, minHeaderBytes: 8 },
 };
+
+export const WORKFLOW_TYPES = ["bau", "campaign"] as const;
+export type WorkflowType = (typeof WORKFLOW_TYPES)[number];
+
+export const WORKFLOW_COLOR_PALETTE = [
+  "#2563EB", // Royal Blue
+  "#7C3AED", // Violet
+  "#0D9488", // Teal
+  "#D97706", // Amber
+  "#DB2777", // Pink
+  "#059669", // Emerald
+  "#EA580C", // Orange
+  "#4F46E5", // Indigo
+  "#0284C7", // Sky
+  "#BE123C", // Rose
+] as const;
+
+export const WORKFLOW_INPUT_CATEGORIES = [
+  "content_sheet", "brief", "timeline", "range_board", "assets", "other",
+] as const;
+export type WorkflowInputCategory = (typeof WORKFLOW_INPUT_CATEGORIES)[number];
+
+export const INFLUENCER_PLAN_KINDS = ["sheet", "deck", "other"] as const;
+export type InfluencerPlanKind = (typeof INFLUENCER_PLAN_KINDS)[number];
+
+export type ActorSide = "client" | "agency";
+export type ActorInfo = {
+  actorId: string;
+  actorName: string;
+  actorSide: ActorSide;
+};
+export type TrackerEvent = {
+  id: string;
+  at: number;
+  atIso: string;
+  actorId: string;
+  actorName: string;
+  actorSide: ActorSide;
+  category: "upload" | "approval" | "workflow" | "schedule";
+  action: string;
+  targetType: "workflow" | "input" | "deck" | "influencer_plan" | "calendar" | "deliverable" | "asset";
+  targetId: string;
+  targetLabel: string;
+  phase?: string | null;
+  details?: RecordData | null;
+};
+
+export function makeTrackerEvent(params: {
+  at: number;
+  actor: ActorInfo;
+  category: TrackerEvent["category"];
+  action: string;
+  targetType: TrackerEvent["targetType"];
+  targetId: string;
+  targetLabel: string;
+  phase?: string | null;
+  details?: RecordData | null;
+  id?: string;
+}): TrackerEvent {
+  return {
+    id: params.id ?? randomUUID(),
+    at: params.at,
+    atIso: new Date(params.at).toISOString(),
+    actorId: params.actor.actorId,
+    actorName: params.actor.actorName,
+    actorSide: params.actor.actorSide,
+    category: params.category,
+    action: params.action,
+    targetType: params.targetType,
+    targetId: params.targetId,
+    targetLabel: params.targetLabel,
+    ...(params.phase ? { phase: params.phase } : {}),
+    ...(params.details ? { details: structuredClone(params.details) } : {}),
+  };
+}
+
+export function appendTrackerEvent(record: RecordData, event: TrackerEvent): TrackerEvent {
+  record.tracker ??= {};
+  record.tracker[event.id] = event;
+  return event;
+}
+
+export function resolveWorkflowType(raw: unknown, defaultType: WorkflowType = "campaign"): WorkflowType {
+  if (raw === undefined || raw === null || raw === "") return defaultType;
+  const val = String(raw).trim().toLowerCase();
+  if (val === "bau" || val === "campaign") return val;
+  fail(400, "Workflow type must be 'bau' or 'campaign'.");
+  return defaultType;
+}
+
+export function resolveWorkflowColor(raw: unknown, existingWorkflows: RecordData[] = []): string {
+  if (raw === undefined || raw === null || raw === "") {
+    const used = new Set(existingWorkflows.map(w => String(w.color || "").toUpperCase()).filter(Boolean));
+    const unused = WORKFLOW_COLOR_PALETTE.find(c => !used.has(c));
+    return unused ?? WORKFLOW_COLOR_PALETTE[existingWorkflows.length % WORKFLOW_COLOR_PALETTE.length];
+  }
+  if (typeof raw !== "string") return fail(400, "Choose a colour from the supported workflow palette.");
+  const upper = raw.trim().toUpperCase();
+  if (!(WORKFLOW_COLOR_PALETTE as readonly string[]).includes(upper)) {
+    fail(400, "Choose a colour from the supported workflow palette.");
+  }
+  return upper;
+}
+
+export function computeWorkflowStage(raw: RecordData): string {
+  const wfType: WorkflowType = raw.workflowType === "bau" ? "bau" : "campaign";
+  const calStatus = raw.approvals?.calendar?.status;
+  const deckStatus = raw.approvals?.deck?.status;
+  const merged = Boolean(raw.mergedIntoCalendar);
+
+  if (wfType === "bau") {
+    if (calStatus === "approved" && deckStatus === "approved") return "ready_for_final_content";
+    if (deckStatus === "pending") return "awaiting_deck_approval";
+    if (deckStatus === "changes_requested") return "deck_changes";
+    if (calStatus === "approved") return "calendar_approved";
+    if (calStatus === "pending") return "awaiting_calendar_approval";
+    if (calStatus === "changes_requested") return "calendar_changes";
+    return "calendar_draft";
+  }
+
+  // Campaign: deck approval -> merge into calendar -> calendar approval -> final content
+  if (deckStatus === "approved" && merged && calStatus === "approved") return "ready_for_final_content";
+  if (calStatus === "pending") return "awaiting_calendar_approval";
+  if (calStatus === "changes_requested") return "calendar_changes";
+  if (deckStatus === "approved" && merged) return "merged_into_calendar";
+  if (deckStatus === "approved") return "deck_approved";
+  if (deckStatus === "pending") return "awaiting_deck_approval";
+  if (deckStatus === "changes_requested") return "deck_changes";
+  return "deck_draft";
+}
+
+export function assertWorkflowReadyForFinalContent(workflow: RecordData): void {
+  const wfType: WorkflowType = workflow.workflowType === "bau" ? "bau" : "campaign";
+  const calApproved = workflow.approvals?.calendar?.status === "approved";
+  const deckApproved = workflow.approvals?.deck?.status === "approved";
+  const merged = Boolean(workflow.mergedIntoCalendar);
+
+  if (wfType === "bau") {
+    if (!calApproved) {
+      fail(409, "BAU workflows require content calendar approval before submitting final content.", "WORKFLOW_STAGE_GATE");
+    }
+    if (!deckApproved) {
+      fail(409, "BAU workflows require deck approval before submitting final content.", "WORKFLOW_STAGE_GATE");
+    }
+    return;
+  }
+
+  if (!deckApproved) {
+    fail(409, "Campaign workflows require campaign deck approval before submitting final content.", "WORKFLOW_STAGE_GATE");
+  }
+  if (!merged) {
+    fail(409, "Merge campaign deliverables into the content calendar before submitting final content.", "WORKFLOW_STAGE_GATE");
+  }
+  if (!calApproved) {
+    fail(409, "Campaign workflows require content calendar approval before submitting final content.", "WORKFLOW_STAGE_GATE");
+  }
+}
 
 export const SUPPORTED_PLATFORMS = [
   "Instagram", "Facebook", "Google Display", "YouTube", "YouTube Shorts", "LinkedIn",
   "X", "Pinterest", "Snapchat", "Threads", "TikTok",
+] as const;
+
+export type BannerPlacementSpec = {
+  id: string;
+  platform: "YouTube" | "Facebook" | "X";
+  channelGroup: "YouTube" | "Meta" | "X";
+  label: string;
+  width: number;
+  height: number;
+  aspectRatio: string;
+  safeZone?: { width: number; height: number; note: string };
+};
+
+export const BANNER_PLACEMENT_SPECS: readonly BannerPlacementSpec[] = [
+  {
+    id: "yt_channel_banner",
+    platform: "YouTube",
+    channelGroup: "YouTube",
+    label: "YouTube Channel Banner",
+    width: 2560,
+    height: 1440,
+    aspectRatio: "16:9",
+    safeZone: { width: 1546, height: 423, note: "Text and logo safe area across TV, desktop, and mobile" },
+  },
+  {
+    id: "meta_fb_page_cover",
+    platform: "Facebook",
+    channelGroup: "Meta",
+    label: "Facebook Page Cover",
+    width: 851,
+    height: 315,
+    aspectRatio: "2.7:1",
+    safeZone: { width: 640, height: 315, note: "Centered safe area visible on mobile and desktop" },
+  },
+  {
+    id: "meta_fb_event_cover",
+    platform: "Facebook",
+    channelGroup: "Meta",
+    label: "Facebook Event Cover",
+    width: 1920,
+    height: 1005,
+    aspectRatio: "1.91:1",
+  },
+  {
+    id: "meta_fb_group_cover",
+    platform: "Facebook",
+    channelGroup: "Meta",
+    label: "Facebook Group Cover",
+    width: 1640,
+    height: 856,
+    aspectRatio: "1.91:1",
+    safeZone: { width: 1640, height: 662, note: "Keep key elements inside center vertical safe area" },
+  },
+  {
+    id: "x_header_banner",
+    platform: "X",
+    channelGroup: "X",
+    label: "X Profile Header Banner",
+    width: 1500,
+    height: 500,
+    aspectRatio: "3:1",
+    safeZone: { width: 1500, height: 360, note: "Leave bottom-left clear for profile avatar overlap" },
+  },
 ] as const;
 
 export const SUPPORTED_PLACEMENTS = [
@@ -47,11 +279,14 @@ export const SUPPORTED_PLACEMENTS = [
   "meta_ig_feed_square", "meta_ig_feed_portrait", "meta_ig_carousel", "meta_ig_reel", "meta_ig_story",
   // Meta — Facebook
   "meta_fb_feed", "meta_fb_carousel", "meta_fb_sponsored", "meta_fb_right_column", "meta_fb_reel", "meta_fb_story",
+  "meta_fb_page_cover", "meta_fb_event_cover", "meta_fb_group_cover",
   // Google Display & YouTube (Google Search Ads explicitly out of scope)
   "google_rda_landscape", "google_rda_square", "google_banner_300x250", "google_banner_728x90", "google_banner_160x600",
-  "yt_shorts", "yt_instream", "yt_infeed",
+  "yt_shorts", "yt_instream", "yt_infeed", "yt_channel_banner",
   // LinkedIn (Organic & Ads)
   "li_feed", "li_carousel", "li_sponsored",
+  // X
+  "x_header_banner",
 ] as const;
 
 export const SUPPORTED_CTAS = [
@@ -60,10 +295,10 @@ export const SUPPORTED_CTAS = [
   "INSTALL_NOW", "VISIT_SITE", "GET_OFFER", "ORDER_NOW",
 ] as const;
 
-export const SUPPORTED_TYPES = ["Post", "Carousel", "Reel", "Story", "Video", "Document"] as const;
+export const SUPPORTED_TYPES = ["Post", "Carousel", "Reel", "Story", "Video", "Document", "Banner"] as const;
 
 export const SUPPORTED_ASSET_KINDS = [
-  "thumbnail", "main", "video", "copy", "file", "image", "slide", "cover", "profile_photo", "document",
+  "thumbnail", "main", "video", "copy", "file", "image", "slide", "cover", "profile_photo", "document", "banner",
 ] as const;
 
 export function detectCreativeUploadFormat(rawFileName: string, rawMime: string): CreativeFormatSpec | null {
@@ -74,6 +309,13 @@ export function detectCreativeUploadFormat(rawFileName: string, rawMime: string)
   if ((lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg")) && (mime === "image/jpeg" || mime === "image/jpg")) return CREATIVE_FORMATS.jpeg;
   if (lowerName.endsWith(".mp4") && mime === "video/mp4") return CREATIVE_FORMATS.mp4;
   if (lowerName.endsWith(".webm") && mime === "video/webm") return CREATIVE_FORMATS.webm;
+  if (lowerName.endsWith(".xlsx") && ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream"].includes(mime)) return CREATIVE_FORMATS.xlsx;
+  if (lowerName.endsWith(".xls") && ["application/vnd.ms-excel", "application/octet-stream"].includes(mime)) return CREATIVE_FORMATS.xls;
+  if (lowerName.endsWith(".csv") && ["text/csv", "application/csv", "application/vnd.ms-excel", "text/plain"].includes(mime)) return CREATIVE_FORMATS.csv;
+  if (lowerName.endsWith(".docx") && ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/octet-stream"].includes(mime)) return CREATIVE_FORMATS.docx;
+  if (lowerName.endsWith(".doc") && ["application/msword", "application/octet-stream"].includes(mime)) return CREATIVE_FORMATS.doc;
+  if (lowerName.endsWith(".pptx") && ["application/vnd.openxmlformats-officedocument.presentationml.presentation", "application/octet-stream"].includes(mime)) return CREATIVE_FORMATS.pptx;
+  if (lowerName.endsWith(".ppt") && ["application/vnd.ms-powerpoint", "application/octet-stream"].includes(mime)) return CREATIVE_FORMATS.ppt;
   return null;
 }
 
@@ -90,6 +332,24 @@ export function validateCreativeMagic(header: Buffer, format: CreativeFormatSpec
       return header.subarray(0, WEBM_MAGIC.length).equals(WEBM_MAGIC);
     case "mp4":
       return header.subarray(4, 8).equals(MP4_FTYP);
+    case "xlsx":
+    case "docx":
+    case "pptx":
+      return header.subarray(0, ZIP_MAGIC.length).equals(ZIP_MAGIC);
+    case "xls":
+    case "doc":
+    case "ppt":
+      return header.subarray(0, OLE2_MAGIC.length).equals(OLE2_MAGIC);
+    case "csv": {
+      const sample = header.subarray(0, Math.min(header.length, 512));
+      if (sample.includes(0x00)) return false;
+      if (sample.length >= 4 && sample.subarray(0, 4).equals(ZIP_MAGIC)) return false;
+      if (sample.length >= 5 && sample.subarray(0, 5).equals(PDF_MAGIC)) return false;
+      if (sample.length >= 8 && sample.subarray(0, 8).equals(OLE2_MAGIC)) return false;
+      if (sample.length >= 2 && sample[0] === 0x4d && sample[1] === 0x5a) return false; // MZ executable
+      if (sample.length >= 4 && sample[0] === 0x7f && sample[1] === 0x45 && sample[2] === 0x4c && sample[3] === 0x46) return false; // ELF
+      return true;
+    }
     default:
       return false;
   }
@@ -97,7 +357,7 @@ export function validateCreativeMagic(header: Buffer, format: CreativeFormatSpec
 
 export function isStoredRepoFile(entry: RecordData | null | undefined): boolean {
   if (!entry || typeof entry !== "object") return false;
-  return ["pdf", "image", "video"].includes(String(entry.kind)) && Boolean(entry.objectPath);
+  return (STORED_MEDIA_KINDS as readonly string[]).includes(String(entry.kind)) && Boolean(entry.objectPath);
 }
 
 export const ALWAYS_ON_CAMPAIGN_ID = "__always_on__";
@@ -164,30 +424,136 @@ export function sanitizeCreativeFileName(raw: string, ext = "pdf"): string {
 export function sanitizePdfFileName(raw: string): string {
   return sanitizeCreativeFileName(raw || "document.pdf", "pdf");
 }
-export function projectCampaign(raw: RecordData): RecordData {
-  const rawDef = raw.defaults && typeof raw.defaults === "object" ? raw.defaults : {};
+export function projectWorkflowEntry(raw: RecordData, _external = false): RecordData {
+  const source = raw.source === "upload" ? "upload" : "link";
   return {
+    id: String(raw.id),
+    source,
+    title: String(raw.title ?? ""),
+    description: String(raw.description ?? ""),
+    ...(raw.category ? { category: String(raw.category) } : {}),
+    ...(raw.planKind ? { planKind: String(raw.planKind) } : {}),
+    ...(raw.shared !== undefined ? { shared: raw.shared === true } : {}),
+    url: source === "link" ? (raw.url ? String(raw.url) : null) : null,
+    fileName: source === "upload" ? (raw.fileName ? String(raw.fileName) : null) : null,
+    mimeType: source === "upload" ? (raw.mimeType ? String(raw.mimeType) : null) : null,
+    mediaKind: source === "upload" ? (raw.mediaKind ? String(raw.mediaKind) : null) : null,
+    sizeBytes: source === "upload" && typeof raw.sizeBytes === "number" ? raw.sizeBytes : null,
+    uploadedAt: Number(raw.uploadedAt ?? raw.createdAt ?? 0),
+    uploadedAtIso: typeof raw.uploadedAtIso === "string"
+      ? raw.uploadedAtIso
+      : raw.uploadedAt || raw.createdAt
+        ? new Date(Number(raw.uploadedAt ?? raw.createdAt)).toISOString()
+        : null,
+    uploadedBy: String(raw.uploadedBy ?? raw.createdBy ?? ""),
+    uploadedByName: String(raw.uploadedByName ?? ""),
+    uploadedBySide: raw.uploadedBySide === "client" ? "client" : "agency",
+    updatedAt: Number(raw.updatedAt ?? raw.uploadedAt ?? raw.createdAt ?? 0),
+  };
+}
+
+export function projectWorkflowApproval(raw: RecordData | null | undefined): RecordData | null {
+  if (!raw || typeof raw !== "object") return null;
+  return {
+    status: String(raw.status ?? "pending"),
+    revision: Number(raw.revision ?? 1),
+    approverUid: raw.approverUid ? String(raw.approverUid) : null,
+    requestedAt: typeof raw.requestedAt === "number" ? raw.requestedAt : null,
+    requestedAtIso: typeof raw.requestedAtIso === "string"
+      ? raw.requestedAtIso
+      : typeof raw.requestedAt === "number"
+        ? new Date(raw.requestedAt).toISOString()
+        : null,
+    requestedBy: raw.requestedBy ? String(raw.requestedBy) : null,
+    requestedByName: raw.requestedByName ? String(raw.requestedByName) : null,
+    requestedBySide: raw.requestedBySide === "client" ? "client" : "agency",
+    decidedAt: typeof raw.decidedAt === "number" ? raw.decidedAt : null,
+    decidedAtIso: typeof raw.decidedAtIso === "string"
+      ? raw.decidedAtIso
+      : typeof raw.decidedAt === "number"
+        ? new Date(raw.decidedAt).toISOString()
+        : null,
+    decidedBy: raw.decidedBy ? String(raw.decidedBy) : null,
+    decidedByName: raw.decidedByName ? String(raw.decidedByName) : null,
+    decidedBySide: raw.decidedBySide === "client" ? "client" : raw.decidedBySide === "agency" ? "agency" : null,
+    feedback: typeof raw.feedback === "string" ? raw.feedback : "",
+  };
+}
+
+export function projectWorkflow(raw: RecordData, external = false): RecordData {
+  const rawDef = raw.defaults && typeof raw.defaults === "object" ? raw.defaults : {};
+  const workflowType: WorkflowType = raw.workflowType === "bau" ? "bau" : "campaign";
+  const color = typeof raw.color === "string" && (WORKFLOW_COLOR_PALETTE as readonly string[]).includes(raw.color.toUpperCase())
+    ? raw.color.toUpperCase()
+    : WORKFLOW_COLOR_PALETTE[0];
+  const allInputs = values(raw.inputs).map(e => projectWorkflowEntry(e, external)).sort((a, b) => a.uploadedAt - b.uploadedAt);
+  const allDecks = values(raw.decks)
+    .filter(e => !external || e.shared === true)
+    .map(e => projectWorkflowEntry(e, external))
+    .sort((a, b) => a.uploadedAt - b.uploadedAt);
+  const allInfluencerPlans = values(raw.influencerPlans)
+    .filter(e => !external || e.shared === true)
+    .map(e => projectWorkflowEntry(e, external))
+    .sort((a, b) => a.uploadedAt - b.uploadedAt);
+  const approvals = {
+    calendar: projectWorkflowApproval(raw.approvals?.calendar),
+    deck: projectWorkflowApproval(raw.approvals?.deck),
+  };
+  const merged = raw.mergedIntoCalendar && typeof raw.mergedIntoCalendar === "object"
+    ? {
+        at: Number(raw.mergedIntoCalendar.at ?? 0),
+        atIso: typeof raw.mergedIntoCalendar.atIso === "string"
+          ? raw.mergedIntoCalendar.atIso
+          : new Date(Number(raw.mergedIntoCalendar.at ?? 0)).toISOString(),
+        actorId: String(raw.mergedIntoCalendar.actorId ?? ""),
+        actorName: String(raw.mergedIntoCalendar.actorName ?? ""),
+        actorSide: raw.mergedIntoCalendar.actorSide === "client" ? "client" : "agency",
+        mergedDeliverableIds: Array.isArray(raw.mergedIntoCalendar.mergedDeliverableIds)
+          ? raw.mergedIntoCalendar.mergedDeliverableIds.map(String)
+          : [],
+        mergedCount: Number(raw.mergedIntoCalendar.mergedCount ?? (Array.isArray(raw.mergedIntoCalendar.mergedDeliverableIds) ? raw.mergedIntoCalendar.mergedDeliverableIds.length : 0)),
+        targetBauWorkflowId: raw.mergedIntoCalendar.targetBauWorkflowId ? String(raw.mergedIntoCalendar.targetBauWorkflowId) : null,
+      }
+    : null;
+
+  const base: RecordData = {
     id: String(raw.id),
     clientId: String(raw.clientId),
     name: String(raw.name ?? ""),
+    workflowType,
+    color,
+    stage: computeWorkflowStage(raw),
+    calendarShared: raw.calendarShared === true,
     archived: raw.archived === true,
     archivedAt: typeof raw.archivedAt === "number" ? raw.archivedAt : null,
-    defaults: {
+    approvals,
+    mergedIntoCalendar: merged,
+    inputs: allInputs,
+    decks: allDecks,
+    influencerPlans: allInfluencerPlans,
+    revision: Number(raw.revision ?? 1),
+    createdAt: Number(raw.createdAt ?? 0),
+    updatedAt: Number(raw.updatedAt ?? 0),
+  };
+  if (!external) {
+    base.defaults = {
       platforms: Array.isArray(rawDef.platforms) ? rawDef.platforms.filter((p: any) => SUPPORTED_PLATFORMS.includes(p)) : [],
       hashtags: Array.isArray(rawDef.hashtags) ? rawDef.hashtags.map(String) : [],
       previewSpecId: typeof rawDef.previewSpecId === "string" && rawDef.previewSpecId ? rawDef.previewSpecId : null,
       profileHandle: typeof rawDef.profileHandle === "string" && rawDef.profileHandle ? rawDef.profileHandle : null,
       profileName: typeof rawDef.profileName === "string" && rawDef.profileName ? rawDef.profileName : null,
-    },
-    revision: Number(raw.revision ?? 1),
-    createdAt: Number(raw.createdAt ?? 0),
-    createdBy: String(raw.createdBy ?? ""),
-    updatedAt: Number(raw.updatedAt ?? 0),
-    updatedBy: String(raw.updatedBy ?? ""),
-  };
+    };
+    base.createdBy = String(raw.createdBy ?? "");
+    base.updatedBy = String(raw.updatedBy ?? "");
+  }
+  return base;
+}
+
+export function projectCampaign(raw: RecordData): RecordData {
+  return projectWorkflow(raw, false);
 }
 export function projectRepoEntry(raw: RecordData): RecordData {
-  const kind = ["pdf", "image", "video"].includes(String(raw.kind)) ? String(raw.kind) : "link";
+  const kind = (STORED_MEDIA_KINDS as readonly string[]).includes(String(raw.kind)) ? String(raw.kind) : "link";
   const isFile = kind !== "link";
   return {
     id: String(raw.id),
@@ -392,8 +758,17 @@ export function projectAsset(raw: RecordData, external: boolean): RecordData {
   if (typeof raw.previewUrl === "string" && raw.previewUrl) out.previewUrl = raw.previewUrl;
   if (typeof raw.width === "number") out.width = raw.width;
   if (typeof raw.height === "number") out.height = raw.height;
+  // Exact upload timestamp and actor attribution visible on both agency and client views
+  const uploadedAt = typeof raw.uploadedAt === "number" ? raw.uploadedAt : (typeof raw.updatedAt === "number" ? raw.updatedAt : undefined);
+  if (uploadedAt !== undefined) {
+    out.uploadedAt = uploadedAt;
+    out.uploadedAtIso = typeof raw.uploadedAtIso === "string" ? raw.uploadedAtIso : new Date(uploadedAt).toISOString();
+  }
+  if (typeof raw.uploadedByName === "string" && raw.uploadedByName) out.uploadedByName = raw.uploadedByName;
+  if (raw.uploadedBySide === "client" || raw.uploadedBySide === "agency") out.uploadedBySide = raw.uploadedBySide;
   if (!external) {
     if (typeof raw.slideNote === "string" && raw.slideNote) out.slideNote = raw.slideNote;
+    if (raw.uploadedBy !== undefined) out.uploadedBy = raw.uploadedBy;
     if (raw.updatedAt !== undefined) out.updatedAt = raw.updatedAt;
     if (raw.updatedBy !== undefined) out.updatedBy = raw.updatedBy;
     if (raw.history !== undefined) {
@@ -419,8 +794,10 @@ export function project(item: RecordData, external: boolean): RecordData {
     "platforms", "placements", "previewSpecId", "profileHandle", "profileName",
     "adHeadline", "adCta", "destinationUrl", "displayUrl",
     "plannedAt", "timezone", "revision", "stage", "shared", "archived", "scheduled", "createdAt", "updatedAt",
+    "inCalendar", "mergedIntoCalendarAt", "mergedIntoCalendarAtIso", "mergedIntoCalendarByName", "mergedIntoCalendarBySide",
   ];
-  const result = Object.fromEntries([...common, ...(!external ? ["ownerId", "brief", "productionDueDate", "productionDueTime", "campaignId"] : [])].map(k => [k, item[k] ?? null]));
+  const result = Object.fromEntries([...common, ...(!external ? ["ownerId", "brief", "productionDueDate", "productionDueTime", "campaignId", "importedAt", "importedAtIso", "importedBy", "importedByName", "importedBySide"] : [])].map(k => [k, item[k] ?? null]));
+  result.inCalendar = item.inCalendar === true;
   result.platforms = item.platforms ?? [];
   result.placements = Array.isArray(item.placements) ? item.placements : [];
   result.hashtags = Array.isArray(item.hashtags) ? item.hashtags : [];
@@ -443,7 +820,11 @@ export function project(item: RecordData, external: boolean): RecordData {
       : undefined;
     if (external) {
       const projectedApproval = Object.fromEntries(
-        ["revision", "approverUid", "status", "reviewAction", "minorChanges", "requiresReReview", "rework", "feedback", "decidedAt", "requestedAt"].filter(k => approval[k] !== undefined).map(k => [k, approval[k]])
+        [
+          "revision", "approverUid", "status", "reviewAction", "minorChanges", "requiresReReview", "rework", "feedback",
+          "decidedAt", "decidedAtIso", "decidedByName", "decidedBySide",
+          "requestedAt", "requestedAtIso", "requestedByName", "requestedBySide",
+        ].filter(k => approval[k] !== undefined).map(k => [k, approval[k]])
       );
       if (safeSnapshot) projectedApproval.snapshot = safeSnapshot;
       return [phase, projectedApproval];

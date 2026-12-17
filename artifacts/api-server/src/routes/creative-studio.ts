@@ -4,10 +4,18 @@ import Busboy from "busboy";
 import { getAdminAuth, getAdminDatabase } from "../lib/firebase-admin";
 import { isStaffEmail, membershipAllows, normalizeMembership, safeKey } from "../lib/client-portal";
 import {
-  ALWAYS_ON_CAMPAIGN_ID, audit, automation, automationSettings, detectCreativeUploadFormat, editable, fail, hasStudioDepartmentAccess, https, ids, invalidate,
-  isStoredRepoFile, MAX_CAROUSEL_SLIDES, MAX_CREATIVE_UPLOAD_BYTES, normalizeCampaignName, parseCampaignDefaults, permissions, project, projectAsset, projectCampaign, projectRepoEntry,
-  sanitizeCreativeFileName, strict, StudioError, SUPPORTED_ASSET_KINDS, text, timezone, validateCreativeMagic, values, type CreativeFormatSpec, type RecordData,
+  ALWAYS_ON_CAMPAIGN_ID, appendTrackerEvent, assertWorkflowReadyForFinalContent, audit, automation, automationSettings,
+  BANNER_PLACEMENT_SPECS, computeWorkflowStage, detectCreativeUploadFormat, editable, fail, hasStudioDepartmentAccess, https, ids,
+  INFLUENCER_PLAN_KINDS, invalidate, isStoredRepoFile, makeTrackerEvent, MAX_CAROUSEL_SLIDES, MAX_CREATIVE_UPLOAD_BYTES,
+  normalizeCampaignName, parseCampaignDefaults, permissions, project, projectAsset, projectCampaign, projectRepoEntry,
+  projectWorkflow, projectWorkflowEntry, resolveWorkflowColor, resolveWorkflowType, sanitizeCreativeFileName, strict, StudioError,
+  SUPPORTED_ASSET_KINDS, text, timezone, validateCreativeMagic, values, WORKFLOW_COLOR_PALETTE, WORKFLOW_INPUT_CATEGORIES,
+  type ActorInfo, type CreativeFormatSpec, type RecordData, type TrackerEvent,
 } from "../lib/creative-studio";
+import {
+  CALENDAR_IMPORT_SCHEMA, generateCalendarTemplateCsv, generateCalendarTemplateXlsx,
+  parseSpreadsheetBuffer, suggestColumnMapping, validateCalendarImportRows,
+} from "../lib/creative-studio-calendar-import";
 import { deliveryEnabled, queueStudioEmail, renderStudioEmail, studioDeliveries } from "../lib/creative-studio-email";
 import {
   normalizeStructuredReview,
@@ -20,7 +28,7 @@ import {
 import {
   adjustStorageCounters, checkStorageHealth, classifyStorageError, commitUploadReservation, computeArchivedExpiryAt,
   DAY_MS, DELIVERABLE_OBJECT_PREFIX, getRepositoryBucket, getStorageOverview, getStorageSettings, purgeSingleTrashedPdf, reconcileStorage,
-  releaseUploadReservation, REPO_OBJECT_PREFIX, reserveUploadCapacity, saveStorageSettings,
+  releaseUploadReservation, REPO_OBJECT_PREFIX, reserveUploadCapacity, saveStorageSettings, WORKFLOW_OBJECT_PREFIX,
 } from "../lib/creative-studio-storage";
 
 const router = Router();
@@ -30,6 +38,33 @@ const clientChatName = (displayName: unknown) => {
   const name = typeof displayName === "string" ? displayName.trim().slice(0, 100) : "";
   return name && !name.includes("@") ? name : "Client";
 };
+async function resolveActor(req: Request): Promise<ActorInfo> {
+  const c = ctx(req);
+  if (!c.external) {
+    return {
+      actorId: c.uid,
+      actorName: String(c.user?.name || c.email || "Agency Staff").trim().slice(0, 120),
+      actorSide: "agency",
+    };
+  }
+  let name = "Client";
+  try {
+    const rawMember = await read(`clientPortalUsers/${c.uid}`);
+    const full = [rawMember?.firstName, rawMember?.lastName].filter(Boolean).join(" ").trim();
+    if (full) name = clientChatName(full);
+    else if (rawMember?.name) name = clientChatName(rawMember.name);
+    else {
+      const authUser = await getAdminAuth().getUser(c.uid);
+      name = clientChatName(authUser.displayName);
+    }
+  } catch {
+    try {
+      const authUser = await getAdminAuth().getUser(c.uid);
+      name = clientChatName(authUser.displayName);
+    } catch { /* fallback to Client */ }
+  }
+  return { actorId: c.uid, actorName: name, actorSide: "client" };
+}
 type Context = { uid: string; email: string; external: boolean; user: RecordData; clients: RecordData[]; configs: RecordData; users: RecordData[] };
 const ctx = (req: Request): Context => (req as any).studio;
 const route = (fn: (req: Request, res: Response) => Promise<any>) => (req: Request, res: Response, next: NextFunction) => { Promise.resolve(fn(req, res)).catch(next); };
@@ -202,7 +237,7 @@ router.get("/bootstrap", route(async (req, res) => {
       clients.filter(cl => rawTax?.clients?.[cl.id]).map(cl => [cl.id, rawTax.clients[cl.id]])
     ),
   };
-  res.json({ clients, configs, owners, staffCandidates, approvers, defaults, feedbackTaxonomy, ...(campaigns !== undefined ? { campaigns } : {}), capabilities: { isClient: c.external, canAccessStudio: !c.external && hasStudioDepartmentAccess(c.user), canManageSettings: manageableClientIds.length > 0, canManageDefaults: !c.external && ["Admin", "Super Admin"].includes(c.user.role), canEdit: editableClientIds.length > 0, manageableClientIds, editableClientIds } });
+  res.json({ clients, configs, owners, staffCandidates, approvers, defaults, feedbackTaxonomy, bannerSpecs: BANNER_PLACEMENT_SPECS, workflowColorPalette: WORKFLOW_COLOR_PALETTE, ...(campaigns !== undefined ? { campaigns } : {}), capabilities: { isClient: c.external, canAccessStudio: !c.external && hasStudioDepartmentAccess(c.user), canManageSettings: manageableClientIds.length > 0, canManageDefaults: !c.external && ["Admin", "Super Admin"].includes(c.user.role), canEdit: editableClientIds.length > 0, manageableClientIds, editableClientIds } });
 }));
 router.put("/defaults", route(async (req, res) => {
   staff(req);
@@ -368,7 +403,7 @@ async function streamCreativeUpload(
         const format = detectCreativeUploadFormat(rawName, mime);
         if (!format) {
           fileStream.resume();
-          abortWith(new StudioError(400, "Unsupported file type. Upload PNG, JPG, MP4, WebM, or PDF files."));
+          abortWith(new StudioError(400, "Unsupported file type. Upload PNG, JPG, MP4, WebM, PDF, Excel (.xlsx, .xls, .csv), Word (.docx, .doc), or PowerPoint (.pptx, .ppt) files."));
           return;
         }
         detectedFormat = format;
@@ -511,6 +546,7 @@ router.post("/clients/:clientId/deliverables/:id/assets", route(async (req, res)
   const height = parseOptionalInt(b.height, 1, 20000, "Height");
   const altText = b.altText !== undefined ? text(b.altText, 1000, false) : undefined;
   const slideNote = b.slideNote !== undefined ? text(b.slideNote, 2000, false) : undefined;
+  const actor = await resolveActor(req);
   const item = await mutate(req, i => {
     if (i.archived) fail(409, "Restore before editing.");
     i.assets ??= {};
@@ -530,8 +566,15 @@ router.post("/clients/:clientId/deliverables/:id/assets", route(async (req, res)
       ...(slideNote !== undefined ? { slideNote } : previous?.slideNote ? { slideNote: previous.slideNote } : {}),
       ...(width !== undefined ? { width } : previous?.width !== undefined ? { width: previous.width } : {}),
       ...(height !== undefined ? { height } : previous?.height !== undefined ? { height: previous.height } : {}),
-      revision: (previous?.revision ?? 0) + 1, updatedAt: now, updatedBy: ctx(req).uid, history,
+      revision: (previous?.revision ?? 0) + 1,
+      uploadedAt: now, uploadedAtIso: new Date(now).toISOString(),
+      uploadedBy: actor.actorId, uploadedByName: actor.actorName, uploadedBySide: actor.actorSide,
+      updatedAt: now, updatedBy: ctx(req).uid, history,
     };
+    appendTrackerEvent(i, makeTrackerEvent({
+      at: now, actor, category: "upload", action: "asset_linked",
+      targetType: "asset", targetId: id, targetLabel: label, phase: b.phase,
+    }));
     invalidate(i, b.phase);
   }, "asset_revision");
   res.json({ deliverable: project(item, false) });
@@ -571,6 +614,7 @@ router.post("/clients/:clientId/deliverables/:id/assets/upload", route(async (re
 
     // Live re-authorization before mutating deliverable
     await staffScope(req, false, false);
+    const actor = await resolveActor(req);
 
     req.body = { revision: rev };
     const now = Date.now();
@@ -610,10 +654,20 @@ router.post("/clients/:clientId/deliverables/:id/assets/upload", route(async (re
         ...(width !== undefined ? { width } : {}),
         ...(height !== undefined ? { height } : {}),
         revision: (previous?.revision ?? 0) + 1,
+        uploadedAt: now,
+        uploadedAtIso: new Date(now).toISOString(),
+        uploadedBy: actor.actorId,
+        uploadedByName: actor.actorName,
+        uploadedBySide: actor.actorSide,
         updatedAt: now,
         updatedBy: uid,
         history,
       };
+      appendTrackerEvent(i, makeTrackerEvent({
+        at: now, actor, category: "upload", action: "asset_uploaded",
+        targetType: "asset", targetId: assetId, targetLabel: label, phase,
+        details: { fileName: uploaded.fileName, mimeType: uploaded.format.mimeType, sizeBytes: uploaded.sizeBytes },
+      }));
       invalidate(i, phase as "reference" | "final");
     }, "asset_upload");
 
@@ -775,6 +829,15 @@ router.post("/clients/:clientId/deliverables/:id/actions", route(async (req, res
   let savedReviewRound: StructuredReviewRound | null = null;
   let savedReviewSummary = "";
   const link = b.link ? https(b.link) : null;
+  const actor = await resolveActor(req);
+  let linkedWorkflow: RecordData | null = null;
+  if (b.action === "request_approval" && b.phase === "final") {
+    const preCheck = await itemFor(req);
+    if (preCheck.campaignId && preCheck.campaignId !== ALWAYS_ON_CAMPAIGN_ID) {
+      linkedWorkflow = await read(`creativeStudio/campaigns/${preCheck.clientId}/${preCheck.campaignId}`);
+      if (linkedWorkflow) assertWorkflowReadyForFinalContent(linkedWorkflow);
+    }
+  }
   if (b.action === "duplicate") {
     const original = await itemFor(req);
     if (original.revision !== b.revision) fail(409, "Reload the current revision.");
@@ -807,16 +870,27 @@ router.post("/clients/:clientId/deliverables/:id/actions", route(async (req, res
     if (b.action === "archive") { i.archived = true; i.scheduled = null; i.reminderEpoch = Date.now(); }
     if (b.action === "restore") { i.archived = false; i.reminderEpoch = Date.now(); }
     if (b.action === "request_approval") {
-      if (b.phase === "final" && i.approvals?.reference?.status !== "approved") fail(409, "Reference approval is required first.");
+      if (b.phase === "final") {
+        if (linkedWorkflow) {
+          assertWorkflowReadyForFinalContent(linkedWorkflow);
+        } else if (i.approvals?.reference?.status !== "approved") {
+          fail(409, "Reference approval is required first.");
+        }
+      }
       const assets = values(i.assets).filter(a => a.phase === b.phase);
       if (!assets.length) fail(400, "Add an asset for this approval phase.");
       if (b.phase === "reference") invalidate(i);
+      const reqNow = Date.now();
       i.shared = true; i.scheduled = null; i.approvals ??= {};
       i.approvals[b.phase] = {
         revision: i.revision + 1,
         approverUid: b.approverUid,
         status: "pending",
-        requestedAt: Date.now(),
+        requestedAt: reqNow,
+        requestedAtIso: new Date(reqNow).toISOString(),
+        requestedBy: actor.actorId,
+        requestedByName: actor.actorName,
+        requestedBySide: actor.actorSide,
         snapshot: {
           caption: i.caption ?? "",
           description: i.description ?? "",
@@ -848,10 +922,19 @@ router.post("/clients/:clientId/deliverables/:id/actions", route(async (req, res
             ...(a.altText ? { altText: a.altText } : {}),
             ...(typeof a.width === "number" ? { width: a.width } : {}),
             ...(typeof a.height === "number" ? { height: a.height } : {}),
+            ...(typeof a.uploadedAt === "number" ? { uploadedAt: a.uploadedAt } : {}),
+            ...(a.uploadedAtIso ? { uploadedAtIso: a.uploadedAtIso } : {}),
+            ...(a.uploadedByName ? { uploadedByName: a.uploadedByName } : {}),
+            ...(a.uploadedBySide ? { uploadedBySide: a.uploadedBySide } : {}),
           })),
         },
       };
       i.stage = b.phase === "reference" ? "awaiting_reference" : "awaiting_final";
+      appendTrackerEvent(i, makeTrackerEvent({
+        at: reqNow, actor, category: "approval", action: "approval_requested",
+        targetType: "deliverable", targetId: i.id, targetLabel: String(i.title || "Deliverable"), phase: b.phase,
+        details: { approverUid: b.approverUid },
+      }));
     }
     if (b.action === "decide") {
       const a = i.approvals?.[b.phase];
@@ -885,19 +968,50 @@ router.post("/clients/:clientId/deliverables/:id/actions", route(async (req, res
           reviewRoundId: round.id,
           feedback: summaryText,
           decidedAt: now,
+          decidedAtIso: new Date(now).toISOString(),
+          decidedBy: actor.actorId,
+          decidedByName: actor.actorName,
+          decidedBySide: actor.actorSide,
           actor: c.uid,
         });
         i.stage = approvesStage ? (b.phase === "reference" ? "in_production" : "final_approved") : `${b.phase}_changes`;
+        appendTrackerEvent(i, makeTrackerEvent({
+          at: now, actor, category: "approval", action: approvesStage ? "approved" : "changes_requested",
+          targetType: "deliverable", targetId: i.id, targetLabel: String(i.title || "Deliverable"), phase: b.phase,
+          details: { reviewAction: round.reviewAction, feedback: summaryText },
+        }));
       } else {
-        Object.assign(a, { status: b.decision, reviewAction: b.decision, feedback, decidedAt: now, actor: c.uid });
+        Object.assign(a, {
+          status: b.decision, reviewAction: b.decision, feedback,
+          decidedAt: now, decidedAtIso: new Date(now).toISOString(),
+          decidedBy: actor.actorId, decidedByName: actor.actorName, decidedBySide: actor.actorSide,
+          actor: c.uid,
+        });
         i.stage = b.decision === "changes_requested" ? `${b.phase}_changes` : b.phase === "reference" ? "in_production" : "final_approved";
+        appendTrackerEvent(i, makeTrackerEvent({
+          at: now, actor, category: "approval", action: b.decision === "approved" ? "approved" : "changes_requested",
+          targetType: "deliverable", targetId: i.id, targetLabel: String(i.title || "Deliverable"), phase: b.phase,
+          ...(feedback ? { details: { feedback } } : {}),
+        }));
       }
     }
     if (b.action === "schedule") {
       if (i.stage !== "final_approved" || i.approvals?.final?.status !== "approved" || !i.plannedAt || !i.platforms?.length) fail(409, "Current final approval, posting time and platforms required.");
-      i.scheduled = { at: Date.now(), actor: c.uid, link };
+      const schedNow = Date.now();
+      i.scheduled = { at: schedNow, atIso: new Date(schedNow).toISOString(), actor: c.uid, actorName: actor.actorName, actorSide: actor.actorSide, link };
+      appendTrackerEvent(i, makeTrackerEvent({
+        at: schedNow, actor, category: "schedule", action: "scheduled",
+        targetType: "deliverable", targetId: i.id, targetLabel: String(i.title || "Deliverable"),
+        ...(link ? { details: { link } } : {}),
+      }));
     }
-    if (b.action === "unschedule") i.scheduled = null;
+    if (b.action === "unschedule") {
+      i.scheduled = null;
+      appendTrackerEvent(i, makeTrackerEvent({
+        at: Date.now(), actor, category: "schedule", action: "unscheduled",
+        targetType: "deliverable", targetId: i.id, targetLabel: String(i.title || "Deliverable"),
+      }));
+    }
     if (b.action === "remind" && !["awaiting_reference", "awaiting_final"].includes(i.stage)) fail(409, "No pending approval.");
   }, b.action);
   let emailError: string | undefined;
@@ -955,6 +1069,12 @@ router.patch("/clients/:clientId/deliverables/:id/feedback/:roundId/items/:itemI
   res.json({ deliverable: project(item, false) });
 }));
 router.get("/clients/:clientId/deliverables/:id/activity", route(async (req, res) => { staff(req); const item = await itemFor(req); res.json({ activity: values(item.activity).sort((a, b) => a.at - b.at) }); }));
+router.get("/clients/:clientId/deliverables/:id/tracker", route(async (req, res) => {
+  const item = await itemFor(req);
+  await scope(req);
+  const tracker = values(item.tracker).sort((a, b) => Number(a.at ?? 0) - Number(b.at ?? 0));
+  res.json({ tracker });
+}));
 router.get("/clients/:clientId/deliverables/:id/messages/:thread", route(async (req, res) => {
   const item = await itemFor(req), thread = String(req.params.thread);
   if (!["internal", "client"].includes(thread) || (ctx(req).external && thread !== "client")) fail(403, "Thread access denied.");
@@ -1013,9 +1133,10 @@ router.get("/clients/:clientId/campaigns", route(async (req, res) => {
 
 router.post("/clients/:clientId/campaigns", route(async (req, res) => {
   const { clientId } = await staffScope(req, false, true);
-  strict(req.body, ["name", "defaults"]);
+  strict(req.body, ["name", "defaults", "workflowType", "color"]);
   const name = text(req.body.name, 120, true);
   const defaults = parseCampaignDefaults(req.body.defaults);
+  const workflowType = resolveWorkflowType(req.body.workflowType, "campaign");
   const normalizedName = normalizeCampaignName(name);
   const existing = values(await read(`creativeStudio/campaigns/${clientId}`));
   const dup = existing.find(c => normalizeCampaignName(String(c.name ?? "")) === normalizedName);
@@ -1028,8 +1149,17 @@ router.post("/clients/:clientId/campaigns", route(async (req, res) => {
       "DUPLICATE_CAMPAIGN"
     );
   }
+  const color = resolveWorkflowColor(req.body.color, existing);
   const now = Date.now(), id = randomUUID(), uid = ctx(req).uid;
-  const record = { id, clientId, name, normalizedName, archived: false, archivedAt: null, defaults, revision: 1, createdAt: now, createdBy: uid, updatedAt: now, updatedBy: uid };
+  const record: RecordData = {
+    id, clientId, name, normalizedName, workflowType, color,
+    stage: computeWorkflowStage({ workflowType }),
+    calendarShared: false,
+    archived: false, archivedAt: null, defaults,
+    approvals: {}, mergedIntoCalendar: null,
+    inputs: {}, decks: {}, influencerPlans: {}, tracker: {},
+    revision: 1, createdAt: now, createdBy: uid, updatedAt: now, updatedBy: uid,
+  };
   await db().ref(`creativeStudio/campaigns/${clientId}/${id}`).set(record);
   res.status(201).json({ campaign: projectCampaign(record) });
 }));
@@ -1038,13 +1168,15 @@ router.patch("/clients/:clientId/campaigns/:campaignId", route(async (req, res) 
   const { clientId } = await staffScope(req, true, true);
   const campaignId = String(req.params.campaignId);
   if (!safeKey(campaignId)) fail(400, "Invalid campaign.");
-  strict(req.body, ["revision", "name", "archived", "defaults"]);
+  strict(req.body, ["revision", "name", "archived", "defaults", "workflowType", "color"]);
   if (!Number.isInteger(req.body.revision) || req.body.revision < 1) fail(400, "Current revision required.");
   const nextName = req.body.name !== undefined ? text(req.body.name, 120, true) : undefined;
   if (req.body.archived !== undefined && typeof req.body.archived !== "boolean") fail(400, "archived must be a boolean.");
   const nextDefaults = req.body.defaults !== undefined ? parseCampaignDefaults(req.body.defaults) : undefined;
-  if (nextName === undefined && req.body.archived === undefined && nextDefaults === undefined) {
-    fail(400, "Provide a name, archived state, or defaults to update.");
+  const nextWorkflowType = req.body.workflowType !== undefined ? resolveWorkflowType(req.body.workflowType) : undefined;
+  const nextColor = req.body.color !== undefined ? resolveWorkflowColor(req.body.color) : undefined;
+  if (nextName === undefined && req.body.archived === undefined && nextDefaults === undefined && nextWorkflowType === undefined && nextColor === undefined) {
+    fail(400, "Provide a name, archived state, workflow type, colour, or defaults to update.");
   }
 
   if (nextName !== undefined) {
@@ -1079,6 +1211,13 @@ router.patch("/clients/:clientId/campaigns/:campaignId", route(async (req, res) 
       if (nextDefaults !== undefined) {
         updated.defaults = nextDefaults;
       }
+      if (nextWorkflowType !== undefined) {
+        updated.workflowType = nextWorkflowType;
+      }
+      if (nextColor !== undefined) {
+        updated.color = nextColor;
+      }
+      updated.stage = computeWorkflowStage(updated);
       return updated;
     }, undefined, false);
     if (notFound) fail(404, "Campaign not found.");
@@ -1113,6 +1252,9 @@ router.post("/clients/:clientId/campaigns/:campaignId/bulk-action", route(async 
   if (action === "apply_defaults") {
     if (!campaign) fail(400, "Shared defaults are only available on named campaigns.");
   }
+  if (action === "request_approval" && req.body.phase === "final" && campaign) {
+    assertWorkflowReadyForFinalContent(campaign);
+  }
 
   const allItems = values(await read(`creativeStudio/items/${clientId}`))
     .filter(item => item.campaignId === campaignId);
@@ -1141,7 +1283,7 @@ router.post("/clients/:clientId/campaigns/:campaignId/bulk-action", route(async 
       continue;
     }
     if (action === "request_approval") {
-      if (req.body.phase === "final" && item.approvals?.reference?.status !== "approved") {
+      if (req.body.phase === "final" && !campaign && item.approvals?.reference?.status !== "approved") {
         skipped.push({ id: item.id, title: item.title || "Untitled", reason: "Needs reference approval first" });
         continue;
       }
@@ -1217,7 +1359,7 @@ router.post("/clients/:clientId/campaigns/:campaignId/bulk-action", route(async 
           }
         } else if (action === "request_approval") {
           const phase = req.body.phase as "reference" | "final";
-          if (phase === "final" && next.approvals?.reference?.status !== "approved") {
+          if (phase === "final" && !campaign && next.approvals?.reference?.status !== "approved") {
             skipReason = "Needs reference approval first"; return;
           }
           const phaseAssets = values(next.assets).filter(a => a.phase === phase);
@@ -1261,6 +1403,999 @@ router.post("/clients/:clientId/campaigns/:campaignId/bulk-action", route(async 
   }
 
   res.json({ action, campaignId, updatedCount: updated.length, skippedCount: skipped.length, updated, skipped });
+}));
+
+// ── BAU & Campaign Workflows (staff + authorized external clients) ─────────
+
+async function loadWorkflow(clientId: string, workflowId: string, external: boolean): Promise<RecordData> {
+  if (!safeKey(workflowId)) fail(400, "Invalid workflow.");
+  const wf = await read(`creativeStudio/campaigns/${clientId}/${workflowId}`);
+  if (!wf || (external && wf.archived === true)) fail(404, "Workflow not found.");
+  return wf as RecordData;
+}
+
+async function mutateWorkflow(
+  clientId: string,
+  workflowId: string,
+  expectedRevision: number | null,
+  transform: (wf: RecordData, now: number) => void,
+  uid: string
+): Promise<RecordData> {
+  const ref = db().ref(`creativeStudio/campaigns/${clientId}/${workflowId}`);
+  const now = Date.now();
+  let notFound = false;
+  const retain = () => {};
+  ref.on("value", retain, () => {});
+  try {
+    await ref.once("value");
+    const result = await ref.transaction(raw => {
+      if (!raw) { notFound = true; return; }
+      if (expectedRevision !== null && raw.revision !== expectedRevision) return;
+      const next = structuredClone(raw);
+      transform(next, now);
+      next.stage = computeWorkflowStage(next);
+      next.revision = Number(raw.revision ?? 1) + 1;
+      next.updatedAt = now;
+      next.updatedBy = uid;
+      return next;
+    }, undefined, false);
+    if (notFound) fail(404, "Workflow not found.");
+    if (!result.committed) fail(409, "This workflow changed. Reload before trying again.", "REVISION_CONFLICT");
+    return result.snapshot.val() as RecordData;
+  } finally {
+    ref.off("value", retain);
+  }
+}
+
+router.get("/clients/:clientId/workflows", route(async (req, res) => {
+  const { clientId } = await scope(req);
+  const externalView = ctx(req).external || req.query.preview === "client";
+  const all = values(await read(`creativeStudio/campaigns/${clientId}`))
+    .filter(w => !externalView || w.archived !== true)
+    .map(w => projectWorkflow(w, externalView))
+    .sort((a, b) => {
+      if (a.archived !== b.archived) return a.archived ? 1 : -1;
+      return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+    });
+  await scope(req);
+  res.json({ workflows: all, colorPalette: WORKFLOW_COLOR_PALETTE, bannerSpecs: BANNER_PLACEMENT_SPECS });
+}));
+
+router.get("/clients/:clientId/workflows/:workflowId", route(async (req, res) => {
+  const { clientId } = await scope(req);
+  const externalView = ctx(req).external || req.query.preview === "client";
+  const wf = await loadWorkflow(clientId, String(req.params.workflowId), externalView);
+  const deliverables = values(await read(`creativeStudio/items/${clientId}`))
+    .filter(i => i.campaignId === wf.id && (!externalView || (i.shared && !i.archived)))
+    .map(i => project(i, externalView));
+  await scope(req);
+  res.json({ workflow: projectWorkflow(wf, externalView), deliverables });
+}));
+
+router.get("/clients/:clientId/workflows/:workflowId/tracker", route(async (req, res) => {
+  const { clientId } = await scope(req);
+  const externalView = ctx(req).external || req.query.preview === "client";
+  const wf = await loadWorkflow(clientId, String(req.params.workflowId), externalView);
+  const eventsById = new Map<string, TrackerEvent>();
+  for (const ev of values(wf.tracker)) {
+    eventsById.set(String(ev.id), ev as TrackerEvent);
+  }
+  const items = values(await read(`creativeStudio/items/${clientId}`))
+    .filter(i => i.campaignId === wf.id && (!externalView || (i.shared && !i.archived)));
+  for (const item of items) {
+    for (const ev of values(item.tracker)) {
+      if (!eventsById.has(String(ev.id))) {
+        eventsById.set(String(ev.id), ev as TrackerEvent);
+      }
+    }
+  }
+  await scope(req);
+  const tracker = [...eventsById.values()].sort((a, b) => Number(a.at ?? 0) - Number(b.at ?? 0));
+  res.json({ tracker });
+}));
+
+// Workflow Inputs — BOTH agency staff AND assigned external clients
+router.post("/clients/:clientId/workflows/:workflowId/inputs/links", route(async (req, res) => {
+  const { clientId } = await scope(req);
+  const c = ctx(req);
+  const workflowId = String(req.params.workflowId);
+  await loadWorkflow(clientId, workflowId, c.external);
+  strict(req.body, ["title", "url", "category", "description"]);
+  const title = text(req.body.title, 200, true);
+  const url = https(req.body.url);
+  const category = req.body.category !== undefined && req.body.category !== "" ? String(req.body.category) : "other";
+  if (!(WORKFLOW_INPUT_CATEGORIES as readonly string[]).includes(category)) fail(400, "Invalid workflow input category.");
+  const description = req.body.description === undefined ? "" : text(req.body.description, 2000, false);
+  const actor = await resolveActor(req);
+  const id = randomUUID();
+
+  const wf = await mutateWorkflow(clientId, workflowId, null, (w, now) => {
+    if (w.archived) fail(409, "Restore this workflow before attaching inputs.");
+    w.inputs ??= {};
+    w.inputs[id] = {
+      id, source: "link", title, description, category, url,
+      uploadedAt: now, uploadedAtIso: new Date(now).toISOString(),
+      uploadedBy: actor.actorId, uploadedByName: actor.actorName, uploadedBySide: actor.actorSide,
+      updatedAt: now,
+    };
+    appendTrackerEvent(w, makeTrackerEvent({
+      at: now, actor, category: "upload", action: "input_linked",
+      targetType: "input", targetId: id, targetLabel: title,
+      details: { inputCategory: category },
+    }));
+  }, c.uid);
+
+  res.status(201).json({ workflow: projectWorkflow(wf, c.external), input: projectWorkflowEntry(wf.inputs[id], c.external) });
+}));
+
+router.post("/clients/:clientId/workflows/:workflowId/inputs/upload", route(async (req, res) => {
+  const { clientId } = await scope(req);
+  const c = ctx(req);
+  const workflowId = String(req.params.workflowId);
+  const existingWf = await loadWorkflow(clientId, workflowId, c.external);
+  if (existingWf.archived) fail(409, "Restore this workflow before uploading inputs.");
+  const entryId = randomUUID();
+
+  const uploaded = await streamCreativeUpload(req, {
+    clientId,
+    entryId,
+    buildObjectPath: (format) => `${WORKFLOW_OBJECT_PREFIX}${clientId}/${workflowId}/inputs/${entryId}.${format.ext}`,
+    uid: c.uid,
+  });
+
+  let committed = false;
+  try {
+    const title = text(uploaded.fields.title || uploaded.fileName.replace(/\.[^.]+$/i, ""), 200, true);
+    const category = uploaded.fields.category?.trim() || "other";
+    if (!(WORKFLOW_INPUT_CATEGORIES as readonly string[]).includes(category)) fail(400, "Invalid workflow input category.");
+    const description = uploaded.fields.description ? text(uploaded.fields.description, 2000, false) : "";
+
+    await scope(req);
+    const actor = await resolveActor(req);
+
+    const wf = await mutateWorkflow(clientId, workflowId, null, (w, now) => {
+      if (w.archived) fail(409, "Restore this workflow before uploading inputs.");
+      w.inputs ??= {};
+      w.inputs[entryId] = {
+        id: entryId, source: "upload", title, description, category, url: null,
+        fileName: uploaded.fileName, mimeType: uploaded.format.mimeType, mediaKind: uploaded.format.mediaKind,
+        sizeBytes: uploaded.sizeBytes, objectPath: uploaded.objectPath,
+        uploadedAt: now, uploadedAtIso: new Date(now).toISOString(),
+        uploadedBy: actor.actorId, uploadedByName: actor.actorName, uploadedBySide: actor.actorSide,
+        updatedAt: now,
+      };
+      appendTrackerEvent(w, makeTrackerEvent({
+        at: now, actor, category: "upload", action: "input_uploaded",
+        targetType: "input", targetId: entryId, targetLabel: title,
+        details: { inputCategory: category, fileName: uploaded.fileName, mimeType: uploaded.format.mimeType, sizeBytes: uploaded.sizeBytes },
+      }));
+    }, c.uid);
+
+    await commitUploadReservation(uploaded.reservationId, uploaded.sizeBytes);
+    committed = true;
+    res.status(201).json({ workflow: projectWorkflow(wf, c.external), input: projectWorkflowEntry(wf.inputs[entryId], c.external) });
+  } catch (err) {
+    if (!committed) await uploaded.cleanup();
+    throw err;
+  }
+}));
+
+// Workflow Decks (BAU Deck & Campaign Deck) — Staff upload/link/share
+router.post("/clients/:clientId/workflows/:workflowId/decks/links", route(async (req, res) => {
+  const { clientId } = await staffScope(req, false, false);
+  const workflowId = String(req.params.workflowId);
+  await loadWorkflow(clientId, workflowId, false);
+  strict(req.body, ["title", "url", "description", "shared"]);
+  const title = text(req.body.title, 200, true);
+  const url = https(req.body.url);
+  const description = req.body.description === undefined ? "" : text(req.body.description, 2000, false);
+  const shared = req.body.shared === true;
+  const actor = await resolveActor(req);
+  const id = randomUUID();
+
+  const wf = await mutateWorkflow(clientId, workflowId, null, (w, now) => {
+    if (w.archived) fail(409, "Restore this workflow before attaching decks.");
+    w.decks ??= {};
+    w.decks[id] = {
+      id, source: "link", title, description, url, shared,
+      uploadedAt: now, uploadedAtIso: new Date(now).toISOString(),
+      uploadedBy: actor.actorId, uploadedByName: actor.actorName, uploadedBySide: actor.actorSide,
+      updatedAt: now,
+    };
+    appendTrackerEvent(w, makeTrackerEvent({
+      at: now, actor, category: "upload", action: "deck_linked",
+      targetType: "deck", targetId: id, targetLabel: title,
+      details: { shared },
+    }));
+  }, ctx(req).uid);
+
+  res.status(201).json({ workflow: projectWorkflow(wf, false), deck: projectWorkflowEntry(wf.decks[id], false) });
+}));
+
+router.post("/clients/:clientId/workflows/:workflowId/decks/upload", route(async (req, res) => {
+  const { clientId } = await staffScope(req, false, false);
+  const workflowId = String(req.params.workflowId);
+  const existingWf = await loadWorkflow(clientId, workflowId, false);
+  if (existingWf.archived) fail(409, "Restore this workflow before uploading decks.");
+  const entryId = randomUUID();
+  const uid = ctx(req).uid;
+
+  const uploaded = await streamCreativeUpload(req, {
+    clientId,
+    entryId,
+    buildObjectPath: (format) => `${WORKFLOW_OBJECT_PREFIX}${clientId}/${workflowId}/decks/${entryId}.${format.ext}`,
+    uid,
+  });
+
+  let committed = false;
+  try {
+    const title = text(uploaded.fields.title || uploaded.fileName.replace(/\.[^.]+$/i, ""), 200, true);
+    const description = uploaded.fields.description ? text(uploaded.fields.description, 2000, false) : "";
+    const shared = uploaded.fields.shared === "true" || uploaded.fields.shared === "1";
+
+    await staffScope(req, false, false);
+    const actor = await resolveActor(req);
+
+    const wf = await mutateWorkflow(clientId, workflowId, null, (w, now) => {
+      if (w.archived) fail(409, "Restore this workflow before uploading decks.");
+      w.decks ??= {};
+      w.decks[entryId] = {
+        id: entryId, source: "upload", title, description, url: null, shared,
+        fileName: uploaded.fileName, mimeType: uploaded.format.mimeType, mediaKind: uploaded.format.mediaKind,
+        sizeBytes: uploaded.sizeBytes, objectPath: uploaded.objectPath,
+        uploadedAt: now, uploadedAtIso: new Date(now).toISOString(),
+        uploadedBy: actor.actorId, uploadedByName: actor.actorName, uploadedBySide: actor.actorSide,
+        updatedAt: now,
+      };
+      appendTrackerEvent(w, makeTrackerEvent({
+        at: now, actor, category: "upload", action: "deck_uploaded",
+        targetType: "deck", targetId: entryId, targetLabel: title,
+        details: { shared, fileName: uploaded.fileName, mimeType: uploaded.format.mimeType, sizeBytes: uploaded.sizeBytes },
+      }));
+    }, uid);
+
+    await commitUploadReservation(uploaded.reservationId, uploaded.sizeBytes);
+    committed = true;
+    res.status(201).json({ workflow: projectWorkflow(wf, false), deck: projectWorkflowEntry(wf.decks[entryId], false) });
+  } catch (err) {
+    if (!committed) await uploaded.cleanup();
+    throw err;
+  }
+}));
+
+router.patch("/clients/:clientId/workflows/:workflowId/decks/:deckId", route(async (req, res) => {
+  const { clientId } = await staffScope(req, false, false);
+  const workflowId = String(req.params.workflowId), deckId = String(req.params.deckId);
+  if (!safeKey(deckId)) fail(400, "Invalid deck.");
+  strict(req.body, ["shared", "title", "description"]);
+  if (req.body.shared !== undefined && typeof req.body.shared !== "boolean") fail(400, "shared must be a boolean.");
+  const nextTitle = req.body.title !== undefined ? text(req.body.title, 200, true) : undefined;
+  const nextDesc = req.body.description !== undefined ? text(req.body.description, 2000, false) : undefined;
+  const actor = await resolveActor(req);
+
+  const wf = await mutateWorkflow(clientId, workflowId, null, (w, now) => {
+    const deck = w.decks?.[deckId];
+    if (!deck) fail(404, "Deck not found.");
+    if (req.body.shared !== undefined) deck.shared = req.body.shared;
+    if (nextTitle !== undefined) deck.title = nextTitle;
+    if (nextDesc !== undefined) deck.description = nextDesc;
+    deck.updatedAt = now;
+    if (req.body.shared !== undefined) {
+      appendTrackerEvent(w, makeTrackerEvent({
+        at: now, actor, category: "workflow", action: req.body.shared ? "deck_shared" : "deck_unshared",
+        targetType: "deck", targetId: deckId, targetLabel: String(deck.title || "Deck"),
+      }));
+    }
+  }, ctx(req).uid);
+
+  res.json({ workflow: projectWorkflow(wf, false), deck: projectWorkflowEntry(wf.decks[deckId], false) });
+}));
+
+// Campaign Influencer Plans (Excel sheets & decks) — Staff upload/link/share on Campaign workflows
+router.post("/clients/:clientId/workflows/:workflowId/influencer-plans/links", route(async (req, res) => {
+  const { clientId } = await staffScope(req, false, false);
+  const workflowId = String(req.params.workflowId);
+  const existingWf = await loadWorkflow(clientId, workflowId, false);
+  if (existingWf.workflowType === "bau") fail(400, "Influencer plans are only supported on Campaign workflows.");
+  strict(req.body, ["title", "url", "planKind", "description", "shared"]);
+  const title = text(req.body.title, 200, true);
+  const url = https(req.body.url);
+  const planKind = req.body.planKind !== undefined && req.body.planKind !== "" ? String(req.body.planKind) : "sheet";
+  if (!(INFLUENCER_PLAN_KINDS as readonly string[]).includes(planKind)) fail(400, "Invalid influencer plan kind.");
+  const description = req.body.description === undefined ? "" : text(req.body.description, 2000, false);
+  const shared = req.body.shared === true;
+  const actor = await resolveActor(req);
+  const id = randomUUID();
+
+  const wf = await mutateWorkflow(clientId, workflowId, null, (w, now) => {
+    if (w.archived) fail(409, "Restore this workflow before attaching influencer plans.");
+    if (w.workflowType === "bau") fail(400, "Influencer plans are only supported on Campaign workflows.");
+    w.influencerPlans ??= {};
+    w.influencerPlans[id] = {
+      id, source: "link", title, description, planKind, url, shared,
+      uploadedAt: now, uploadedAtIso: new Date(now).toISOString(),
+      uploadedBy: actor.actorId, uploadedByName: actor.actorName, uploadedBySide: actor.actorSide,
+      updatedAt: now,
+    };
+    appendTrackerEvent(w, makeTrackerEvent({
+      at: now, actor, category: "upload", action: "influencer_plan_linked",
+      targetType: "influencer_plan", targetId: id, targetLabel: title,
+      details: { planKind, shared },
+    }));
+  }, ctx(req).uid);
+
+  res.status(201).json({ workflow: projectWorkflow(wf, false), influencerPlan: projectWorkflowEntry(wf.influencerPlans[id], false) });
+}));
+
+router.post("/clients/:clientId/workflows/:workflowId/influencer-plans/upload", route(async (req, res) => {
+  const { clientId } = await staffScope(req, false, false);
+  const workflowId = String(req.params.workflowId);
+  const existingWf = await loadWorkflow(clientId, workflowId, false);
+  if (existingWf.archived) fail(409, "Restore this workflow before uploading influencer plans.");
+  if (existingWf.workflowType === "bau") fail(400, "Influencer plans are only supported on Campaign workflows.");
+  const entryId = randomUUID();
+  const uid = ctx(req).uid;
+
+  const uploaded = await streamCreativeUpload(req, {
+    clientId,
+    entryId,
+    buildObjectPath: (format) => `${WORKFLOW_OBJECT_PREFIX}${clientId}/${workflowId}/influencer-plans/${entryId}.${format.ext}`,
+    uid,
+  });
+
+  let committed = false;
+  try {
+    const title = text(uploaded.fields.title || uploaded.fileName.replace(/\.[^.]+$/i, ""), 200, true);
+    const defaultKind = uploaded.format.mediaKind === "presentation" || uploaded.format.mediaKind === "pdf" ? "deck" : "sheet";
+    const planKind = uploaded.fields.planKind?.trim() || defaultKind;
+    if (!(INFLUENCER_PLAN_KINDS as readonly string[]).includes(planKind)) fail(400, "Invalid influencer plan kind.");
+    const description = uploaded.fields.description ? text(uploaded.fields.description, 2000, false) : "";
+    const shared = uploaded.fields.shared === "true" || uploaded.fields.shared === "1";
+
+    await staffScope(req, false, false);
+    const actor = await resolveActor(req);
+
+    const wf = await mutateWorkflow(clientId, workflowId, null, (w, now) => {
+      if (w.archived) fail(409, "Restore this workflow before uploading influencer plans.");
+      if (w.workflowType === "bau") fail(400, "Influencer plans are only supported on Campaign workflows.");
+      w.influencerPlans ??= {};
+      w.influencerPlans[entryId] = {
+        id: entryId, source: "upload", title, description, planKind, url: null, shared,
+        fileName: uploaded.fileName, mimeType: uploaded.format.mimeType, mediaKind: uploaded.format.mediaKind,
+        sizeBytes: uploaded.sizeBytes, objectPath: uploaded.objectPath,
+        uploadedAt: now, uploadedAtIso: new Date(now).toISOString(),
+        uploadedBy: actor.actorId, uploadedByName: actor.actorName, uploadedBySide: actor.actorSide,
+        updatedAt: now,
+      };
+      appendTrackerEvent(w, makeTrackerEvent({
+        at: now, actor, category: "upload", action: "influencer_plan_uploaded",
+        targetType: "influencer_plan", targetId: entryId, targetLabel: title,
+        details: { planKind, shared, fileName: uploaded.fileName, mimeType: uploaded.format.mimeType, sizeBytes: uploaded.sizeBytes },
+      }));
+    }, uid);
+
+    await commitUploadReservation(uploaded.reservationId, uploaded.sizeBytes);
+    committed = true;
+    res.status(201).json({ workflow: projectWorkflow(wf, false), influencerPlan: projectWorkflowEntry(wf.influencerPlans[entryId], false) });
+  } catch (err) {
+    if (!committed) await uploaded.cleanup();
+    throw err;
+  }
+}));
+
+router.patch("/clients/:clientId/workflows/:workflowId/influencer-plans/:planId", route(async (req, res) => {
+  const { clientId } = await staffScope(req, false, false);
+  const workflowId = String(req.params.workflowId), planId = String(req.params.planId);
+  if (!safeKey(planId)) fail(400, "Invalid influencer plan.");
+  strict(req.body, ["shared", "title", "description"]);
+  if (req.body.shared !== undefined && typeof req.body.shared !== "boolean") fail(400, "shared must be a boolean.");
+  const nextTitle = req.body.title !== undefined ? text(req.body.title, 200, true) : undefined;
+  const nextDesc = req.body.description !== undefined ? text(req.body.description, 2000, false) : undefined;
+  const actor = await resolveActor(req);
+
+  const wf = await mutateWorkflow(clientId, workflowId, null, (w, now) => {
+    const plan = w.influencerPlans?.[planId];
+    if (!plan) fail(404, "Influencer plan not found.");
+    if (req.body.shared !== undefined) plan.shared = req.body.shared;
+    if (nextTitle !== undefined) plan.title = nextTitle;
+    if (nextDesc !== undefined) plan.description = nextDesc;
+    plan.updatedAt = now;
+    if (req.body.shared !== undefined) {
+      appendTrackerEvent(w, makeTrackerEvent({
+        at: now, actor, category: "workflow", action: req.body.shared ? "influencer_plan_shared" : "influencer_plan_unshared",
+        targetType: "influencer_plan", targetId: planId, targetLabel: String(plan.title || "Influencer Plan"),
+      }));
+    }
+  }, ctx(req).uid);
+
+  res.json({ workflow: projectWorkflow(wf, false), influencerPlan: projectWorkflowEntry(wf.influencerPlans[planId], false) });
+}));
+
+// Private download stream for workflow files (inputs, decks, influencerPlans)
+router.get("/clients/:clientId/workflows/:workflowId/files/:section/:fileId/download", route(async (req, res) => {
+  const { clientId } = await scope(req);
+  const c = ctx(req);
+  const workflowId = String(req.params.workflowId);
+  const section = String(req.params.section);
+  const fileId = String(req.params.fileId);
+  if (!["inputs", "decks", "influencerPlans"].includes(section) || !safeKey(fileId)) fail(400, "Invalid workflow file.");
+  const wf = await loadWorkflow(clientId, workflowId, c.external);
+  const entry = wf[section]?.[fileId];
+  if (!entry || entry.source !== "upload" || !entry.objectPath) fail(404, "Workflow file not found.");
+  if (c.external && section !== "inputs" && entry.shared !== true) fail(404, "Workflow file not found.");
+  const expectedPrefix = `${WORKFLOW_OBJECT_PREFIX}${clientId}/${workflowId}/`;
+  if (!String(entry.objectPath).startsWith(expectedPrefix)) fail(403, "Access denied.");
+
+  const { bucket } = getRepositoryBucket();
+  const file = bucket.file(entry.objectPath);
+  let exists = false;
+  try { [exists] = await file.exists(); } catch (err: any) { throw classifyStorageError(err); }
+  if (!exists) fail(404, "Stored workflow file could not be found in private storage.");
+
+  await scope(req);
+
+  const mimeType = String(entry.mimeType || "application/octet-stream");
+  const ext = String(entry.objectPath).split(".").pop() || "bin";
+  const safeFile = sanitizeCreativeFileName(entry.fileName || `${entry.title}.${ext}`, ext);
+  const disposition = req.query.inline === "1" ? "inline" : "attachment";
+  res.setHeader("Content-Type", mimeType);
+  res.setHeader("Content-Disposition", `${disposition}; filename="${safeFile.replace(/"/g, "")}"`);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Cache-Control", "private, no-store");
+  if (typeof entry.sizeBytes === "number" && entry.sizeBytes > 0) {
+    res.setHeader("Content-Length", String(entry.sizeBytes));
+  }
+
+  await new Promise<void>((resolve, reject) => {
+    const stream = file.createReadStream();
+    stream.on("error", (err: any) => reject(classifyStorageError(err)));
+    res.on("finish", resolve);
+    stream.pipe(res);
+  });
+}));
+
+// Workflow Actions: share_calendar, submit_calendar, submit_deck, decide, merge_to_calendar
+router.post("/clients/:clientId/workflows/:workflowId/actions", route(async (req, res) => {
+  const { clientId } = await scope(req);
+  const c = ctx(req);
+  const workflowId = String(req.params.workflowId);
+  strict(req.body, [
+    "revision", "action", "target", "approverUid", "decision", "feedback",
+    "targetBauWorkflowId", "deliverableIds", "submitForApproval",
+  ]);
+  const b = req.body;
+  if (!Number.isInteger(b.revision) || b.revision < 1) fail(400, "Current revision required.");
+  if (!["share_calendar", "submit_calendar", "submit_deck", "decide", "merge_to_calendar"].includes(b.action)) {
+    fail(400, "Unknown workflow action.");
+  }
+  if (b.action !== "decide") staff(req);
+  if (b.action === "decide") {
+    if (!c.external) fail(403, "Assigned client approver required.");
+    if (!["calendar", "deck"].includes(b.target)) fail(400, "Approval target must be 'calendar' or 'deck'.");
+    if (!["approved", "changes_requested"].includes(b.decision)) fail(400, "Decision must be 'approved' or 'changes_requested'.");
+  }
+  const feedback = b.feedback === undefined ? "" : text(b.feedback, 5000);
+  if (b.action === "decide" && b.decision === "changes_requested" && !feedback) {
+    fail(400, "Feedback is required when requesting changes.");
+  }
+  if (["submit_calendar", "submit_deck"].includes(b.action) || (b.action === "merge_to_calendar" && b.submitForApproval === true)) {
+    await checkApprover(clientId, b.approverUid);
+  }
+
+  const currentWf = await loadWorkflow(clientId, workflowId, c.external);
+  if (currentWf.archived) fail(409, "Restore this workflow before taking actions.");
+  const actor = await resolveActor(req);
+
+  // Pre-load workflow deliverables if needed for calendar submit or merge
+  const clientItems = ["share_calendar", "submit_calendar", "merge_to_calendar"].includes(b.action)
+    ? values(await read(`creativeStudio/items/${clientId}`)).filter(i => i.campaignId === workflowId && !i.archived)
+    : [];
+
+  let targetBauWorkflowId: string | null = null;
+  if (b.action === "merge_to_calendar") {
+    if (currentWf.workflowType === "bau") {
+      fail(400, "Only Campaign workflows can be merged into the content calendar.");
+    }
+    if (currentWf.approvals?.deck?.status !== "approved") {
+      fail(409, "Campaign workflows require campaign deck approval before merging deliverables into the content calendar.", "WORKFLOW_STAGE_GATE");
+    }
+    if (b.targetBauWorkflowId !== undefined && b.targetBauWorkflowId !== null && b.targetBauWorkflowId !== "") {
+      if (typeof b.targetBauWorkflowId !== "string" || !safeKey(b.targetBauWorkflowId)) fail(400, "Invalid target BAU workflow.");
+      const targetBau = await read(`creativeStudio/campaigns/${clientId}/${b.targetBauWorkflowId}`);
+      if (!targetBau || targetBau.archived === true || targetBau.workflowType !== "bau") {
+        fail(400, "Target BAU workflow must be an active BAU workflow for this client.");
+      }
+      targetBauWorkflowId = b.targetBauWorkflowId;
+    }
+  }
+
+  let deliverablesToMerge: RecordData[] = [];
+  if (b.action === "merge_to_calendar") {
+    if (Array.isArray(b.deliverableIds) && b.deliverableIds.length > 0) {
+      const requested = new Set(b.deliverableIds.map(String));
+      deliverablesToMerge = clientItems.filter(i => requested.has(i.id));
+      if (deliverablesToMerge.length !== requested.size) {
+        fail(400, "All selected deliverables must belong to this campaign and be active.");
+      }
+    } else {
+      deliverablesToMerge = clientItems;
+    }
+    if (!deliverablesToMerge.length) {
+      fail(400, "Create at least one campaign deliverable before merging into the content calendar.");
+    }
+  }
+
+  const wf = await mutateWorkflow(clientId, workflowId, b.revision, (w, now) => {
+    if (w.archived) fail(409, "Restore this workflow before taking actions.");
+    const wfType = w.workflowType === "bau" ? "bau" : "campaign";
+    w.approvals ??= {};
+
+    if (b.action === "share_calendar") {
+      w.calendarShared = true;
+      appendTrackerEvent(w, makeTrackerEvent({
+        at: now, actor, category: "workflow", action: "calendar_shared",
+        targetType: "calendar", targetId: w.id, targetLabel: `${w.name} — Content Calendar`,
+      }));
+    }
+
+    if (b.action === "submit_calendar") {
+      if (wfType === "campaign") {
+        if (w.approvals.deck?.status !== "approved") {
+          fail(409, "Campaign workflows require campaign deck approval before submitting the content calendar.", "WORKFLOW_STAGE_GATE");
+        }
+        if (!w.mergedIntoCalendar) {
+          fail(409, "Merge campaign deliverables into the content calendar before submitting the calendar for approval.", "WORKFLOW_STAGE_GATE");
+        }
+      }
+      w.calendarShared = true;
+      w.approvals.calendar = {
+        status: "pending",
+        revision: Number(w.revision ?? 1) + 1,
+        approverUid: b.approverUid,
+        requestedAt: now,
+        requestedAtIso: new Date(now).toISOString(),
+        requestedBy: actor.actorId,
+        requestedByName: actor.actorName,
+        requestedBySide: actor.actorSide,
+        feedback: "",
+      };
+      appendTrackerEvent(w, makeTrackerEvent({
+        at: now, actor, category: "approval", action: "calendar_submitted",
+        targetType: "calendar", targetId: w.id, targetLabel: `${w.name} — Content Calendar`,
+        details: { approverUid: b.approverUid },
+      }));
+    }
+
+    if (b.action === "submit_deck") {
+      if (wfType === "bau" && w.approvals.calendar?.status !== "approved") {
+        fail(409, "BAU workflows require content calendar approval before submitting the deck.", "WORKFLOW_STAGE_GATE");
+      }
+      const decksList = values(w.decks);
+      if (!decksList.length) {
+        fail(400, "Upload or link a deck before submitting for approval.");
+      }
+      // Automatically share attached decks so the client approver can review them.
+      for (const d of decksList) {
+        if (w.decks?.[d.id]) w.decks[d.id].shared = true;
+      }
+      w.approvals.deck = {
+        status: "pending",
+        revision: Number(w.revision ?? 1) + 1,
+        approverUid: b.approverUid,
+        requestedAt: now,
+        requestedAtIso: new Date(now).toISOString(),
+        requestedBy: actor.actorId,
+        requestedByName: actor.actorName,
+        requestedBySide: actor.actorSide,
+        feedback: "",
+      };
+      appendTrackerEvent(w, makeTrackerEvent({
+        at: now, actor, category: "approval", action: "deck_submitted",
+        targetType: "deck", targetId: w.id, targetLabel: `${w.name} — Deck`,
+        details: { approverUid: b.approverUid, deckCount: decksList.length },
+      }));
+    }
+
+    if (b.action === "decide") {
+      const target = b.target as "calendar" | "deck";
+      const approval = w.approvals[target];
+      if (!approval || approval.status !== "pending" || approval.approverUid !== c.uid) {
+        fail(403, "No pending approval assigned to you.");
+      }
+      approval.status = b.decision;
+      approval.feedback = feedback;
+      approval.decidedAt = now;
+      approval.decidedAtIso = new Date(now).toISOString();
+      approval.decidedBy = actor.actorId;
+      approval.decidedByName = actor.actorName;
+      approval.decidedBySide = actor.actorSide;
+      appendTrackerEvent(w, makeTrackerEvent({
+        at: now, actor, category: "approval",
+        action: `${target}_${b.decision}`,
+        targetType: target, targetId: w.id,
+        targetLabel: `${w.name} — ${target === "calendar" ? "Content Calendar" : "Deck"}`,
+        ...(feedback ? { details: { feedback } } : {}),
+      }));
+    }
+
+    if (b.action === "merge_to_calendar") {
+      if (wfType !== "campaign") fail(400, "Only Campaign workflows can be merged into the content calendar.");
+      if (w.approvals.deck?.status !== "approved") {
+        fail(409, "Campaign workflows require campaign deck approval before merging deliverables into the content calendar.", "WORKFLOW_STAGE_GATE");
+      }
+      const mergedIds = deliverablesToMerge.map(d => d.id);
+      w.calendarShared = true;
+      w.mergedIntoCalendar = {
+        at: now,
+        atIso: new Date(now).toISOString(),
+        actorId: actor.actorId,
+        actorName: actor.actorName,
+        actorSide: actor.actorSide,
+        mergedDeliverableIds: mergedIds,
+        mergedCount: mergedIds.length,
+        targetBauWorkflowId,
+      };
+      appendTrackerEvent(w, makeTrackerEvent({
+        at: now, actor, category: "workflow", action: "merged_into_calendar",
+        targetType: "calendar", targetId: w.id, targetLabel: `${w.name} — Content Calendar`,
+        details: { mergedCount: mergedIds.length, mergedDeliverableIds: mergedIds, targetBauWorkflowId },
+      }));
+
+      if (b.submitForApproval === true) {
+        w.approvals.calendar = {
+          status: "pending",
+          revision: Number(w.revision ?? 1) + 1,
+          approverUid: b.approverUid,
+          requestedAt: now,
+          requestedAtIso: new Date(now).toISOString(),
+          requestedBy: actor.actorId,
+          requestedByName: actor.actorName,
+          requestedBySide: actor.actorSide,
+          feedback: "",
+        };
+        appendTrackerEvent(w, makeTrackerEvent({
+          at: now, actor, category: "approval", action: "calendar_submitted",
+          targetType: "calendar", targetId: w.id, targetLabel: `${w.name} — Content Calendar`,
+          details: { approverUid: b.approverUid, submittedWithMerge: true },
+        }));
+      }
+    }
+  }, c.uid);
+
+  // Mark merged deliverables in RTDB when merge_to_calendar succeeded
+  if (b.action === "merge_to_calendar" && deliverablesToMerge.length > 0) {
+    const mergeNow = wf.mergedIntoCalendar?.at ?? Date.now();
+    const mergeIso = wf.mergedIntoCalendar?.atIso ?? new Date(mergeNow).toISOString();
+    await Promise.all(deliverablesToMerge.map(async d => {
+      const ref = db().ref(`creativeStudio/items/${clientId}/${d.id}`);
+      const retain = () => {};
+      ref.on("value", retain, () => {});
+      try {
+        await ref.once("value");
+        await ref.transaction(raw => {
+          if (!raw || raw.archived) return;
+          const next = structuredClone(raw);
+          next.inCalendar = true;
+          next.shared = true;
+          next.mergedIntoCalendarAt = mergeNow;
+          next.mergedIntoCalendarAtIso = mergeIso;
+          next.mergedIntoCalendarBy = actor.actorId;
+          next.mergedIntoCalendarByName = actor.actorName;
+          next.mergedIntoCalendarBySide = actor.actorSide;
+          next.revision = Number(raw.revision ?? 1) + 1;
+          next.updatedAt = mergeNow;
+          audit(next, actor.actorId, "merged_into_calendar", mergeNow, { workflowId });
+          appendTrackerEvent(next, makeTrackerEvent({
+            at: mergeNow, actor, category: "workflow", action: "merged_into_calendar",
+            targetType: "deliverable", targetId: next.id, targetLabel: String(next.title || "Deliverable"),
+            details: { workflowId, targetBauWorkflowId },
+          }));
+          return next;
+        }, undefined, false);
+      } finally {
+        ref.off("value", retain);
+      }
+    }));
+  }
+
+  res.json({ workflow: projectWorkflow(wf, c.external) });
+}));
+
+// ── Schema-Based Calendar Import (staff-only) ──────────────────────────────
+
+function bufferSpreadsheetUpload(req: Request): Promise<{
+  fields: Record<string, string>;
+  fileName: string;
+  formatKey: "xlsx" | "csv";
+  buffer: Buffer;
+}> {
+  const ct = String(req.headers["content-type"] ?? "").toLowerCase();
+  if (!ct.includes("multipart/form-data")) fail(400, "Upload a CSV or XLSX spreadsheet using multipart/form-data.");
+  const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
+  return new Promise((resolve, reject) => {
+    const formFields: Record<string, string> = {};
+    let fileSeen = false;
+    let fileName = "";
+    let formatKey: "xlsx" | "csv" | null = null;
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    let aborted = false;
+
+    const abortWith = (err: Error) => {
+      if (aborted) return;
+      aborted = true;
+      reject(err);
+    };
+
+    const bb = Busboy({
+      headers: req.headers,
+      limits: { files: 1, fileSize: MAX_IMPORT_BYTES, fields: 20, fieldSize: 32768 },
+    });
+
+    bb.on("field", (name, val) => { formFields[name] = val; });
+
+    bb.on("file", (_fieldName, fileStream, info) => {
+      if (fileSeen) { fileStream.resume(); return; }
+      fileSeen = true;
+      const rawName = info.filename || "";
+      const mime = String(info.mimeType || "").toLowerCase();
+      const format = detectCreativeUploadFormat(rawName, mime);
+      if (!format || (format.formatKey !== "xlsx" && format.formatKey !== "csv")) {
+        fileStream.resume();
+        abortWith(new StudioError(400, "Calendar import supports .xlsx and .csv spreadsheets."));
+        return;
+      }
+      formatKey = format.formatKey;
+      fileName = sanitizeCreativeFileName(rawName, format.ext);
+
+      fileStream.on("data", (chunk: Buffer) => {
+        if (aborted) return;
+        totalBytes += chunk.length;
+        if (totalBytes > MAX_IMPORT_BYTES) {
+          fileStream.resume();
+          abortWith(new StudioError(413, "Spreadsheet exceeds the 10 MB import size limit."));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      fileStream.on("limit", () => abortWith(new StudioError(413, "Spreadsheet exceeds the 10 MB import size limit.")));
+      fileStream.on("error", (err: Error) => abortWith(new StudioError(400, `Upload error: ${err.message}`)));
+    });
+
+    bb.on("error", (err: Error) => abortWith(new StudioError(400, `Upload error: ${err.message}`)));
+    bb.on("finish", () => {
+      if (aborted) return;
+      if (!fileSeen || !formatKey) {
+        abortWith(new StudioError(400, "A .xlsx or .csv spreadsheet file is required."));
+        return;
+      }
+      const buffer = Buffer.concat(chunks);
+      if (buffer.length === 0) {
+        abortWith(new StudioError(400, "Uploaded spreadsheet is empty."));
+        return;
+      }
+      const spec = formatKey === "xlsx" ? detectCreativeUploadFormat("a.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")! : detectCreativeUploadFormat("a.csv", "text/csv")!;
+      if (!validateCreativeMagic(buffer, spec)) {
+        abortWith(new StudioError(400, `Invalid ${formatKey.toUpperCase()} file signature.`));
+        return;
+      }
+      resolve({ fields: formFields, fileName, formatKey, buffer });
+    });
+
+    req.pipe(bb);
+  });
+}
+
+async function resolveClientEditorsMap(client: RecordData, config: RecordData): Promise<{
+  byEmail: Map<string, string>;
+  byId: Set<string>;
+}> {
+  const allUsers = values(await read("users"));
+  const byEmail = new Map<string, string>();
+  const byId = new Set<string>();
+  for (const u of allUsers) {
+    if (u.disabled === true || u.active === false || u.archived) continue;
+    if (!permissions(u, client, config).editor) continue;
+    const id = String(u.id);
+    byId.add(id);
+    if (typeof u.email === "string" && u.email) byEmail.set(u.email.toLowerCase(), id);
+  }
+  return { byEmail, byId };
+}
+
+router.get("/clients/:clientId/calendar-import/template", route(async (req, res) => {
+  await staffScope(req, false, true);
+  const format = String(req.query.format || "xlsx").toLowerCase();
+  if (format === "json") {
+    res.json({ schema: CALENDAR_IMPORT_SCHEMA });
+    return;
+  }
+  if (format === "csv") {
+    const csv = generateCalendarTemplateCsv();
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", 'attachment; filename="creative-studio-calendar-template.csv"');
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.send(csv);
+    return;
+  }
+  if (format === "xlsx") {
+    const buf = await generateCalendarTemplateXlsx();
+    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    res.setHeader("Content-Disposition", 'attachment; filename="creative-studio-calendar-template.xlsx"');
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.send(buf);
+    return;
+  }
+  fail(400, "Unsupported template format. Use 'xlsx', 'csv', or 'json'.");
+}));
+
+router.post("/clients/:clientId/calendar-import/preview", route(async (req, res) => {
+  const { clientId, client, config } = await staffScope(req, false, false);
+  const uploaded = await bufferSpreadsheetUpload(req);
+
+  let overrideMapping: RecordData | null = null;
+  if (uploaded.fields.columnMapping?.trim()) {
+    try { overrideMapping = JSON.parse(uploaded.fields.columnMapping); }
+    catch { fail(400, "columnMapping must be valid JSON."); }
+  }
+  if (uploaded.fields.workflowId?.trim()) {
+    await validateCampaignRef(clientId, uploaded.fields.workflowId.trim(), null);
+  }
+
+  const editors = await resolveClientEditorsMap(client, config);
+  const defaultOwnerId = uploaded.fields.defaultOwnerId?.trim() || String(ctx(req).user.id);
+  if (!editors.byId.has(defaultOwnerId)) fail(400, "Select an authorized active creative owner as defaultOwnerId.");
+  const defaultTimezone = uploaded.fields.defaultTimezone?.trim()
+    ? timezone(uploaded.fields.defaultTimezone.trim())
+    : String(config.timezone || "Asia/Kolkata");
+
+  const { headers, rows } = await parseSpreadsheetBuffer(uploaded.buffer, uploaded.formatKey);
+  if (!headers.length) fail(400, "Uploaded spreadsheet has no header row.");
+  const { suggestedMapping, appliedMapping } = suggestColumnMapping(headers, overrideMapping);
+  const validated = validateCalendarImportRows(rows, appliedMapping, {
+    defaultTimezone,
+    defaultOwnerId,
+    authorizedEditorsByEmail: editors.byEmail,
+  });
+
+  const validCount = validated.filter(r => r.valid).length;
+  res.json({
+    fileName: uploaded.fileName,
+    headers,
+    suggestedMapping,
+    appliedMapping,
+    schema: CALENDAR_IMPORT_SCHEMA,
+    totalRows: validated.length,
+    validCount,
+    invalidCount: validated.length - validCount,
+    rows: validated,
+  });
+}));
+
+router.post("/clients/:clientId/calendar-import/commit", route(async (req, res) => {
+  const { clientId, client, config } = await staffScope(req, false, false);
+  const actor = await resolveActor(req);
+  const editors = await resolveClientEditorsMap(client, config);
+  const ct = String(req.headers["content-type"] ?? "").toLowerCase();
+
+  let workflowId: string | null = null;
+  let validatedRows: Array<{ rowNumber: number; valid: boolean; errors: string[]; parsed: RecordData | null }> = [];
+  let skipInvalid = true;
+
+  if (ct.includes("multipart/form-data")) {
+    const uploaded = await bufferSpreadsheetUpload(req);
+    skipInvalid = uploaded.fields.skipInvalid !== "false";
+    let overrideMapping: RecordData | null = null;
+    if (uploaded.fields.columnMapping?.trim()) {
+      try { overrideMapping = JSON.parse(uploaded.fields.columnMapping); }
+      catch { fail(400, "columnMapping must be valid JSON."); }
+    }
+    if (uploaded.fields.workflowId?.trim()) {
+      workflowId = await validateCampaignRef(clientId, uploaded.fields.workflowId.trim(), null);
+    }
+    const defaultOwnerId = uploaded.fields.defaultOwnerId?.trim() || String(ctx(req).user.id);
+    if (!editors.byId.has(defaultOwnerId)) fail(400, "Select an authorized active creative owner as defaultOwnerId.");
+    const defaultTimezone = uploaded.fields.defaultTimezone?.trim()
+      ? timezone(uploaded.fields.defaultTimezone.trim())
+      : String(config.timezone || "Asia/Kolkata");
+
+    const { headers, rows } = await parseSpreadsheetBuffer(uploaded.buffer, uploaded.formatKey);
+    if (!headers.length) fail(400, "Uploaded spreadsheet has no header row.");
+    const { appliedMapping } = suggestColumnMapping(headers, overrideMapping);
+    validatedRows = validateCalendarImportRows(rows, appliedMapping, {
+      defaultTimezone,
+      defaultOwnerId,
+      authorizedEditorsByEmail: editors.byEmail,
+    });
+  } else {
+    strict(req.body, ["workflowId", "defaultOwnerId", "rows", "skipInvalid"]);
+    skipInvalid = req.body.skipInvalid !== false;
+    if (req.body.workflowId !== undefined && req.body.workflowId !== null && req.body.workflowId !== "") {
+      workflowId = await validateCampaignRef(clientId, req.body.workflowId, null);
+    }
+    if (!Array.isArray(req.body.rows) || req.body.rows.length === 0 || req.body.rows.length > 500) {
+      fail(400, "Provide between 1 and 500 calendar rows to import.");
+    }
+    const defaultOwnerId = req.body.defaultOwnerId ? String(req.body.defaultOwnerId) : String(ctx(req).user.id);
+    if (!editors.byId.has(defaultOwnerId)) fail(400, "Select an authorized active creative owner.");
+
+    validatedRows = req.body.rows.map((row: any, idx: number) => {
+      try {
+        const candidate = { ...row, ownerId: row.ownerId || defaultOwnerId, brief: row.brief ?? "" };
+        const cleaned = editable(candidate, true);
+        if (!editors.byId.has(cleaned.ownerId)) fail(400, "Owner is not an authorized active editor for this client.");
+        return { rowNumber: idx + 2, valid: true, errors: [], parsed: cleaned };
+      } catch (err: any) {
+        return { rowNumber: idx + 2, valid: false, errors: [err?.message || "Invalid row."], parsed: null };
+      }
+    });
+  }
+
+  const invalidRows = validatedRows.filter(r => !r.valid);
+  const validRows = validatedRows.filter(r => r.valid && r.parsed);
+  if (!skipInvalid && invalidRows.length > 0) {
+    fail(400, `Import aborted: ${invalidRows.length} row(s) failed validation.`);
+  }
+  if (!validRows.length) {
+    fail(400, "No valid calendar rows to import.");
+  }
+
+  await staffScope(req, false, false);
+  const now = Date.now();
+  const nowIso = new Date(now).toISOString();
+  const created: RecordData[] = [];
+
+  for (const row of validRows) {
+    const id = randomUUID();
+    const item: RecordData = {
+      ...row.parsed!,
+      campaignId: workflowId,
+      inCalendar: true,
+      importedAt: now,
+      importedAtIso: nowIso,
+      importedBy: actor.actorId,
+      importedByName: actor.actorName,
+      importedBySide: actor.actorSide,
+      id,
+      clientId,
+      revision: 1,
+      stage: "internal_draft",
+      shared: false,
+      archived: false,
+      scheduled: null,
+      assets: {},
+      approvals: {},
+      tracker: {},
+      createdAt: now,
+      updatedAt: now,
+    };
+    audit(item, actor.actorId, "calendar_imported", now, { rowNumber: row.rowNumber, workflowId });
+    appendTrackerEvent(item, makeTrackerEvent({
+      at: now, actor, category: "upload", action: "calendar_imported",
+      targetType: "deliverable", targetId: id, targetLabel: String(item.title),
+      details: { rowNumber: row.rowNumber, workflowId },
+    }));
+    await db().ref(`creativeStudio/items/${clientId}/${id}`).set(item);
+    created.push(project(item, false));
+  }
+
+  if (workflowId && workflowId !== ALWAYS_ON_CAMPAIGN_ID) {
+    await mutateWorkflow(clientId, workflowId, null, (w, ts) => {
+      appendTrackerEvent(w, makeTrackerEvent({
+        at: ts, actor, category: "upload", action: "calendar_imported",
+        targetType: "calendar", targetId: w.id, targetLabel: `${w.name} — Content Calendar`,
+        details: { importedCount: created.length, skippedCount: invalidRows.length },
+      }));
+    }, actor.actorId);
+  }
+
+  res.status(201).json({
+    workflowId,
+    importedCount: created.length,
+    skippedCount: invalidRows.length,
+    deliverables: created,
+    errors: invalidRows.map(r => ({ rowNumber: r.rowNumber, errors: r.errors })),
+  });
 }));
 
 // ── Repository (staff-only) ────────────────────────────────────────────────

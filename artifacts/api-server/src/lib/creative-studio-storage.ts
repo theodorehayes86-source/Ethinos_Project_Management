@@ -7,6 +7,7 @@ import { logger } from "./logger";
 
 export const REPO_OBJECT_PREFIX = "creative-studio-repo/";
 export const DELIVERABLE_OBJECT_PREFIX = "creative-studio-deliverables/";
+export const WORKFLOW_OBJECT_PREFIX = "creative-studio-workflows/";
 export const DAY_MS = 86_400_000;
 export const RESERVATION_TTL_MS = 30 * 60_000; // 30 minutes
 export const ORPHAN_GRACE_MS = 60 * 60_000; // 1 hour
@@ -509,20 +510,22 @@ export async function reconcileStorage(now = Date.now()): Promise<{
 
   try {
     const { bucket } = getRepositoryBucket();
-    const [[repoFiles], [deliverableFiles]] = await Promise.all([
+    const [[repoFiles], [deliverableFiles], [workflowFiles]] = await Promise.all([
       bucket.getFiles({ prefix: REPO_OBJECT_PREFIX }),
       bucket.getFiles({ prefix: DELIVERABLE_OBJECT_PREFIX }),
+      bucket.getFiles({ prefix: WORKFLOW_OBJECT_PREFIX }),
     ]);
     const actualByPath = new Map<string, { size: number; createdAt: number; file: any }>();
-    for (const file of [...repoFiles, ...deliverableFiles]) {
+    for (const file of [...repoFiles, ...deliverableFiles, ...workflowFiles]) {
       const size = Number(file.metadata?.size ?? 0);
       const createdAt = Date.parse(file.metadata?.timeCreated ?? "") || 0;
       actualByPath.set(file.name, { size: Number.isFinite(size) ? size : 0, createdAt, file });
     }
 
-    const [allRepo, allItems] = await Promise.all([
+    const [allRepo, allItems, allCampaigns] = await Promise.all([
       read("creativeStudio/repository"),
       read("creativeStudio/items"),
+      read("creativeStudio/campaigns"),
     ]);
     const referencedPaths = new Set<string>();
     let liveBytes = 0;
@@ -536,6 +539,20 @@ export async function reconcileStorage(now = Date.now()): Promise<{
         const bytes = actual ? actual.size : Number(entry.sizeBytes ?? 0);
         if (entry.status === "trashed") trashBytes += bytes;
         else liveBytes += bytes;
+      }
+    }
+
+    for (const clientWorkflows of Object.values(allCampaigns ?? {})) {
+      for (const wf of values(clientWorkflows)) {
+        for (const section of ["inputs", "decks", "influencerPlans"] as const) {
+          for (const entry of values(wf[section])) {
+            if (entry.objectPath && !referencedPaths.has(entry.objectPath)) {
+              referencedPaths.add(entry.objectPath);
+              const actual = actualByPath.get(entry.objectPath);
+              liveBytes += actual ? actual.size : Number(entry.sizeBytes ?? 0);
+            }
+          }
+        }
       }
     }
 
