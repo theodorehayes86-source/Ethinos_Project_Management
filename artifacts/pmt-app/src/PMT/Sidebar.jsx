@@ -122,9 +122,9 @@ const Sidebar = ({ activeTab, setActiveTab, setSelectedClient, isMinimized, setI
         >
           {!logoError ? (
             <img
-              src={isDark ? (isMinimized ? '/ethinos-logo-yellow.png' : '/ethinos-logo-yellow.png') : (isMinimized ? '/ethinos-icon.png' : '/ethinos-logo.png')}
+              src={isDark ? (isMinimized ? '/ethinos-icon-yellow.png' : '/ethinos-logo-yellow.png') : (isMinimized ? '/ethinos-icon.png' : '/ethinos-logo.png')}
               alt="Ethinos"
-              className={`${isMinimized ? (isDark ? 'h-4 w-auto px-1' : 'h-8 w-8') : (isDark ? 'h-7 w-auto' : 'h-8 w-auto')} object-contain`}
+              className={`${isMinimized ? 'h-8 w-8' : (isDark ? 'h-7 w-auto' : 'h-8 w-auto')} object-contain`}
               onError={() => setLogoError(true)}
             />
           ) : (
@@ -178,14 +178,14 @@ const Sidebar = ({ activeTab, setActiveTab, setSelectedClient, isMinimized, setI
 
         {/* Download Timer Widget card */}
         {!isMinimized ? (
-          <div className="px-3 py-3 bg-indigo-50/80 rounded-2xl border border-indigo-200/60 shadow-sm backdrop-blur-sm">
+          <div className="sunrise-timer-card px-3 py-3 bg-indigo-50/80 rounded-2xl border border-indigo-200/60 shadow-sm backdrop-blur-sm">
             <div className="flex items-center gap-2 mb-2">
-              <div className="w-6 h-6 rounded-lg bg-white border border-indigo-200/60 flex items-center justify-center flex-shrink-0 overflow-hidden p-0.5">
-                <img src="/ethinos-icon.png" alt="Ethinos" className="w-full h-full object-contain" />
+              <div className="sunrise-timer-icon w-6 h-6 rounded-lg bg-white border border-indigo-200/60 flex items-center justify-center flex-shrink-0 overflow-hidden p-0.5">
+                <img src={isDark ? '/ethinos-icon-yellow.png' : '/ethinos-icon.png'} alt="Ethinos" className="w-full h-full object-contain" />
               </div>
               <div className="flex-1 min-w-0">
-                <p className="text-[9px] font-black text-indigo-600 uppercase tracking-widest leading-none">Ethinos Timer Pro</p>
-                <p className="text-[8px] text-slate-400 leading-none mt-0.5">
+                <p className="sunrise-timer-title text-[9px] font-black text-indigo-600 uppercase tracking-widest leading-none">Ethinos Timer Pro</p>
+                <p className="sunrise-timer-sub text-[8px] text-slate-400 leading-none mt-0.5">
                   {loading ? (
                     <span className="flex items-center gap-0.5"><Loader2 size={7} className="animate-spin" /> checking…</span>
                   ) : (winVersion && macVersion && winVersion !== macVersion) ? (
@@ -246,9 +246,9 @@ const Sidebar = ({ activeTab, setActiveTab, setSelectedClient, isMinimized, setI
         )}
 
         {!isMinimized && (
-          <div className="px-3 py-3 bg-white/60 rounded-2xl border border-white/80 shadow-sm backdrop-blur-sm text-center">
+          <div className="sunrise-footer-card px-3 py-3 bg-white/60 rounded-2xl border border-white/80 shadow-sm backdrop-blur-sm text-center">
             <p className="text-[8px] font-semibold text-slate-400 uppercase tracking-widest mb-0.5">Powered by</p>
-            <p className="text-[10px] font-bold text-slate-600 leading-snug">Ethinos Digital Marketing Pvt Ltd</p>
+            <p className="sunrise-footer-brand text-[10px] font-bold text-slate-600 leading-snug">Ethinos Digital Marketing Pvt Ltd</p>
             <p className="text-[8px] text-slate-400 mt-1 leading-none">Flow Pro v{__APP_VERSION__}</p>
           </div>
         )}

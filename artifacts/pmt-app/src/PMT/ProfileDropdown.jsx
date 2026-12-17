@@ -166,7 +166,7 @@ const ProfileDropdown = ({
 
       {isProfileOpen && (
         <div
-          className="absolute right-0 mt-3 w-88 border border-white/80 rounded-2xl shadow-2xl z-[300] overflow-hidden text-left font-sans backdrop-blur-md"
+          className="sunrise-popover absolute right-0 mt-3 w-88 border border-white/80 rounded-2xl shadow-2xl z-[300] overflow-hidden text-left font-sans backdrop-blur-md"
           style={{
             width: '22rem',
             background:

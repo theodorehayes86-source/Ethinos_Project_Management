@@ -1250,7 +1250,7 @@ const HomeView = ({
 
   return (
     <div
-      className="w-full space-y-6 p-6 min-h-screen"
+      className="sunrise-canvas w-full space-y-6 p-6 min-h-screen"
       style={{
         background:
           'radial-gradient(50% 60% at 9% 10%, rgba(241, 94, 88, 0.12) 0%, rgba(241, 94, 88, 0) 62%), radial-gradient(44% 52% at 50% 94%, rgba(82, 110, 255, 0.12) 0%, rgba(82, 110, 255, 0) 64%), radial-gradient(38% 46% at 96% 12%, rgba(236, 232, 123, 0.13) 0%, rgba(236, 232, 123, 0) 62%), linear-gradient(140deg, #fff7f8 0%, #f7f8ff 58%, #fffde9 100%)'
