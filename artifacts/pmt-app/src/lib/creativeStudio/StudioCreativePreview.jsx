@@ -329,6 +329,7 @@ export default function StudioCreativePreview({
   onAddAnnotation = null,
   seekRequest = null,
   onActiveAssetChange = null,
+  externalPinRequest = null,
 }) {
   const deliverablePlacements = useMemo(() => resolveDeliverablePlacements(item), [item]);
   const [viewMode, setViewMode] = useState('platform'); // 'platform' | 'assets' | 'compare'
@@ -352,6 +353,11 @@ export default function StudioCreativePreview({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [fullscreen]);
+
+  // Allow StudioReviewPanel's "Select on video / asset" button to activate pin mode directly.
+  useEffect(() => {
+    if (externalPinRequest?.seq) setPinMode(true);
+  }, [externalPinRequest?.seq]);
 
   const hasFinalAssets = useMemo(() => (item?.assets || []).some(a => a.phase === 'final'), [item?.assets]);
   const [selectedPhase, setSelectedPhase] = useState(() => (isClientView ? 'all' : (hasFinalAssets ? 'final' : 'all')));

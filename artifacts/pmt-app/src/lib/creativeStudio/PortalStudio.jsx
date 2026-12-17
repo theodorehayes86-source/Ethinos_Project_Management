@@ -718,6 +718,8 @@ function PortalDetail({ item, api, uid, readOnly, clientName, taxonomy = null, o
   const [activeSlideInfo, setActiveSlideInfo] = useState({ assetId: null, slideNumber: null, totalSlides: 1, isVideo: false });
   const [trackerEvents, setTrackerEvents] = useState(null);
   const [showTracker, setShowTracker] = useState(false);
+  const [targetingItem, setTargetingItem] = useState(null); // { optionId, index, seq }
+  const previewRef = useRef(null);
   const decisionRef = useRef(null);
 
   useEffect(() => {
@@ -855,7 +857,17 @@ function PortalDetail({ item, api, uid, readOnly, clientName, taxonomy = null, o
               Preview minimised. Select any asset below or click <span className="font-semibold text-indigo-700">Show preview</span> to view it.
             </p>
           ) : (
-            <div className="p-2">
+            <div ref={previewRef} className="p-2 space-y-2">
+              {targetingItem && (
+                <div data-testid="banner-asset-targeting" className="rounded-xl border border-indigo-300 bg-indigo-50 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-indigo-800">
+                  <span className="font-bold">
+                    Selecting location for Change #{targetingItem.index}: {activeSlideInfo.isVideo ? 'pause the video and click "Feedback at timestamp" below' : 'click anywhere on the asset below to drop a pin'}.
+                  </span>
+                  <button type="button" onClick={() => setTargetingItem(null)} className="text-[11px] font-bold text-indigo-700 hover:underline">
+                    Cancel
+                  </button>
+                </div>
+              )}
               <StudioCreativePreview
                 item={previewItem}
                 api={api}
@@ -866,8 +878,10 @@ function PortalDetail({ item, api, uid, readOnly, clientName, taxonomy = null, o
                 selectedAssetId={selectedAssetId}
                 canAnnotate={Boolean(phase && !readOnly)}
                 draftPins={draftPins}
+                externalPinRequest={targetingItem}
                 onAddAnnotation={(ann) => {
-                  setPendingAnnotation(ann);
+                  setPendingAnnotation(targetingItem ? { ...ann, targetOptionId: targetingItem.optionId } : ann);
+                  setTargetingItem(null);
                   decisionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
                 }}
                 seekRequest={seekRequest}
@@ -971,7 +985,14 @@ function PortalDetail({ item, api, uid, readOnly, clientName, taxonomy = null, o
             activeAssetId={activeSlideInfo.assetId}
             activeSlideNumber={activeSlideInfo.slideNumber}
             totalSlides={activeSlideInfo.totalSlides}
+            isVideoAsset={Boolean(activeSlideInfo.isVideo)}
             onJumpToAnnotation={handleJumpToAnnotation}
+            targetingOptionId={targetingItem?.optionId || null}
+            onRequestAssetLocation={(optionId, index) => {
+              setPreviewCollapsed(false);
+              setTargetingItem({ optionId, index, seq: Date.now() });
+              setTimeout(() => previewRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50);
+            }}
           />
         ) : (
           <>

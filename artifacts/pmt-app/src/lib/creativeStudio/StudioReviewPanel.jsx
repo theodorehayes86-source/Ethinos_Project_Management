@@ -4,7 +4,7 @@
 // Duplicated in pmt-mobile; keep in sync.
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  CheckCircle2, ChevronDown, ChevronRight, AlertTriangle, RotateCcw, Sparkles, X, ShieldCheck, MapPin, Clock, Layers,
+  CheckCircle2, ChevronDown, ChevronRight, AlertTriangle, RotateCcw, Sparkles, X, ShieldCheck, MapPin, Clock, Layers, Plus, ListChecks, Crosshair,
 } from 'lucide-react';
 import {
   categoriesForDeliverable, ELEMENTS_TO_RETAIN, FEEDBACK_PRIORITIES, guidedFollowUpFor, REVIEW_ACTION_META,
@@ -39,7 +39,10 @@ export default function StudioReviewPanel({
   activeAssetId = null,
   activeSlideNumber = null,
   totalSlides = 1,
+  isVideoAsset = false,
   onJumpToAnnotation = null,
+  onRequestAssetLocation = null,
+  targetingOptionId = null,
 }) {
   const storageKey = draftKey(item, phase);
   const saved = useMemo(() => loadDraft(storageKey), [storageKey]);
@@ -49,7 +52,7 @@ export default function StudioReviewPanel({
   const [comment, setComment] = useState(() => saved?.comment || '');
   const [selectedItems, setSelectedItems] = useState(() => Array.isArray(saved?.selectedItems) ? saved.selectedItems : []);
   const [retain, setRetain] = useState(() => Array.isArray(saved?.retain) ? saved.retain : []);
-  const [openCatId, setOpenCatId] = useState(null);
+  const [listModeOpen, setListModeOpen] = useState(() => Array.isArray(saved?.selectedItems) && saved.selectedItems.length > 0);
   const [retainOpen, setRetainOpen] = useState(false);
   const [localError, setLocalError] = useState('');
   const [submitKey] = useState(() => newKey());
@@ -82,11 +85,40 @@ export default function StudioReviewPanel({
   }, [selectedItems, onDraftPinsChange]);
 
   // Accept incoming pin or video timestamp annotation from StudioCreativePreview.
+  // If targetingOptionId is set (user clicked "Select on video/asset" on a list item),
+  // attach the pin/timestamp directly to that item instead of creating a separate row.
   useEffect(() => {
     if (!pendingAnnotation) return;
     setLocalError('');
     setAction(prev => (prev && prev !== 'approved' ? prev : 'changes_requested'));
+    setListModeOpen(true);
     setSelectedItems(prev => {
+      const targetId = pendingAnnotation.targetOptionId || targetingOptionId || null;
+      if (targetId && prev.some(x => x.optionId === targetId)) {
+        const existingPinCount = prev.filter(x => x.pin && x.optionId !== targetId).length;
+        return prev.map(x => {
+          if (x.optionId !== targetId) return x;
+          if (pendingAnnotation.kind === 'pin') {
+            const number = x.pin?.number || existingPinCount + 1;
+            return {
+              ...x,
+              assetId: pendingAnnotation.assetId || activeAssetId || x.assetId || null,
+              slideNumber: pendingAnnotation.slideNumber || x.slideNumber || null,
+              pin: { xPct: pendingAnnotation.xPct, yPct: pendingAnnotation.yPct, number },
+            };
+          }
+          if (pendingAnnotation.kind === 'timestamp') {
+            return {
+              ...x,
+              assetId: pendingAnnotation.assetId || activeAssetId || x.assetId || null,
+              slideNumber: pendingAnnotation.slideNumber || x.slideNumber || null,
+              timestampSec: pendingAnnotation.timestampSec,
+            };
+          }
+          return x;
+        });
+      }
+
       const pinCount = prev.filter(x => x.pin).length;
       const uid = `ann_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       if (pendingAnnotation.kind === 'pin') {
@@ -136,7 +168,73 @@ export default function StudioReviewPanel({
       return prev;
     });
     onAnnotationConsumed?.();
-  }, [pendingAnnotation, activeAssetId, onAnnotationConsumed]);
+  }, [pendingAnnotation, activeAssetId, targetingOptionId, onAnnotationConsumed]);
+
+  const addChangeListItem = () => {
+    setLocalError('');
+    setListModeOpen(true);
+    const defaultCat = categories[0] || { id: 'visual_design', label: 'Visual Design & Layout', options: [] };
+    const defaultOpt = defaultCat.options?.[0] || { id: 'custom', label: 'General change' };
+    const uid = `chg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    setSelectedItems(prev => [
+      ...prev,
+      {
+        categoryId: defaultCat.id,
+        categoryLabel: defaultCat.label,
+        optionId: uid,
+        presetOptionId: defaultOpt.id,
+        optionLabel: defaultOpt.label,
+        followUps: [],
+        instructions: '',
+        replacementCopy: '',
+        priority: 'mandatory',
+        assetId: activeAssetId || null,
+        slideNumber: totalSlides > 1 ? activeSlideNumber : null,
+        requiresInstructions: false,
+        allowReplacementCopy: Boolean(defaultOpt.allowReplacementCopy),
+        followUpKey: defaultOpt.followUpKey || null,
+      },
+    ]);
+  };
+
+  const changeItemCategory = (optionId, nextCatId) => {
+    const cat = categories.find(c => c.id === nextCatId);
+    if (!cat) return;
+    const firstOpt = cat.options?.[0] || { id: 'custom', label: 'General change' };
+    updateItem(optionId, {
+      categoryId: cat.id,
+      categoryLabel: cat.label,
+      presetOptionId: firstOpt.id,
+      optionLabel: firstOpt.label,
+      followUps: [],
+      allowReplacementCopy: Boolean(firstOpt.allowReplacementCopy),
+      followUpKey: firstOpt.followUpKey || null,
+    });
+  };
+
+  const changeItemOption = (optionId, catId, nextPresetId) => {
+    const cat = categories.find(c => c.id === catId);
+    if (!cat) return;
+    if (nextPresetId === '__custom__') {
+      updateItem(optionId, {
+        presetOptionId: '__custom__',
+        optionLabel: 'Custom change',
+        followUps: [],
+        allowReplacementCopy: false,
+        followUpKey: null,
+      });
+      return;
+    }
+    const opt = cat.options?.find(o => o.id === nextPresetId);
+    if (!opt) return;
+    updateItem(optionId, {
+      presetOptionId: opt.id,
+      optionLabel: opt.label,
+      followUps: [],
+      allowReplacementCopy: Boolean(opt.allowReplacementCopy),
+      followUpKey: opt.followUpKey || null,
+    });
+  };
 
   const toggleOption = (cat, opt) => {
     setLocalError('');
@@ -373,174 +471,225 @@ export default function StudioReviewPanel({
             </div>
           )}
 
-          {/* Collapsible Categories */}
-          <div>
-            <p className="text-[10px] font-black uppercase tracking-[0.14em] text-slate-400 mb-1.5">
-              Select feedback categories (collapsed by default)
-            </p>
-            <div className="space-y-1.5">
-              {categories.map(cat => {
-                const isOpen = openCatId === cat.id;
-                const count = selectedItems.filter(i => i.categoryId === cat.id).length;
-                return (
-                  <div key={cat.id} className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-                    <button
-                      type="button"
-                      data-testid={`button-feedback-cat-${cat.id}`}
-                      onClick={() => setOpenCatId(isOpen ? null : cat.id)}
-                      className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left hover:bg-slate-50"
-                    >
-                      <span className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
-                        {isOpen ? <ChevronDown size={13} className="text-slate-400" /> : <ChevronRight size={13} className="text-slate-400" />}
-                        {cat.label}
-                      </span>
-                      {count > 0 && (
-                        <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[10px] font-bold">
-                          {count} selected
-                        </span>
-                      )}
-                    </button>
-                    {isOpen && (
-                      <div className="px-3 pb-3 pt-1 border-t border-slate-100 flex flex-wrap gap-1.5">
-                        {cat.options.map(opt => {
-                          const active = selectedItems.some(i => i.optionId === opt.id);
-                          return (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              data-testid={`chip-feedback-opt-${opt.id}`}
-                              onClick={() => toggleOption(cat, opt)}
-                              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${
-                                active
-                                  ? 'bg-indigo-600 text-white border-indigo-600'
-                                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-indigo-300'
-                              }`}
-                            >
-                              {opt.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+          {/* 1. Chat Box First */}
+          <Field label={
+            <span className="text-slate-700 font-bold">
+              {action === 'rework_requested'
+                ? 'Tell the team why creative rework is needed (required)'
+                : 'Describe the changes you want'}
+            </span>
+          }>
+            <textarea
+              data-testid="input-portal-feedback"
+              rows={3}
+              value={comment}
+              onChange={e => { setComment(e.target.value); setLocalError(''); }}
+              placeholder={action === 'rework_requested' ? 'Explain direction changes, references, or new brief guidance...' : 'Type your feedback or change notes here...'}
+              className={inputCls}
+            />
+          </Field>
+
+          {/* 2. Create List Option */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+                  <ListChecks size={14} className="text-indigo-600 shrink-0" />
+                  Change List {selectedItems.length > 0 ? `(${selectedItems.length})` : '(optional)'}
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Break feedback into numbered items, pick a feedback category, and pinpoint where on the video or asset.
+                </p>
+              </div>
+              <button
+                type="button"
+                data-testid="button-create-change-list"
+                onClick={addChangeListItem}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-colors shrink-0"
+              >
+                <Plus size={13} /> {selectedItems.length === 0 ? 'Create list' : 'Add list item'}
+              </button>
             </div>
-          </div>
 
-          {/* Selected Items Details (priority, guided follow-ups, instructions, replacement copy) */}
-          {selectedItems.length > 0 && (
-            <div className="space-y-2">
-              <p className="text-[10px] font-black uppercase tracking-[0.14em] text-slate-400">
-                Selected feedback items ({selectedItems.length})
-              </p>
-              {selectedItems.map(sel => {
-                const followUp = guidedFollowUpFor(sel);
-                return (
-                  <div key={sel.optionId} data-testid={`selected-feedback-${sel.optionId}`} className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">{sel.categoryLabel}</p>
-                        <p className="text-xs font-bold text-slate-900">{sel.optionLabel}</p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedItems(prev => prev.filter(x => x.optionId !== sel.optionId))}
-                        className="p-1 rounded-lg hover:bg-slate-200 text-slate-500"
-                        aria-label={`Remove ${sel.optionLabel}`}
-                      >
-                        <X size={13} />
-                      </button>
-                    </div>
-
-                    {/* Priority Selector + Annotation & Carousel Scope badges */}
-                    <div className="flex flex-wrap items-center gap-1">
-                      {FEEDBACK_PRIORITIES.map(p => (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() => updateItem(sel.optionId, { priority: p.id })}
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                            sel.priority === p.id ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-200'
-                          }`}
-                        >
-                          {p.label}
-                        </button>
-                      ))}
-                      {sel.pin && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
-                          <MapPin size={9} /> Pin #{sel.pin.number} ({sel.pin.xPct}%, {sel.pin.yPct}%)
+            {/* Numbered Change List Items */}
+            {(listModeOpen || selectedItems.length > 0) && selectedItems.length > 0 && (
+              <div className="space-y-2.5" data-testid="list-change-items">
+                {selectedItems.map((sel, idx) => {
+                  const followUp = guidedFollowUpFor(sel);
+                  const currentCat = categories.find(c => c.id === sel.categoryId) || categories[0];
+                  const isTargeting = targetingOptionId === sel.optionId;
+                  return (
+                    <div
+                      key={sel.optionId}
+                      data-testid={`selected-feedback-${sel.optionId}`}
+                      className={`rounded-xl border p-3 space-y-2.5 transition-colors ${
+                        isTargeting ? 'border-indigo-500 bg-indigo-50/50 ring-1 ring-indigo-300' : 'border-slate-200 bg-white'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-slate-800">
+                          <span className="h-5 w-5 rounded-md bg-indigo-100 text-indigo-700 flex items-center justify-center text-[10px] font-black">
+                            {idx + 1}
+                          </span>
+                          Change #{idx + 1}
                         </span>
-                      )}
-                      {typeof sel.timestampSec === 'number' && (
                         <button
                           type="button"
-                          onClick={() => onJumpToAnnotation?.({ assetId: sel.assetId, slideNumber: sel.slideNumber, timestampSec: sel.timestampSec })}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-bold hover:bg-blue-100"
+                          onClick={() => setSelectedItems(prev => prev.filter(x => x.optionId !== sel.optionId))}
+                          className="p-1 rounded-lg hover:bg-slate-100 text-slate-500"
+                          aria-label={`Remove change #${idx + 1}`}
                         >
-                          <Clock size={9} /> @{fmtTs(sel.timestampSec)}
+                          <X size={13} />
                         </button>
-                      )}
-                      {totalSlides > 1 && (
-                        <button
-                          type="button"
-                          data-testid={`button-scope-slide-${sel.optionId}`}
-                          onClick={() => updateItem(sel.optionId, { slideNumber: sel.slideNumber ? null : (activeSlideNumber || 1) })}
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                            sel.slideNumber ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'bg-white text-slate-500 border-slate-200'
-                          }`}
-                        >
-                          <Layers size={9} /> {sel.slideNumber ? `Card #${sel.slideNumber}` : 'Entire carousel'}
-                        </button>
-                      )}
-                    </div>
+                      </div>
 
-                    {/* Conditional Guided Follow-up for Subjective Feedback */}
-                    {followUp && (
-                      <div className="rounded-lg bg-white border border-slate-200 p-2 space-y-1.5">
-                        <p className="text-[11px] font-bold text-slate-700">{followUp.prompt}</p>
-                        <div className="flex flex-wrap gap-1">
-                          {followUp.options.map(fOpt => {
-                            const picked = sel.followUps.includes(fOpt);
-                            return (
-                              <button
-                                key={fOpt}
-                                type="button"
-                                onClick={() => toggleFollowUp(sel.optionId, fOpt)}
-                                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
-                                  picked ? 'bg-indigo-50 text-indigo-700 border-indigo-300' : 'bg-slate-50 text-slate-600 border-slate-200'
-                                }`}
-                              >
-                                {fOpt}
-                              </button>
-                            );
-                          })}
+                      {/* Feedback Category & Sub-Issue Selectors */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                            Feedback Category
+                          </label>
+                          <select
+                            data-testid={`select-feedback-category-${sel.optionId}`}
+                            value={sel.categoryId}
+                            onChange={e => changeItemCategory(sel.optionId, e.target.value)}
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-800 outline-none focus:border-indigo-500"
+                          >
+                            {categories.map(cat => (
+                              <option key={cat.id} value={cat.id}>{cat.label}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                            Feedback Item
+                          </label>
+                          <select
+                            data-testid={`select-feedback-option-${sel.optionId}`}
+                            value={sel.presetOptionId || (currentCat?.options?.some(o => o.label === sel.optionLabel) ? currentCat.options.find(o => o.label === sel.optionLabel).id : '__custom__')}
+                            onChange={e => changeItemOption(sel.optionId, sel.categoryId, e.target.value)}
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-800 outline-none focus:border-indigo-500"
+                          >
+                            {(currentCat?.options || []).map(opt => (
+                              <option key={opt.id} value={opt.id}>{opt.label}</option>
+                            ))}
+                            <option value="__custom__">Other / Custom change</option>
+                          </select>
                         </div>
                       </div>
-                    )}
 
-                    {sel.allowReplacementCopy && (
+                      {/* Select where on the video / asset + Priority & Pin/Timestamp Badges */}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {onRequestAssetLocation && (
+                          <button
+                            type="button"
+                            data-testid={`button-select-on-asset-${sel.optionId}`}
+                            onClick={() => onRequestAssetLocation(sel.optionId, idx + 1)}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors ${
+                              isTargeting
+                                ? 'bg-indigo-600 text-white border-indigo-600'
+                                : 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'
+                            }`}
+                          >
+                            <Crosshair size={11} />
+                            {isTargeting
+                              ? (isVideoAsset ? 'Capture timestamp on video above...' : 'Click on asset above to pin...')
+                              : (sel.pin || typeof sel.timestampSec === 'number')
+                                ? (isVideoAsset ? 'Re-select on video' : 'Re-select on asset')
+                                : (isVideoAsset ? 'Select on video' : 'Select on video / asset')}
+                          </button>
+                        )}
+
+                        {sel.pin && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
+                            <MapPin size={9} /> Pin #{sel.pin.number} ({sel.pin.xPct}%, {sel.pin.yPct}%)
+                          </span>
+                        )}
+                        {typeof sel.timestampSec === 'number' && (
+                          <button
+                            type="button"
+                            onClick={() => onJumpToAnnotation?.({ assetId: sel.assetId, slideNumber: sel.slideNumber, timestampSec: sel.timestampSec })}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold hover:bg-indigo-100"
+                          >
+                            <Clock size={9} /> @{fmtTs(sel.timestampSec)}
+                          </button>
+                        )}
+                        {totalSlides > 1 && (
+                          <button
+                            type="button"
+                            data-testid={`button-scope-slide-${sel.optionId}`}
+                            onClick={() => updateItem(sel.optionId, { slideNumber: sel.slideNumber ? null : (activeSlideNumber || 1) })}
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                              sel.slideNumber ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'bg-white text-slate-500 border-slate-200'
+                            }`}
+                          >
+                            <Layers size={9} /> {sel.slideNumber ? `Card #${sel.slideNumber}` : 'Entire carousel'}
+                          </button>
+                        )}
+
+                        <div className="flex items-center gap-1 ml-auto">
+                          {FEEDBACK_PRIORITIES.map(p => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => updateItem(sel.optionId, { priority: p.id })}
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                sel.priority === p.id ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-200'
+                              }`}
+                            >
+                              {p.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Conditional Guided Follow-up for Subjective Feedback */}
+                      {followUp && (
+                        <div className="rounded-lg bg-slate-50 border border-slate-200 p-2 space-y-1.5">
+                          <p className="text-[11px] font-bold text-slate-700">{followUp.prompt}</p>
+                          <div className="flex flex-wrap gap-1">
+                            {followUp.options.map(fOpt => {
+                              const picked = sel.followUps.includes(fOpt);
+                              return (
+                                <button
+                                  key={fOpt}
+                                  type="button"
+                                  onClick={() => toggleFollowUp(sel.optionId, fOpt)}
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                                    picked ? 'bg-indigo-50 text-indigo-700 border-indigo-300' : 'bg-white text-slate-600 border-slate-200'
+                                  }`}
+                                >
+                                  {fOpt}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {sel.allowReplacementCopy && (
+                        <input
+                          type="text"
+                          value={sel.replacementCopy}
+                          onChange={e => updateItem(sel.optionId, { replacementCopy: e.target.value })}
+                          placeholder="Exact replacement copy / preferred CTA (optional)"
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-900 outline-none focus:border-indigo-500"
+                        />
+                      )}
+
                       <input
                         type="text"
-                        value={sel.replacementCopy}
-                        onChange={e => updateItem(sel.optionId, { replacementCopy: e.target.value })}
-                        placeholder="Exact replacement copy / preferred CTA (optional)"
+                        value={sel.instructions}
+                        onChange={e => updateItem(sel.optionId, { instructions: e.target.value })}
+                        placeholder="Describe this specific change..."
                         className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-900 outline-none focus:border-indigo-500"
                       />
-                    )}
-
-                    <input
-                      type="text"
-                      value={sel.instructions}
-                      onChange={e => updateItem(sel.optionId, { instructions: e.target.value })}
-                      placeholder={sel.requiresInstructions ? 'Additional instructions (required)' : 'Additional instructions (optional)'}
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-900 outline-none focus:border-indigo-500"
-                    />
-                  </div>
-                );
-              })}
-            </div>
-          )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
 
           {/* Optional Collapsed Elements to Retain */}
           <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
@@ -580,24 +729,6 @@ export default function StudioReviewPanel({
               </div>
             )}
           </div>
-
-          {/* General Note / Rework Reason */}
-          <Field label={
-            <span className="text-slate-500">
-              {action === 'rework_requested'
-                ? 'Why does the overall creative direction need rework? (required)'
-                : 'Overall note or references (optional)'}
-            </span>
-          }>
-            <textarea
-              data-testid="input-portal-feedback"
-              rows={2}
-              value={comment}
-              onChange={e => { setComment(e.target.value); setLocalError(''); }}
-              placeholder={action === 'rework_requested' ? 'Explain direction changes, references, or new brief guidance...' : 'Add any overall context or reference links...'}
-              className={inputCls}
-            />
-          </Field>
 
           {/* Consolidated Review Summary */}
           {(selectedItems.length > 0 || retain.length > 0) && (
