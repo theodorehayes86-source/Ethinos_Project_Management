@@ -345,6 +345,8 @@ export default function StudioCreativePreview({
   const [captionExpanded, setCaptionExpanded] = useState(false);
   const [measuredDims, setMeasuredDims] = useState(null);
   const [fullscreen, setFullscreen] = useState(false);
+  const [fullscreenMode, setFullscreenMode] = useState('media'); // 'media' | 'mockup'
+  const [fullscreenZoomPct, setFullscreenZoomPct] = useState(100); // 100..300
   const touchStartX = useRef(null);
 
   useEffect(() => {
@@ -1628,16 +1630,82 @@ export default function StudioCreativePreview({
           role="dialog"
           aria-modal="true"
           aria-label={`Full-screen preview: ${item?.title || placement.label}`}
-          className="fixed inset-0 z-[150] bg-slate-950/95 flex flex-col p-4 overflow-y-auto"
+          className="fixed inset-0 z-[150] bg-slate-950/95 flex flex-col p-3 sm:p-5 overflow-y-auto"
           onMouseDown={(e) => { if (e.target === e.currentTarget) setFullscreen(false); }}
         >
-          <div className="w-full max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-2 text-white mb-4">
+          <div className="w-full max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-white mb-3">
             <div className="min-w-0">
-              <p className="text-sm font-bold truncate">{item?.title || 'Creative preview'} · {placement.label}</p>
+              <p className="text-sm font-bold truncate">
+                {item?.title || 'Creative preview'}
+                {activeAsset?.label ? ` · ${activeAsset.label}` : ` · ${placement.label}`}
+                {slides.length > 1 && ` · Slide ${clampedIdx + 1} / ${slides.length}`}
+              </p>
               <p className="text-[11px] text-slate-300">{placement.w}×{placement.h} ({placement.ratio}) · {device === 'desktop' ? 'Desktop' : 'Mobile'}</p>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
-              {placement.safeZone && !igGridMode && (
+            <div className="flex items-center gap-2 flex-wrap shrink-0">
+              {activeAsset && (
+                <div className="inline-flex rounded-full bg-white/10 p-0.5 text-[11px] font-bold border border-white/15">
+                  <button
+                    type="button"
+                    data-testid="button-fullscreen-mode-media"
+                    onClick={() => setFullscreenMode('media')}
+                    className={`px-3 py-1 rounded-full transition-colors ${fullscreenMode === 'media' ? 'bg-white text-slate-950' : 'text-white/80 hover:text-white'}`}
+                  >
+                    Enlarged media
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="button-fullscreen-mode-mockup"
+                    onClick={() => setFullscreenMode('mockup')}
+                    className={`px-3 py-1 rounded-full transition-colors ${fullscreenMode === 'mockup' ? 'bg-white text-slate-950' : 'text-white/80 hover:text-white'}`}
+                  >
+                    Platform mockup
+                  </button>
+                </div>
+              )}
+              {fullscreenMode === 'media' && activeAsset && !activeIsVideo && activeAsset?.mimeType !== 'application/pdf' && (
+                <div className="inline-flex items-center gap-1 rounded-full bg-white/10 border border-white/20 px-1.5 py-0.5 text-xs font-bold text-white" data-testid="controls-fullscreen-zoom">
+                  <button
+                    type="button"
+                    data-testid="button-fullscreen-zoom-out"
+                    disabled={fullscreenZoomPct <= 100}
+                    onClick={() => setFullscreenZoomPct(z => Math.max(100, z - 25))}
+                    aria-label="Zoom out"
+                    className="w-6 h-6 rounded-full hover:bg-white/20 disabled:opacity-40 flex items-center justify-center"
+                  >
+                    −
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="button-fullscreen-zoom"
+                    onClick={() => setFullscreenZoomPct(z => (z === 100 ? 150 : 100))}
+                    className="px-1.5 text-[11px] tabular-nums hover:text-indigo-200"
+                    title="Click to toggle 150% / 100% Fit"
+                  >
+                    {fullscreenZoomPct}%
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="button-fullscreen-zoom-in"
+                    disabled={fullscreenZoomPct >= 300}
+                    onClick={() => setFullscreenZoomPct(z => Math.min(300, z + 25))}
+                    aria-label="Zoom in"
+                    className="w-6 h-6 rounded-full hover:bg-white/20 disabled:opacity-40 flex items-center justify-center"
+                  >
+                    +
+                  </button>
+                </div>
+              )}
+              {canAnnotate && fullscreenMode === 'media' && activeAsset && !activeIsVideo && (
+                <button
+                  type="button"
+                  onClick={() => setPinMode(v => !v)}
+                  className={`px-3 py-1.5 rounded-full text-xs font-bold border inline-flex items-center gap-1 ${pinMode ? 'bg-indigo-600 text-white border-indigo-400' : 'bg-white/10 text-white border-white/20 hover:bg-white/20'}`}
+                >
+                  <MapPin size={12} /> {pinMode ? 'Click image to pin...' : 'Pin feedback'}
+                </button>
+              )}
+              {placement.safeZone && fullscreenMode === 'mockup' && !igGridMode && (
                 <button
                   type="button"
                   onClick={() => setShowSafeZone(v => !v)}
@@ -1650,7 +1718,7 @@ export default function StudioCreativePreview({
               <button
                 type="button"
                 data-testid="button-close-preview-fullscreen"
-                onClick={() => setFullscreen(false)}
+                onClick={() => { setFullscreen(false); setFullscreenZoomPct(100); }}
                 aria-label="Close full-screen preview"
                 className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-bold"
               >
@@ -1658,13 +1726,96 @@ export default function StudioCreativePreview({
               </button>
             </div>
           </div>
-          <div className="flex-1 flex items-center justify-center w-full max-w-6xl mx-auto py-2">
-            {viewMode === 'assets' ? (
-              <div className="w-full max-w-5xl bg-white rounded-2xl p-4 text-slate-900">
-                <StudioAssetViewer item={item} api={api} isClientView={isClientView} />
+          <div className="flex-1 flex items-center justify-center w-full mx-auto py-1 relative min-h-0">
+            {fullscreenMode === 'media' && activeAsset && primaryMedia?.url ? (
+              <div
+                data-testid="fullscreen-enlarged-media"
+                className={`relative w-full h-[84vh] ${fullscreenZoomPct > 100 ? 'overflow-auto flex items-start justify-start p-4' : 'overflow-hidden flex items-center justify-center'}`}
+              >
+                {slides.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => { setSlideIdx(i => (i - 1 + slides.length) % slides.length); setFullscreenZoomPct(100); }}
+                      aria-label="Previous slide"
+                      className="fixed left-4 top-1/2 -translate-y-1/2 z-50 h-11 w-11 rounded-full bg-white/15 hover:bg-white/30 text-white flex items-center justify-center backdrop-blur"
+                    >
+                      <ChevronLeft size={22} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setSlideIdx(i => (i + 1) % slides.length); setFullscreenZoomPct(100); }}
+                      aria-label="Next slide"
+                      className="fixed right-4 top-1/2 -translate-y-1/2 z-50 h-11 w-11 rounded-full bg-white/15 hover:bg-white/30 text-white flex items-center justify-center backdrop-blur"
+                    >
+                      <ChevronRight size={22} />
+                    </button>
+                  </>
+                )}
+                {activeAsset?.mimeType === 'application/pdf' || /\.pdf(\?|$)/i.test(primaryMedia.url) ? (
+                  <iframe
+                    title={activeAsset.label || 'PDF Preview'}
+                    src={primaryMedia.url}
+                    className="w-full max-w-6xl h-[82vh] rounded-xl bg-white border border-white/20 shadow-2xl mx-auto"
+                  />
+                ) : activeIsVideo ? (
+                  <div className="flex flex-col items-center gap-3 mx-auto">
+                    <video
+                      ref={videoRef}
+                      src={primaryMedia.url}
+                      controls
+                      playsInline
+                      preload="auto"
+                      style={{ height: '76vh', width: 'auto', maxWidth: '92vw' }}
+                      className="rounded-xl shadow-2xl bg-black object-contain"
+                    />
+                    {canAnnotate && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          captureVideoTimestamp();
+                          setFullscreen(false);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow"
+                      >
+                        <Clock size={13} /> Add feedback at current timestamp
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="relative inline-block mx-auto my-auto shrink-0">
+                    <img
+                      src={primaryMedia.url}
+                      alt={activeAsset.label || item?.title || 'Enlarged creative preview'}
+                      style={
+                        fullscreenZoomPct > 100
+                          ? { height: `${Math.round(82 * (fullscreenZoomPct / 100))}vh`, width: 'auto', maxWidth: 'none' }
+                          : { height: '82vh', width: 'auto', maxWidth: '92vw' }
+                      }
+                      className="block object-contain rounded-xl shadow-2xl transition-[height] duration-150"
+                    />
+                    <AnnotationPinsOverlay
+                      pins={allOverlayPins}
+                      pinMode={canAnnotate && pinMode}
+                      onDropPin={({ xPct, yPct }) => {
+                        onAddAnnotation?.({
+                          kind: 'pin',
+                          xPct,
+                          yPct,
+                          assetId: activeAsset?.id || null,
+                          slideNumber: slides.length > 1 ? clampedIdx + 1 : null,
+                        });
+                        setPinMode(false);
+                        setFullscreen(false);
+                      }}
+                    />
+                  </div>
+                )}
               </div>
             ) : (
-              renderPlatformMockup()
+              <div className="w-full flex items-center justify-center">
+                {renderPlatformMockup()}
+              </div>
             )}
           </div>
         </div>
