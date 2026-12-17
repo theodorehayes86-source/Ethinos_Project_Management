@@ -205,7 +205,7 @@ const Sidebar = ({ activeTab, setActiveTab, setSelectedClient, isMinimized, setI
               {dlBtn(linuxUrl, <Download size={10}/>, 'Linux', 'Download for Linux (AppImage)')}
               <button
                 onClick={() => setShowMacInfo(v => !v)}
-                className="w-6 flex items-center justify-center rounded-lg bg-amber-50 border border-amber-200 hover:bg-amber-100 transition-all"
+                className="sunrise-timer-info w-6 flex items-center justify-center rounded-lg bg-amber-50 border border-amber-200 hover:bg-amber-100 transition-all"
                 title="Mac installation help"
               >
                 {showMacInfo ? <X size={9} className="text-amber-600" /> : <Info size={9} className="text-amber-500" />}

@@ -26,18 +26,18 @@ function Shell({ children }) {
 }
 
 export function AuthCard({ title, subtitle, children }) {
+  const { isDark } = useAppTheme();
   return (
     <Shell>
       <div className="min-h-[100dvh] flex items-center justify-center p-5">
         <div className="w-full max-w-sm">
-          <div className="flex items-center gap-2 mb-6">
-            <div className="w-9 h-9 rounded-xl bg-indigo-600 flex items-center justify-center">
-              <ShieldCheck size={18} className="text-white" />
-            </div>
-            <div>
-              <p className="text-sm font-black text-slate-900 leading-none">Ethinos Flow Pro</p>
-              <p className="text-[10px] font-bold uppercase tracking-widest text-indigo-500 mt-1">Client Portal</p>
-            </div>
+          <div className="flex items-center justify-between gap-3 mb-6">
+            <img
+              src={isDark ? '/ethinos-logo-yellow.png' : '/ethinos-logo.png'}
+              alt="Ethinos"
+              className="h-7 w-auto object-contain"
+            />
+            <span className="text-[10px] font-bold uppercase tracking-widest text-indigo-500">Client Portal</span>
           </div>
           <div className="bg-white border border-slate-100 rounded-2xl shadow-sm p-6">
             <h1 className="text-lg font-bold text-slate-900 tracking-tight">{title}</h1>
@@ -275,11 +275,12 @@ export default function ClientPortal({ auth, user, apiBase, onExitToStaff, porta
     <Shell>
       <header className="bg-white/70 backdrop-blur border-b border-slate-100 sticky top-0 z-20">
         <div className="max-w-6xl mx-auto px-4 h-14 flex items-center gap-3">
-          {isDark ? (
-            <img src="/ethinos-logo-white.png" alt="Ethinos" className="h-5 w-auto object-contain shrink-0" />
-          ) : (
-            <div className="w-8 h-8 rounded-xl bg-indigo-600 flex items-center justify-center"><ShieldCheck size={16} className="text-white" /></div>
-          )}
+          <img
+            src={isDark ? '/ethinos-logo-white.png' : '/ethinos-logo.png'}
+            alt="Ethinos"
+            className="h-6 w-auto object-contain shrink-0"
+          />
+          <div className="h-5 w-px bg-slate-200 shrink-0" />
           <div className="flex-1 min-w-0">
             <p className="text-sm font-black text-slate-900 leading-none">Client Portal</p>
             <p data-testid="text-portal-user" className="text-[11px] text-slate-400 truncate mt-0.5">{user.email}</p>

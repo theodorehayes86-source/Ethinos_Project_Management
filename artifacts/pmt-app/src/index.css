@@ -201,35 +201,76 @@
 
 /* Sidebar Timer Pro & Powered-by Footer cards */
 [data-theme="dark"] .sunrise-timer-card {
-  background: #1B1B24 !important;
-  border: 1px solid #3A3A4A !important;
+  background: #1A1A22 !important;
+  border: 1px solid #30303D !important;
 }
 [data-theme="dark"] .sunrise-timer-icon {
   background: #101010 !important;
-  border-color: #404040 !important;
+  border-color: #30303D !important;
 }
 [data-theme="dark"] .sunrise-timer-title {
-  color: var(--yellow) !important;
+  color: #F2F2F5 !important;
 }
 [data-theme="dark"] .sunrise-timer-sub {
-  color: #C5CCE0 !important;
+  color: #9BA5C6 !important;
 }
-[data-theme="dark"] .sunrise-timer-card a {
-  background-color: #2A2A35 !important;
-  border-color: #454558 !important;
+[data-theme="dark"] .sunrise-timer-card a,
+[data-theme="dark"] .sunrise-timer-info {
+  background-color: #262630 !important;
+  border-color: #3A3A48 !important;
   color: #E8E8E8 !important;
 }
-[data-theme="dark"] .sunrise-timer-card a:hover {
+[data-theme="dark"] .sunrise-timer-card a:hover,
+[data-theme="dark"] .sunrise-timer-info:hover {
   background-color: var(--blue) !important;
   border-color: var(--blue) !important;
   color: #FFFFFF !important;
 }
+[data-theme="dark"] .sunrise-timer-info svg {
+  color: var(--yellow) !important;
+}
 [data-theme="dark"] .sunrise-footer-card {
-  background: #18181D !important;
-  border: 1px solid #343440 !important;
+  background: #16161C !important;
+  border: 1px solid #2A2A34 !important;
 }
 [data-theme="dark"] .sunrise-footer-brand {
   color: #E8E8E8 !important;
+}
+
+/* Ethinos Internal client card gradient override (replaces light from-indigo-50 to-white) */
+[data-theme="dark"] .bg-gradient-to-br.from-indigo-50.to-white {
+  background-image: linear-gradient(135deg, #1E2E5C 0%, #1B1B24 100%) !important;
+  border-color: #3C77F9 !important;
+}
+
+/* Home lower alert stat cards — always vivid Sunrise colour accents even at count 0 */
+[data-theme="dark"] .sunrise-stat-red {
+  background-color: #36181A !important;
+  border-color: #E65144 !important;
+}
+[data-theme="dark"] .sunrise-stat-red p {
+  color: #FF847A !important;
+}
+[data-theme="dark"] .sunrise-stat-yellow {
+  background-color: #332C12 !important;
+  border-color: #F1DD55 !important;
+}
+[data-theme="dark"] .sunrise-stat-yellow p {
+  color: #F1DD55 !important;
+}
+[data-theme="dark"] .sunrise-stat-purple {
+  background-color: #291B40 !important;
+  border-color: #8E63C5 !important;
+}
+[data-theme="dark"] .sunrise-stat-purple p {
+  color: #C7A8F8 !important;
+}
+[data-theme="dark"] .sunrise-stat-blue {
+  background-color: #18294D !important;
+  border-color: #3C77F9 !important;
+}
+[data-theme="dark"] .sunrise-stat-blue p {
+  color: #82B3FF !important;
 }
 
 /* Catch EVERY white & light-pastel surface (including all opacity suffixes & light gradients) */
@@ -267,16 +308,21 @@
   background-color: #3A3A44 !important;
 }
 
-/* Borders & Dividers */
+/* Borders & Dividers (includes divide-slate-50 / border-slate-50 to eliminate white lines in Team Workload) */
+[data-theme="dark"] .border-slate-50,
 [data-theme="dark"] .border-slate-100,
 [data-theme="dark"] .border-slate-200,
 [data-theme="dark"] .border-slate-300,
+[data-theme="dark"] .border-gray-50,
 [data-theme="dark"] .border-gray-100,
 [data-theme="dark"] .border-gray-200,
 [data-theme="dark"] [class*="border-white/"],
+[data-theme="dark"] .divide-slate-50 > :not(:first-child),
 [data-theme="dark"] .divide-slate-100 > :not(:first-child),
-[data-theme="dark"] .divide-slate-200 > :not(:first-child) {
-  border-color: var(--border) !important;
+[data-theme="dark"] .divide-slate-200 > :not(:first-child),
+[data-theme="dark"] .divide-gray-50 > :not(:first-child),
+[data-theme="dark"] .divide-gray-100 > :not(:first-child) {
+  border-color: #2D2D38 !important;
 }
 
 /* High-contrast Text Hierarchy (never dark text on dark surfaces, never muddy gray) */
@@ -533,11 +579,11 @@
   color: #FFFFFF !important;
 }
 
-/* Creative Studio — Sunrise colour-accented cards instead of flat monochrome gray */
+/* Creative Studio — Sunrise colour-accented cards & readable calendar date badges */
 [data-theme="dark"] .cs-root section.bg-white,
 [data-theme="dark"] .cs-root div.rounded-2xl.bg-white {
-  background-color: #1E1E26 !important;
-  border-color: #363646 !important;
+  background-color: #1D1D26 !important;
+  border-color: #343446 !important;
 }
 [data-theme="dark"] .cs-root section.bg-white:nth-of-type(4n+1) {
   border-top: 2px solid var(--blue) !important;
@@ -550,6 +596,35 @@
 }
 [data-theme="dark"] .cs-root section.bg-white:nth-of-type(4n) {
   border-top: 2px solid var(--purple) !important;
+}
+/* Give Deliverable & Content Plan list items distinct Sunrise colour accents */
+[data-theme="dark"] .cs-root [data-testid^="deliverable-card-"]:nth-of-type(4n+1),
+[data-theme="dark"] .cs-root [data-testid^="agenda-item-"]:nth-of-type(4n+1) {
+  background-color: #1B2338 !important;
+  border-color: #304575 !important;
+}
+[data-theme="dark"] .cs-root [data-testid^="deliverable-card-"]:nth-of-type(4n+2),
+[data-theme="dark"] .cs-root [data-testid^="agenda-item-"]:nth-of-type(4n+2) {
+  background-color: #271B33 !important;
+  border-color: #4D356B !important;
+}
+[data-theme="dark"] .cs-root [data-testid^="deliverable-card-"]:nth-of-type(4n+3),
+[data-theme="dark"] .cs-root [data-testid^="agenda-item-"]:nth-of-type(4n+3) {
+  background-color: #192B22 !important;
+  border-color: #2D5C40 !important;
+}
+[data-theme="dark"] .cs-root [data-testid^="deliverable-card-"]:nth-of-type(4n),
+[data-theme="dark"] .cs-root [data-testid^="agenda-item-"]:nth-of-type(4n) {
+  background-color: #2E1A28 !important;
+  border-color: #6B2D55 !important;
+}
+/* Fix red text on dark-amber/yellow calendar dates (high contrast instead of red-on-yellow) */
+[data-theme="dark"] .bg-amber-50 .text-red-500,
+[data-theme="dark"] .bg-amber-50 .text-red-600,
+[data-theme="dark"] .bg-amber-50 .text-red-700,
+[data-theme="dark"] .bg-amber-50 .text-rose-600,
+[data-theme="dark"] .bg-amber-50 .text-rose-700 {
+  color: #FFF4B8 !important;
 }
 
 /* Disabled / dimmed controls in Control Center & Integrations stay clearly legible */

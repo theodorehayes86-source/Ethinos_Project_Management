@@ -1310,7 +1310,7 @@ const HomeView = ({
       <div className="grid grid-cols-4 gap-4">
         {[
           {
-            label: 'Overdue', filterKey: 'overdue',
+            label: 'Overdue', filterKey: 'overdue', sunriseCls: 'sunrise-stat-red',
             taskCount: myOverdue.length, clCount: myOverdueChecklists.length,
             icon: <AlertTriangle size={16} className="text-rose-600"/>,
             activeColor: 'bg-rose-50 border-rose-300 ring-rose-500',
@@ -1319,7 +1319,7 @@ const HomeView = ({
             iconBgColor: myOverdue.length > 0 || myOverdueChecklists.length > 0 ? 'bg-rose-100' : 'bg-slate-100',
           },
           {
-            label: 'Due Today', filterKey: 'dueToday',
+            label: 'Due Today', filterKey: 'dueToday', sunriseCls: 'sunrise-stat-yellow',
             taskCount: myDueToday.length, clCount: myDueTodayChecklists.length,
             icon: <Calendar size={16} className="text-amber-600"/>,
             activeColor: 'bg-amber-50 border-amber-300 ring-amber-500',
@@ -1328,7 +1328,7 @@ const HomeView = ({
             iconBgColor: myDueToday.length > 0 || myDueTodayChecklists.length > 0 ? 'bg-amber-100' : 'bg-slate-100',
           },
           {
-            label: '48 hrs+ Open', filterKey: '48plus',
+            label: '48 hrs+ Open', filterKey: '48plus', sunriseCls: 'sunrise-stat-purple',
             taskCount: my48Plus.length, clCount: 0,
             icon: <Clock size={16} className="text-purple-600"/>,
             activeColor: 'bg-purple-50 border-purple-300 ring-purple-500',
@@ -1337,7 +1337,7 @@ const HomeView = ({
             iconBgColor: my48Plus.length > 0 ? 'bg-purple-100' : 'bg-slate-100',
           },
           {
-            label: 'Awaiting QC', filterKey: 'awaitingQC',
+            label: 'Awaiting QC', filterKey: 'awaitingQC', sunriseCls: 'sunrise-stat-blue',
             taskCount: myAwaitingQC.length, clCount: 0,
             icon: <ShieldCheck size={16} className="text-indigo-600"/>,
             activeColor: 'bg-indigo-50 border-indigo-300 ring-indigo-500',
@@ -1350,7 +1350,7 @@ const HomeView = ({
           return (
             <div key={i}
               onClick={() => { setShowArchived(false); setStatusFilter(isActive ? 'all' : stat.filterKey); scrollToTasks(); }}
-              className={`p-4 rounded-2xl shadow-sm border flex flex-col justify-between h-24 cursor-pointer hover:shadow-md hover:scale-[1.02] transition-all ${isActive ? `${stat.activeColor} ring-2 ring-offset-1` : stat.inactiveColor}`}
+              className={`${stat.sunriseCls} p-4 rounded-2xl shadow-sm border flex flex-col justify-between h-24 cursor-pointer hover:shadow-md hover:scale-[1.02] transition-all ${isActive ? `${stat.activeColor} ring-2 ring-offset-1` : stat.inactiveColor}`}
             >
               <div className="flex justify-between items-start">
                 <span className="text-xs font-semibold text-slate-500">{stat.label}</span>

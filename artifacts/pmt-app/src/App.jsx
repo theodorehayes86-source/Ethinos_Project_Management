@@ -2178,16 +2178,9 @@ const App = () => {
 
       <div className="flex-1 flex flex-col bg-transparent overflow-hidden relative border-l border-white/40">
         <header className="h-16 px-8 flex items-center justify-between border-b border-white/50 font-black bg-white/45 backdrop-blur-sm uppercase sticky top-0 z-20">
-          <div className="flex flex-col justify-center">
-            {isDark && (
-              <span className="sunrise-eyebrow text-[9px] font-extrabold uppercase tracking-[0.2em] text-[#F1DD55] leading-none mb-0.5">
-                Ethinos Flow Pro
-              </span>
-            )}
-            <h2 className="tracking-tight text-black">
-              {selectedClient ? selectedClient.name : (tabTitles[activeTab] || activeTab)}
-            </h2>
-          </div>
+          <h2 className="tracking-tight text-black">
+            {selectedClient ? selectedClient.name : (tabTitles[activeTab] || activeTab)}
+          </h2>
           <div className="flex items-center gap-3">
             <ThemeToggleButton isDark={isDark} onToggle={toggleTheme} />
             <Notifications
