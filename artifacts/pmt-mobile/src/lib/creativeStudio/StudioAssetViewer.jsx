@@ -534,6 +534,7 @@ export default function StudioAssetViewer({ item, api, isClientView = false }) {
   const [phaseTab, setPhaseTab] = useState(() => (finalAssets.length > 0 ? 'final' : 'all'));
   const [idx, setIdx] = useState(0);
   const [lightbox, setLightbox] = useState(null);
+  const [lightboxZoom, setLightboxZoom] = useState(100);
   const touchStartX = useRef(null);
 
   const visible = useMemo(() => {
@@ -749,6 +750,33 @@ export default function StudioAssetViewer({ item, api, isClientView = false }) {
               {active.altText && <p className="text-xs text-slate-300 truncate">{active.altText}</p>}
             </div>
             <div className="flex items-center gap-2 shrink-0">
+              <div className="inline-flex items-center gap-1 rounded-full bg-white/10 border border-white/20 px-1.5 py-0.5 text-xs font-bold text-white" data-testid="controls-lightbox-zoom">
+                <button
+                  type="button"
+                  disabled={lightboxZoom <= 100}
+                  onClick={() => setLightboxZoom(z => Math.max(100, z - 25))}
+                  aria-label="Zoom out"
+                  className="w-6 h-6 rounded-full hover:bg-white/20 disabled:opacity-40 flex items-center justify-center"
+                >
+                  −
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLightboxZoom(z => (z === 100 ? 175 : 100))}
+                  className="px-1.5 text-[11px] tabular-nums hover:text-indigo-200"
+                >
+                  {lightboxZoom}%
+                </button>
+                <button
+                  type="button"
+                  disabled={lightboxZoom >= 300}
+                  onClick={() => setLightboxZoom(z => Math.min(300, z + 25))}
+                  aria-label="Zoom in"
+                  className="w-6 h-6 rounded-full hover:bg-white/20 disabled:opacity-40 flex items-center justify-center"
+                >
+                  +
+                </button>
+              </div>
               {visible.length > 1 && (
                 <>
                   <button
@@ -783,13 +811,22 @@ export default function StudioAssetViewer({ item, api, isClientView = false }) {
               </button>
             </div>
           </div>
-          <div className="w-full max-w-6xl h-[82dvh] flex items-center justify-center rounded-2xl overflow-hidden bg-black/50 border border-white/10">
-            <MediaSurface
-              asset={active}
-              mediaState={media}
-              className="max-w-full max-h-full w-full h-full object-contain"
-              controls={true}
-            />
+          <div className={`w-full max-w-6xl h-[82dvh] rounded-2xl bg-black/50 border border-white/10 ${lightboxZoom > 100 ? 'overflow-auto flex items-start justify-start p-4' : 'overflow-hidden flex items-center justify-center'}`}>
+            <div
+              className="w-full h-full flex items-center justify-center transition-transform duration-150"
+              style={{
+                transform: `scale(${lightboxZoom / 100})`,
+                transformOrigin: lightboxZoom > 100 ? 'top left' : 'center center',
+              }}
+              onDoubleClick={() => setLightboxZoom(z => (z === 100 ? 175 : 100))}
+            >
+              <MediaSurface
+                asset={active}
+                mediaState={media}
+                className="max-w-full max-h-full w-full h-full object-contain"
+                controls={true}
+              />
+            </div>
           </div>
         </div>
       )}

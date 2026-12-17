@@ -1663,7 +1663,7 @@ export default function StudioCreativePreview({
                   </button>
                 </div>
               )}
-              {fullscreenMode === 'media' && activeAsset && !activeIsVideo && activeAsset?.mimeType !== 'application/pdf' && (
+              {activeAsset && activeAsset?.mimeType !== 'application/pdf' && (
                 <div className="inline-flex items-center gap-1 rounded-full bg-white/10 border border-white/20 px-1.5 py-0.5 text-xs font-bold text-white" data-testid="controls-fullscreen-zoom">
                   <button
                     type="button"
@@ -1678,9 +1678,9 @@ export default function StudioCreativePreview({
                   <button
                     type="button"
                     data-testid="button-fullscreen-zoom"
-                    onClick={() => setFullscreenZoomPct(z => (z === 100 ? 150 : 100))}
+                    onClick={() => setFullscreenZoomPct(z => (z === 100 ? 175 : 100))}
                     className="px-1.5 text-[11px] tabular-nums hover:text-indigo-200"
-                    title="Click to toggle 150% / 100% Fit"
+                    title="Click to toggle 175% / 100% Fit"
                   >
                     {fullscreenZoomPct}%
                   </button>
@@ -1783,16 +1783,21 @@ export default function StudioCreativePreview({
                     )}
                   </div>
                 ) : (
-                  <div className="relative inline-block mx-auto my-auto shrink-0">
+                  <div
+                    className="relative inline-block mx-auto my-auto shrink-0 transition-transform duration-150"
+                    style={{
+                      transform: `scale(${fullscreenZoomPct / 100})`,
+                      transformOrigin: fullscreenZoomPct > 100 ? 'top left' : 'center center',
+                    }}
+                    onDoubleClick={() => {
+                      if (!pinMode) setFullscreenZoomPct(z => (z === 100 ? 175 : 100));
+                    }}
+                  >
                     <img
                       src={primaryMedia.url}
                       alt={activeAsset.label || item?.title || 'Enlarged creative preview'}
-                      style={
-                        fullscreenZoomPct > 100
-                          ? { height: `${Math.round(82 * (fullscreenZoomPct / 100))}vh`, width: 'auto', maxWidth: 'none' }
-                          : { height: '82vh', width: 'auto', maxWidth: '92vw' }
-                      }
-                      className="block object-contain rounded-xl shadow-2xl transition-[height] duration-150"
+                      style={{ height: '82vh', width: 'auto', maxWidth: '92vw' }}
+                      className={`block object-contain rounded-xl shadow-2xl ${!pinMode ? 'cursor-zoom-in' : ''}`}
                     />
                     <AnnotationPinsOverlay
                       pins={allOverlayPins}
@@ -1813,8 +1818,16 @@ export default function StudioCreativePreview({
                 )}
               </div>
             ) : (
-              <div className="w-full flex items-center justify-center">
-                {renderPlatformMockup()}
+              <div className={`w-full h-[84vh] ${fullscreenZoomPct > 100 ? 'overflow-auto flex items-start justify-start p-4' : 'flex items-center justify-center'}`}>
+                <div
+                  className="transition-transform duration-150"
+                  style={{
+                    transform: `scale(${fullscreenZoomPct / 100})`,
+                    transformOrigin: fullscreenZoomPct > 100 ? 'top left' : 'center center',
+                  }}
+                >
+                  {renderPlatformMockup()}
+                </div>
               </div>
             )}
           </div>
