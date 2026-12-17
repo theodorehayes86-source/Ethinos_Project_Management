@@ -321,6 +321,32 @@ export default function StudioWorkspace({ auth, apiBase, currentUser, api: injec
   const selected = (items || []).find(i => i.id === selectedId) || null;
   const missingLink = !!(selectedId && items && !selected && !loadError);
 
+  const upsertWorkflow = useCallback((wf) => {
+    if (!wf?.clientId || !wf?.id) return;
+    setWorkflowsByClient(prev => {
+      const list = prev[wf.clientId] || [];
+      const exists = list.some(w => w.id === wf.id);
+      return { ...prev, [wf.clientId]: exists ? list.map(w => (w.id === wf.id ? wf : w)) : [...list, wf] };
+    });
+  }, []);
+
+  const createBauFlight = useCallback(async (client, { name, startDate, endDate, color }) => {
+    const res = await api.createCampaign(client.id, {
+      name,
+      workflowType: 'bau',
+      color,
+      startDate: startDate || null,
+      endDate: endDate || null,
+    });
+    const created = res?.campaign || res?.workflow;
+    if (created) {
+      upsertWorkflow(created);
+      setSelectedBauFlightId(created.id);
+      await loadWorkflows();
+    }
+    return created;
+  }, [api, upsertWorkflow, loadWorkflows]);
+
   if (bootError && !boot) return <div className="p-6 max-w-lg"><ErrorBanner message={bootError} onRetry={loadBoot} /></div>;
   if (!boot) return <div className="p-4 @3xl:p-6 space-y-4"><div className="h-24 rounded-3xl bg-slate-100 animate-pulse" /><SkeletonList /></div>;
   if (enabledClients.length === 0) {
@@ -356,23 +382,6 @@ export default function StudioWorkspace({ auth, apiBase, currentUser, api: injec
   const activeClientBauWorkflow = (selectedBauFlightId && selectedBauFlightId !== 'all'
     ? activeClientBauFlights.find(w => w.id === selectedBauFlightId)
     : null) || activeClientBauFlights[0] || null;
-
-  const createBauFlight = useCallback(async (client, { name, startDate, endDate, color }) => {
-    const res = await api.createCampaign(client.id, {
-      name,
-      workflowType: 'bau',
-      color,
-      startDate: startDate || null,
-      endDate: endDate || null,
-    });
-    const created = res?.campaign || res?.workflow;
-    if (created) {
-      upsertWorkflow(created);
-      setSelectedBauFlightId(created.id);
-      await loadWorkflows();
-    }
-    return created;
-  }, [api, upsertWorkflow, loadWorkflows]);
   const seg = (on) => `flex-1 @3xl:flex-none whitespace-nowrap px-3 @3xl:px-3.5 py-2 @3xl:py-1.5 rounded-lg text-xs font-semibold transition-colors ${on ? 'bg-indigo-50 text-indigo-700' : 'text-slate-500 hover:text-slate-800'}`;
 
   return (
