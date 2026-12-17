@@ -1527,6 +1527,138 @@ router.get("/clients/:clientId/workflows/:workflowId", route(async (req, res) =>
   res.json({ workflow: projectWorkflow(wf, externalView), deliverables });
 }));
 
+// Delete a specific BAU or Campaign track (scoped ONLY to this track — never client-level data)
+// Body: { deleteAssets?: boolean }. When deleteAssets is false, uploaded files are preserved in Control Center Repository with an expiry date.
+router.delete("/clients/:clientId/workflows/:workflowId", route(async (req, res) => {
+  const { clientId } = await staffScope(req, false, false);
+  const workflowId = String(req.params.workflowId);
+  if (!safeKey(workflowId)) fail(400, "Invalid track.");
+  const body = req.body && typeof req.body === "object" ? req.body : {};
+  strict(body, ["deleteAssets"]);
+  if (body.deleteAssets !== undefined && typeof body.deleteAssets !== "boolean") {
+    fail(400, "deleteAssets must be a boolean.");
+  }
+  const deleteAssets = body.deleteAssets === true;
+
+  const wf = await loadWorkflow(clientId, workflowId, false);
+  const allItems = values(await read(`creativeStudio/items/${clientId}`));
+  const trackItems = allItems.filter(i => i && String(i.campaignId ?? "") === workflowId);
+
+  const collectedUploads: Array<{
+    title: string;
+    fileName: string;
+    mimeType: string;
+    mediaKind: string;
+    sizeBytes: number;
+    objectPath: string;
+    uploadedAt: number;
+    originSection: string;
+  }> = [];
+
+  for (const [sec, label] of [["inputs", "input"], ["decks", "deck"], ["influencerPlans", "influencer_plan"]] as const) {
+    for (const entry of values(wf[sec])) {
+      if (entry && entry.source === "upload" && entry.objectPath) {
+        collectedUploads.push({
+          title: String(entry.title || entry.fileName || label),
+          fileName: String(entry.fileName || ""),
+          mimeType: String(entry.mimeType || "application/octet-stream"),
+          mediaKind: String(entry.mediaKind || "file"),
+          sizeBytes: Number(entry.sizeBytes ?? 0),
+          objectPath: String(entry.objectPath),
+          uploadedAt: Number(entry.uploadedAt ?? entry.createdAt ?? Date.now()),
+          originSection: label,
+        });
+      }
+    }
+  }
+  for (const item of trackItems) {
+    for (const asset of values(item.assets)) {
+      if (asset && asset.source === "upload" && asset.objectPath) {
+        collectedUploads.push({
+          title: `${item.title || "Post"} — ${asset.label || asset.fileName || "Asset"}`,
+          fileName: String(asset.fileName || ""),
+          mimeType: String(asset.mimeType || "application/octet-stream"),
+          mediaKind: String(asset.mediaKind || "file"),
+          sizeBytes: Number(asset.sizeBytes ?? 0),
+          objectPath: String(asset.objectPath),
+          uploadedAt: Number(asset.uploadedAt ?? item.createdAt ?? Date.now()),
+          originSection: "deliverable_asset",
+        });
+      }
+    }
+  }
+
+  const now = Date.now();
+  const settings = await getStorageSettings();
+  const updates: Record<string, unknown> = {
+    [`creativeStudio/campaigns/${clientId}/${workflowId}`]: null,
+  };
+  for (const item of trackItems) {
+    updates[`creativeStudio/items/${clientId}/${item.id}`] = null;
+  }
+
+  let deletedBytes = 0;
+  if (deleteAssets) {
+    if (collectedUploads.length > 0) {
+      try {
+        const { bucket } = getRepositoryBucket();
+        for (const u of collectedUploads) {
+          try {
+            await bucket.file(u.objectPath).delete({ ignoreNotFound: true });
+          } catch {
+            // Storage may be unconfigured in dev/test; continue removing RTDB records
+          }
+          deletedBytes += u.sizeBytes;
+        }
+      } catch {
+        // Bucket unconfigured in local/test env — still remove track records
+      }
+      if (deletedBytes > 0) {
+        await adjustStorageCounters(-deletedBytes, 0).catch(() => {});
+      }
+    }
+  } else {
+    const expiryAt = computeArchivedExpiryAt(now, settings);
+    for (const u of collectedUploads) {
+      const repoId = randomUUID();
+      updates[`creativeStudio/repository/${clientId}/${repoId}`] = {
+        id: repoId,
+        clientId,
+        kind: u.mimeType === "application/pdf" ? "pdf" : "file",
+        source: "upload",
+        title: u.title,
+        fileName: u.fileName,
+        mimeType: u.mimeType,
+        mediaKind: u.mediaKind,
+        sizeBytes: u.sizeBytes,
+        objectPath: u.objectPath,
+        campaignId: null,
+        originType: "deleted_track",
+        originTrackName: String(wf.name || "Deleted track"),
+        originTrackType: wf.workflowType === "bau" ? "bau" : "campaign",
+        originSection: u.originSection,
+        status: "active",
+        retained: false,
+        expiresAt: expiryAt,
+        createdAt: u.uploadedAt || now,
+        updatedAt: now,
+        revision: 1,
+        deletedAt: null,
+      };
+    }
+  }
+
+  await db().ref().update(updates);
+  res.json({
+    deleted: true,
+    workflowId,
+    workflowName: String(wf.name || ""),
+    deletedDeliverables: trackItems.length,
+    deletedAssets: deleteAssets ? collectedUploads.length : 0,
+    preservedAssets: deleteAssets ? 0 : collectedUploads.length,
+  });
+}));
+
 router.get("/clients/:clientId/workflows/:workflowId/tracker", route(async (req, res) => {
   const { clientId } = await scope(req);
   const externalView = ctx(req).external || req.query.preview === "client";
@@ -2837,7 +2969,12 @@ router.get("/clients/:clientId/repository/:id/download", route(async (req, res) 
   const entry = await read(`creativeStudio/repository/${clientId}/${id}`);
   if (!entry || !isStoredRepoFile(entry)) fail(404, "Stored creative file not found.");
   // Defense-in-depth: ensure objectPath strictly belongs to this client's prefix
-  if (!String(entry.objectPath).startsWith(`${REPO_OBJECT_PREFIX}${clientId}/`)) {
+  const allowedRepoPrefixes = [
+    `${REPO_OBJECT_PREFIX}${clientId}/`,
+    `${WORKFLOW_OBJECT_PREFIX}${clientId}/`,
+    `${DELIVERABLE_OBJECT_PREFIX}${clientId}/`,
+  ];
+  if (!allowedRepoPrefixes.some(p => String(entry.objectPath).startsWith(p))) {
     fail(403, "Access denied.");
   }
 

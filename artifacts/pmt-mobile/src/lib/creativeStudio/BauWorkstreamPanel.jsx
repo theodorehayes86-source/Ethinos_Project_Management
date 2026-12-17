@@ -8,7 +8,7 @@ import {
   FileSpreadsheet, CalendarDays, Presentation, CheckCircle2, Download, Upload,
   ExternalLink, Link2, Eye, Share2, Plus, ChevronLeft, ChevronRight, Lock,
   AlertTriangle, Sparkles, RefreshCw, Send, Image as ImageIcon, Film, FileText,
-  Clock, Check, Globe, ChevronDown, ChevronUp,
+  Clock, Check, Globe, ChevronDown, ChevronUp, Trash2,
 } from 'lucide-react';
 import {
   TIMEZONES, formatBytes, fmtInstant, isHttps, monthKey, validateCreativeFile, CREATIVE_ACCEPT, measureMediaFile,
@@ -20,6 +20,7 @@ import {
   resolveWorkflowColor, suggestNextFlightColor, formatFlightRange, bauCalendarReadiness,
 } from './workflows.js';
 import StudioCalendar, { StudioDeadlineLegend } from './StudioCalendar.jsx';
+import { DeleteTrackDialog } from './WorkflowComponents.jsx';
 import { inputCls, btnPrimary, btnAccent, btnGhost, StageBadge, ErrorBanner, EmptyState } from './StudioUI.jsx';
 
 const shiftMonth = (m, d) => {
@@ -82,6 +83,7 @@ export default function BauWorkstreamPanel({
     [bauFlights, bauWorkflow]
   );
   const [showCreateFlight, setShowCreateFlight] = useState(false);
+  const [flightToDelete, setFlightToDelete] = useState(null);
   const [flightName, setFlightName] = useState('');
   const [flightStartDate, setFlightStartDate] = useState('');
   const [flightEndDate, setFlightEndDate] = useState('');
@@ -718,9 +720,24 @@ export default function BauWorkstreamPanel({
                           {range || 'No date range set'}
                         </p>
                       </div>
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-[11px] font-bold text-slate-700 shrink-0">
-                        Open <ChevronRight size={13} />
-                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {canEdit && (
+                          <span
+                            role="button"
+                            tabIndex={0}
+                            title={`Delete ${fl.name}`}
+                            data-testid={`button-delete-flight-${fl.id}`}
+                            onClick={(e) => { e.stopPropagation(); setFlightToDelete(fl); }}
+                            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); setFlightToDelete(fl); } }}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors"
+                          >
+                            <Trash2 size={13} />
+                          </span>
+                        )}
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-[11px] font-bold text-slate-700">
+                          Open <ChevronRight size={13} />
+                        </span>
+                      </div>
                     </div>
 
                     <div className="flex items-center gap-1.5 flex-wrap pl-5 text-[11px]">
@@ -770,6 +787,16 @@ export default function BauWorkstreamPanel({
               >
                 <ChevronLeft size={14} /> All Flights
               </button>
+              {canEdit && activeFlight && (
+                <button
+                  type="button"
+                  data-testid="button-delete-active-flight"
+                  onClick={() => setFlightToDelete(activeFlight)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-red-200 bg-white text-red-700 hover:bg-red-50 text-xs font-bold"
+                >
+                  <Trash2 size={12} /> Delete Flight
+                </button>
+              )}
               {activeFlight ? (
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
@@ -1716,6 +1743,29 @@ export default function BauWorkstreamPanel({
         </div>
       )}
         </>
+      )}
+
+      {flightToDelete && (
+        <DeleteTrackDialog
+          api={api}
+          clientId={client.id}
+          workflow={flightToDelete}
+          deliverables={items}
+          onClose={() => setFlightToDelete(null)}
+          onDeleted={async (res) => {
+            const deletedId = flightToDelete.id;
+            const deletedName = flightToDelete.name;
+            setFlightToDelete(null);
+            if (selectedFlightId === deletedId) onSelectFlight?.(null);
+            const assetMsg = res?.deletedAssets > 0
+              ? `${res.deletedAssets} uploaded asset${res.deletedAssets === 1 ? '' : 's'} permanently deleted.`
+              : res?.preservedAssets > 0
+                ? `${res.preservedAssets} uploaded asset${res.preservedAssets === 1 ? '' : 's'} preserved in Control Center -> Repository with an expiry date.`
+                : 'No uploaded assets were attached.';
+            setBannerSuccess(`Deleted BAU flight "${deletedName}". ${assetMsg}`);
+            await onRefresh?.();
+          }}
+        />
       )}
     </div>
   );

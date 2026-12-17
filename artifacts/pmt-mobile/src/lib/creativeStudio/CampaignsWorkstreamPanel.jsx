@@ -11,7 +11,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Megaphone, Plus, ChevronLeft, ChevronRight, FolderUp, Presentation, GitMerge,
   CheckCircle2, Users, Upload, Link2, ExternalLink, Download, Send, Eye, Lock,
-  FileSpreadsheet, FileText, Share2, CalendarDays, AlertTriangle, Check, Globe, Mail,
+  FileSpreadsheet, FileText, Share2, CalendarDays, AlertTriangle, Check, Globe, Mail, Trash2,
 } from 'lucide-react';
 import {
   formatBytes, fmtInstant, isHttps, monthKey, validateCreativeFile, CREATIVE_ACCEPT, measureMediaFile,
@@ -23,6 +23,7 @@ import {
 } from './workflows.js';
 import ClientSharedInputsSection from './ClientSharedInputsSection.jsx';
 import StudioCalendar, { StudioDeadlineLegend } from './StudioCalendar.jsx';
+import { DeleteTrackDialog } from './WorkflowComponents.jsx';
 import { inputCls, btnPrimary, btnAccent, btnGhost, StageBadge, ErrorBanner, EmptyState } from './StudioUI.jsx';
 
 const shiftMonth = (m, d) => {
@@ -61,6 +62,7 @@ export default function CampaignsWorkstreamPanel({
 
   // Create campaign form state
   const [showCreate, setShowCreate] = useState(false);
+  const [campaignToDelete, setCampaignToDelete] = useState(null);
   const [campName, setCampName] = useState('');
   const [campStart, setCampStart] = useState('');
   const [campEnd, setCampEnd] = useState('');
@@ -682,9 +684,24 @@ export default function CampaignsWorkstreamPanel({
                           )}
                         </div>
                       </div>
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-[11px] font-bold text-slate-700 shrink-0 self-start sm:self-center">
-                        Open <ChevronRight size={13} />
-                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0 self-start sm:self-center">
+                        {canEdit && (
+                          <span
+                            role="button"
+                            tabIndex={0}
+                            title={`Delete ${cp.name}`}
+                            data-testid={`button-delete-campaign-${cp.id}`}
+                            onClick={(e) => { e.stopPropagation(); setCampaignToDelete(cp); }}
+                            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); setCampaignToDelete(cp); } }}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors"
+                          >
+                            <Trash2 size={13} />
+                          </span>
+                        )}
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-[11px] font-bold text-slate-700">
+                          Open <ChevronRight size={13} />
+                        </span>
+                      </div>
                     </button>
                   </li>
                 );
@@ -709,6 +726,16 @@ export default function CampaignsWorkstreamPanel({
               >
                 <ChevronLeft size={14} /> All Campaigns
               </button>
+              {canEdit && (
+                <button
+                  type="button"
+                  data-testid="button-delete-active-campaign"
+                  onClick={() => setCampaignToDelete(activeCampaign)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-red-200 bg-white text-red-700 hover:bg-red-50 text-xs font-bold"
+                >
+                  <Trash2 size={12} /> Delete Campaign
+                </button>
+              )}
               <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ backgroundColor: resolveWorkflowColor(activeCampaign.color) }} />
               <h3 className="text-sm font-extrabold text-slate-900 truncate">{activeCampaign.name}</h3>
               {(activeCampaign.startDate || activeCampaign.endDate) && (
@@ -1493,6 +1520,29 @@ export default function CampaignsWorkstreamPanel({
             </div>
           )}
         </>
+      )}
+
+      {campaignToDelete && (
+        <DeleteTrackDialog
+          api={api}
+          clientId={client.id}
+          workflow={campaignToDelete}
+          deliverables={items}
+          onClose={() => setCampaignToDelete(null)}
+          onDeleted={async (res) => {
+            const deletedId = campaignToDelete.id;
+            const deletedName = campaignToDelete.name;
+            setCampaignToDelete(null);
+            if (selectedCampaignId === deletedId) onSelectCampaign?.(null);
+            const assetMsg = res?.deletedAssets > 0
+              ? `${res.deletedAssets} uploaded asset${res.deletedAssets === 1 ? '' : 's'} permanently deleted.`
+              : res?.preservedAssets > 0
+                ? `${res.preservedAssets} uploaded asset${res.preservedAssets === 1 ? '' : 's'} preserved in Control Center -> Repository with an expiry date.`
+                : 'No uploaded assets were attached.';
+            setBannerSuccess(`Deleted campaign "${deletedName}". ${assetMsg}`);
+            await onRefresh?.();
+          }}
+        />
       )}
     </div>
   );

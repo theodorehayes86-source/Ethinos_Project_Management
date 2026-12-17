@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   HardDrive, RefreshCw, AlertTriangle, CheckCircle2, Trash2, RotateCcw,
-  Shield, ShieldOff, Save, Info, Archive,
+  Shield, ShieldOff, Save, Info, Archive, ChevronDown, ChevronRight, Download, FolderOpen,
 } from 'lucide-react';
 import { formatBytes, fmtStamp } from './core.js';
 import { inputCls, btnPrimary, btnAccent, btnGhost, Field, Sheet, ErrorBanner, SkeletonList, EmptyState } from './StudioUI.jsx';
@@ -24,6 +24,8 @@ export default function StudioStoragePanel({ api, boot }) {
   const [selected, setSelected] = useState({}); // { [id]: { clientId, id, revision, title } }
   const [confirmAction, setConfirmAction] = useState(null); // { action, items }
   const [actionBusy, setActionBusy] = useState(false);
+  const [expandedClients, setExpandedClients] = useState({}); // { [clientId]: boolean }
+  const [downloadingId, setDownloadingId] = useState('');
 
   // Settings form state (Admin / Super Admin)
   const [capMb, setCapMb] = useState(500);
@@ -145,9 +147,39 @@ export default function StudioStoragePanel({ api, boot }) {
   if (error && !overview) return <ErrorBanner message={error} onRetry={load} />;
   if (!overview) return <SkeletonList rows={4} />;
 
-  const { health, settings, usage, warnings, largestFiles, archivedCampaignReview, trashFiles } = overview;
+  const { health, settings, usage, warnings, largestFiles, archivedCampaignReview, trashFiles, uploadsByClient = [] } = overview;
   const activeRows = tab === 'largest' ? largestFiles : tab === 'archived' ? archivedCampaignReview : trashFiles;
   const pct = usage.usagePct;
+
+  const toggleClientBucket = (clientId) => {
+    setExpandedClients(prev => ({ ...prev, [clientId]: !prev[clientId] }));
+  };
+
+  const handleDownloadUpload = async (u) => {
+    setDownloadingId(u.id);
+    setError('');
+    try {
+      if (u.downloadType === 'repo') {
+        await api.downloadRepoPdf(u.clientId, u.id, u.fileName || u.title || 'file');
+      } else if (u.downloadType === 'workflow' && u.workflowId && u.workflowSection && u.assetId) {
+        await api.downloadWorkflowFile(u.clientId, u.workflowId, u.workflowSection, u.assetId, u.fileName || u.title || 'file');
+      } else if (u.downloadType === 'deliverable' && u.deliverableId && u.assetId) {
+        const blob = await api.fetchDeliverableAssetBlob(u.clientId, u.deliverableId, u.assetId, { download: true });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = u.fileName || u.title || 'asset';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+      }
+    } catch (e) {
+      setError(e?.message || 'Could not download file.');
+    } finally {
+      setDownloadingId('');
+    }
+  };
 
   return (
     <div className="space-y-4" data-testid="panel-studio-storage">
@@ -299,6 +331,122 @@ export default function StudioStoragePanel({ api, boot }) {
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+      </section>
+
+      {/* All Uploads by Client — Collapsible Repository Buckets with Expiry Dates */}
+      <section data-testid="section-storage-uploads-by-client" className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="cs-display text-xl flex items-center gap-2">
+              <FolderOpen size={16} className="text-indigo-600" />
+              All uploads by client
+            </h3>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Every uploaded file across Creative Studio and preserved assets from deleted tracks, grouped by client with expiry dates.
+            </p>
+          </div>
+          <span className="text-xs font-bold text-slate-600">
+            {uploadsByClient.reduce((sum, b) => sum + b.fileCount, 0)} total upload{uploadsByClient.reduce((sum, b) => sum + b.fileCount, 0) === 1 ? '' : 's'}
+          </span>
+        </div>
+
+        {uploadsByClient.length === 0 ? (
+          <p className="text-xs text-slate-400">No manageable clients.</p>
+        ) : (
+          <div className="divide-y divide-slate-200 rounded-xl border border-slate-200 overflow-hidden">
+            {uploadsByClient.map(bucket => {
+              const isOpen = !!expandedClients[bucket.clientId];
+              return (
+                <div key={bucket.clientId} data-testid={`bucket-storage-client-${bucket.clientId}`} className="bg-white">
+                  <button
+                    type="button"
+                    aria-expanded={isOpen}
+                    data-testid={`button-toggle-client-uploads-${bucket.clientId}`}
+                    onClick={() => toggleClientBucket(bucket.clientId)}
+                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 transition-colors"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      {isOpen ? <ChevronDown size={15} className="text-slate-500 shrink-0" /> : <ChevronRight size={15} className="text-slate-500 shrink-0" />}
+                      <span className="text-sm font-bold text-slate-900 truncate">{bucket.clientName}</span>
+                      <span className="px-2 py-0.5 rounded-full bg-slate-100 text-[10px] font-bold text-slate-600 shrink-0">
+                        {bucket.fileCount} file{bucket.fileCount === 1 ? '' : 's'}
+                      </span>
+                    </div>
+                    <span className="text-xs font-semibold text-slate-600 shrink-0 tabular-nums">
+                      {formatBytes(bucket.totalBytes)}
+                    </span>
+                  </button>
+
+                  {isOpen && (
+                    <div className="border-t border-slate-100 bg-slate-50/50 px-3.5 py-2.5">
+                      {bucket.uploads.length === 0 ? (
+                        <p className="text-xs text-slate-400 py-2">No uploaded files for this client yet.</p>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-xs">
+                            <thead>
+                              <tr className="text-left text-[10px] uppercase tracking-wider text-slate-400 border-b border-slate-200">
+                                <th className="py-1.5 pr-3">File</th>
+                                <th className="py-1.5 px-2">Source / Track</th>
+                                <th className="py-1.5 px-2">Size</th>
+                                <th className="py-1.5 px-2">Uploaded</th>
+                                <th className="py-1.5 px-2">Expiry date</th>
+                                <th className="py-1.5 pl-2 text-right">Action</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {bucket.uploads.map(u => (
+                                <tr key={u.id} className="bg-white hover:bg-slate-50">
+                                  <td className="py-2 pr-3">
+                                    <p className="font-semibold text-slate-900">{u.title}</p>
+                                    {u.fileName && <p className="text-[11px] text-slate-400">{u.fileName}</p>}
+                                  </td>
+                                  <td className="py-2 px-2">
+                                    <span className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                      u.sourceKind === 'Preserved from deleted track'
+                                        ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                        : 'bg-slate-100 text-slate-700'
+                                    }`}>
+                                      {u.sourceKind}
+                                    </span>
+                                    {u.trackName && <p className="text-[11px] text-slate-500 mt-0.5">{u.trackName}</p>}
+                                  </td>
+                                  <td className="py-2 px-2 whitespace-nowrap font-semibold tabular-nums">{formatBytes(u.sizeBytes)}</td>
+                                  <td className="py-2 px-2 whitespace-nowrap text-slate-500 tabular-nums">{u.uploadedAt ? fmtStamp(u.uploadedAt) : '—'}</td>
+                                  <td className="py-2 px-2 whitespace-nowrap tabular-nums">
+                                    {u.retained ? (
+                                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                                        <Shield size={9} /> Retained
+                                      </span>
+                                    ) : u.expiresAt ? (
+                                      <span className="font-semibold text-slate-700">{new Date(u.expiresAt).toISOString().slice(0, 10)}</span>
+                                    ) : (
+                                      <span className="text-slate-400">—</span>
+                                    )}
+                                  </td>
+                                  <td className="py-2 pl-2 text-right">
+                                    <button
+                                      type="button"
+                                      disabled={downloadingId === u.id}
+                                      onClick={() => handleDownloadUpload(u)}
+                                      className={`${btnGhost} !py-1 !px-2 text-[11px]`}
+                                    >
+                                      <Download size={11} /> {downloadingId === u.id ? '...' : 'Download'}
+                                    </button>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
       </section>

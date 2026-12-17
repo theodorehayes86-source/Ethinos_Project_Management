@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertCircle, CalendarDays, Check, CheckCircle2, Clock, Download, ExternalLink, Eye,
   FileSpreadsheet, FileText, Film, FolderInput, GitMerge, Image as ImageIcon, Link2,
-  Maximize2, Pencil, Plus, Presentation, Share2, Sparkles, Upload, Users, X,
+  Maximize2, Pencil, Plus, Presentation, Share2, Sparkles, Trash2, Upload, Users, X,
 } from 'lucide-react';
 import { formatBytes, isHttps, stageLabel } from './core.js';
 import {
@@ -14,6 +14,108 @@ import {
 } from './workflows.js';
 import { inputCls, btnPrimary, btnGhost, StageBadge, StageStepper, Field, Sheet, ErrorBanner, EmptyState } from './StudioUI.jsx';
 import { StampMeta, TrackerTable } from './StudioTracker.jsx';
+
+export function countTrackDirectUploads(workflow, deliverables = []) {
+  if (!workflow) return 0;
+  let count = 0;
+  for (const sec of ['inputs', 'decks', 'influencerPlans']) {
+    for (const e of workflow[sec] || []) {
+      if (e && e.source === 'upload') count += 1;
+    }
+  }
+  for (const item of deliverables || []) {
+    if (!item || String(item.campaignId || '') !== String(workflow.id)) continue;
+    for (const a of item.assets || []) {
+      if (a && a.source === 'upload') count += 1;
+    }
+  }
+  return count;
+}
+
+/**
+ * Warning popup for deleting a specific BAU Flight or Campaign track.
+ * Offers an explicit option to also delete uploaded asset data; when unchecked,
+ * uploaded assets are preserved in Control Center -> Repository with an expiry date.
+ */
+export function DeleteTrackDialog({ api, clientId, workflow, deliverables = [], onClose, onDeleted }) {
+  const [deleteAssets, setDeleteAssets] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  if (!workflow) return null;
+  const isBau = workflow.workflowType === 'bau';
+  const trackLabel = isBau ? 'BAU Flight' : 'Campaign';
+  const trackPosts = (deliverables || []).filter(d => d && String(d.campaignId || '') === String(workflow.id));
+  const uploadCount = countTrackDirectUploads(workflow, deliverables);
+
+  const handleConfirm = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const res = await api.deleteWorkflow(clientId, workflow.id, { deleteAssets });
+      onDeleted?.(res);
+    } catch (err) {
+      setError(err?.message || `Could not delete ${trackLabel.toLowerCase()}.`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Sheet
+      title={`Delete ${trackLabel}: ${workflow.name}?`}
+      testid="dialog-delete-track"
+      onClose={() => { if (!busy) onClose?.(); }}
+      footer={
+        <>
+          <button type="button" disabled={busy} onClick={onClose} className={btnGhost}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            data-testid="button-confirm-delete-track"
+            disabled={busy}
+            onClick={handleConfirm}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-600 text-white text-xs font-bold hover:bg-red-700 disabled:opacity-50"
+          >
+            <Trash2 size={13} />
+            {busy ? 'Deleting...' : deleteAssets ? `Delete ${trackLabel} & Assets` : `Delete ${trackLabel}`}
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-3 text-xs text-slate-600">
+        {error && <ErrorBanner message={error} onDismiss={() => setError('')} />}
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-900 space-y-1">
+          <p className="font-bold">This permanently removes this {trackLabel.toLowerCase()} and its {trackPosts.length} post{trackPosts.length === 1 ? '' : 's'}.</p>
+          <p className="text-[11px]">
+            Only this track is affected — client settings, portal users, and all other BAU flights or campaigns remain untouched.
+          </p>
+        </div>
+
+        <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3 cursor-pointer">
+          <input
+            type="checkbox"
+            data-testid="checkbox-delete-track-assets"
+            checked={deleteAssets}
+            onChange={e => setDeleteAssets(e.target.checked)}
+            className="mt-0.5 rounded border-slate-300 text-red-600"
+          />
+          <div className="space-y-0.5">
+            <p className="font-bold text-slate-900">
+              Also permanently delete uploaded asset data ({uploadCount} direct upload{uploadCount === 1 ? '' : 's'})
+            </p>
+            <p className="text-[11px] text-slate-500">
+              {deleteAssets
+                ? 'Warning: All direct uploads (decks, inputs, influencer plans, and post assets) on this track will be permanently deleted from storage and cannot be recovered.'
+                : 'If left unchecked, uploaded assets will be moved to Control Center -> Creative Studio -> Repository Storage & Retention (with an expiry date) so they remain accessible.'}
+            </p>
+          </div>
+        </label>
+      </div>
+    </Sheet>
+  );
+}
 
 export function WorkflowColorDot({ color, size = 'w-2.5 h-2.5' }) {
   return (

@@ -674,14 +674,18 @@ export async function getStorageOverview(
   campaignsByClient: Record<string, RecordData[]>,
   now = Date.now()
 ) {
-  const [health, settings, state, allRepoRaw] = await Promise.all([
+  const [health, settings, state, allRepoRaw, allItemsRaw, allCampaignsRaw] = await Promise.all([
     checkStorageHealth(),
     getStorageSettings(),
     getStorageState(),
     read("creativeStudio/repository"),
+    read("creativeStudio/items"),
+    read("creativeStudio/campaigns"),
   ]);
 
   const allRepo = (allRepoRaw ?? {}) as Record<string, RecordData>;
+  const allItems = (allItemsRaw ?? {}) as Record<string, RecordData>;
+  const allCampaigns = (allCampaignsRaw ?? {}) as Record<string, RecordData>;
   const manageableMap = new Map(manageableClients.map(c => [c.id, c.name]));
 
   // Compute per-client usage from RTDB metadata (for manageable clients)
@@ -692,6 +696,31 @@ export async function getStorageOverview(
     trashBytes: number;
     fileCount: number;
     trashCount: number;
+  }> = [];
+
+  const uploadsByClient: Array<{
+    clientId: string;
+    clientName: string;
+    totalBytes: number;
+    fileCount: number;
+    uploads: Array<{
+      id: string;
+      clientId: string;
+      title: string;
+      fileName: string;
+      mimeType: string;
+      sizeBytes: number;
+      sourceKind: string;
+      trackName: string | null;
+      uploadedAt: number;
+      expiresAt: number | null;
+      retained: boolean;
+      downloadType: "repo" | "workflow" | "deliverable";
+      workflowId?: string;
+      workflowSection?: string;
+      deliverableId?: string;
+      assetId?: string;
+    }>;
   }> = [];
 
   const largestCandidates: RecordData[] = [];
@@ -744,7 +773,110 @@ export async function getStorageOverview(
     }
 
     perClient.push({ clientId, clientName, liveBytes, trashBytes, fileCount, trashCount });
+
+    // Build complete client-bucketed uploads list (repository + deleted-track preserved assets + workflow & post uploads)
+    const clientUploads: typeof uploadsByClient[number]["uploads"] = [];
+    const seenPaths = new Set<string>();
+
+    for (const raw of entries) {
+      if (!isStoredRepoFile(raw) || raw.status === "trashed") continue;
+      const objPath = String(raw.objectPath || "");
+      if (objPath) seenPaths.add(objPath);
+      const createdAt = Number(raw.createdAt ?? raw.uploadedAt ?? now);
+      const campaign = raw.campaignId ? campaigns.get(String(raw.campaignId)) ?? null : null;
+      const explicitExpiry = typeof raw.expiresAt === "number" ? raw.expiresAt : null;
+      const computedExpiry = explicitExpiry ?? computeArchivedExpiryAt(
+        campaign?.archived === true && typeof campaign.archivedAt === "number" ? campaign.archivedAt : createdAt,
+        settings
+      );
+      clientUploads.push({
+        id: String(raw.id),
+        clientId,
+        title: String(raw.title || raw.fileName || "Uploaded file"),
+        fileName: String(raw.fileName || ""),
+        mimeType: String(raw.mimeType || "application/octet-stream"),
+        sizeBytes: Number(raw.sizeBytes ?? 0),
+        sourceKind: raw.originType === "deleted_track" ? "Preserved from deleted track" : "Repository",
+        trackName: raw.originTrackName ? String(raw.originTrackName) : (campaign?.name ? String(campaign.name) : null),
+        uploadedAt: createdAt,
+        expiresAt: raw.retained === true ? null : computedExpiry,
+        retained: raw.retained === true,
+        downloadType: "repo",
+      });
+    }
+
+    const clientWorkflows = values(allCampaigns[clientId]);
+    const wfNameById = new Map(clientWorkflows.map(w => [String(w.id), String(w.name || "Track")]));
+    for (const wf of clientWorkflows) {
+      const wfLabel = `${wf.workflowType === "bau" ? "BAU" : "Campaign"}: ${wf.name || "Track"}`;
+      for (const [sec, kindLabel] of [["inputs", "Client Input"], ["decks", "Deck"], ["influencerPlans", "Influencer Plan"]] as const) {
+        for (const u of values(wf[sec])) {
+          if (!u || u.source !== "upload" || !u.objectPath) continue;
+          const objPath = String(u.objectPath);
+          if (seenPaths.has(objPath)) continue;
+          seenPaths.add(objPath);
+          const upAt = Number(u.uploadedAt ?? u.createdAt ?? now);
+          clientUploads.push({
+            id: `${wf.id}-${sec}-${u.id}`,
+            clientId,
+            title: String(u.title || u.fileName || kindLabel),
+            fileName: String(u.fileName || ""),
+            mimeType: String(u.mimeType || "application/octet-stream"),
+            sizeBytes: Number(u.sizeBytes ?? 0),
+            sourceKind: kindLabel,
+            trackName: wfLabel,
+            uploadedAt: upAt,
+            expiresAt: computeArchivedExpiryAt(upAt, settings),
+            retained: false,
+            downloadType: "workflow",
+            workflowId: String(wf.id),
+            workflowSection: sec,
+            assetId: String(u.id),
+          });
+        }
+      }
+    }
+
+    for (const item of values(allItems[clientId])) {
+      if (!item || typeof item !== "object") continue;
+      const trackName = item.campaignId ? wfNameById.get(String(item.campaignId)) ?? null : null;
+      for (const a of values(item.assets)) {
+        if (!a || a.source !== "upload" || !a.objectPath) continue;
+        const objPath = String(a.objectPath);
+        if (seenPaths.has(objPath)) continue;
+        seenPaths.add(objPath);
+        const upAt = Number(a.uploadedAt ?? item.createdAt ?? now);
+        clientUploads.push({
+          id: `${item.id}-${a.id}`,
+          clientId,
+          title: `${item.title || "Post"} — ${a.label || a.fileName || "Asset"}`,
+          fileName: String(a.fileName || ""),
+          mimeType: String(a.mimeType || "application/octet-stream"),
+          sizeBytes: Number(a.sizeBytes ?? 0),
+          sourceKind: a.phase === "final" ? "Final Asset" : "Reference Asset",
+          trackName,
+          uploadedAt: upAt,
+          expiresAt: computeArchivedExpiryAt(upAt, settings),
+          retained: false,
+          downloadType: "deliverable",
+          deliverableId: String(item.id),
+          assetId: String(a.id),
+        });
+      }
+    }
+
+    clientUploads.sort((a, b) => b.uploadedAt - a.uploadedAt);
+    const totalClientUploadBytes = clientUploads.reduce((sum, u) => sum + (Number(u.sizeBytes) || 0), 0);
+    uploadsByClient.push({
+      clientId,
+      clientName,
+      totalBytes: totalClientUploadBytes,
+      fileCount: clientUploads.length,
+      uploads: clientUploads,
+    });
   }
+
+  uploadsByClient.sort((a, b) => b.fileCount - a.fileCount || a.clientName.localeCompare(b.clientName));
 
   perClient.sort((a, b) => (b.liveBytes + b.trashBytes) - (a.liveBytes + a.trashBytes));
   const largestFiles = largestCandidates.sort((a, b) => (b.sizeBytes ?? 0) - (a.sizeBytes ?? 0)).slice(0, 20);
@@ -882,6 +1014,7 @@ export async function getStorageOverview(
     largestFiles,
     archivedCampaignReview,
     trashFiles,
+    uploadsByClient,
   };
 }
 
