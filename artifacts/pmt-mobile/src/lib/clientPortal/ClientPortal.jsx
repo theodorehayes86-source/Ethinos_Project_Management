@@ -6,9 +6,10 @@ import {
   signInWithEmailAndPassword, sendEmailVerification, sendPasswordResetEmail, signOut,
 } from 'firebase/auth';
 import {
-  CheckCircle, AlertTriangle, LogOut, Loader2, Mail, ShieldCheck, Building2, ArrowRight, Lock,
+  CheckCircle, AlertTriangle, LogOut, Loader2, Mail, ShieldCheck, Building2, ArrowRight, ArrowLeft, Lock,
 } from 'lucide-react';
 import PortalStudio from '../creativeStudio/PortalStudio.jsx';
+import PortalUploads from '../creativeStudio/PortalUploads.jsx';
 import { peekStudioLink, createStudioApi } from '../creativeStudio/core.js';
 import { createPortalApi, isRevocationError, portalStudioClients } from './core.js';
 import ClientTasks from './ClientTasks.jsx';
@@ -160,9 +161,10 @@ export default function ClientPortal({ auth, user, apiBase, onExitToStaff, porta
   const [section, setSection] = useState(() => (peekStudioLink() ? 'creative' : 'tasks'));
   const seqRef = useRef(0);
   const initialRef = useRef(initialClientId || null);
-  // Creative approvals tab exists only while the authorized Studio bootstrap
+  // Creative approvals & Client uploads tabs exist only while the authorized Studio bootstrap
   // returns at least one enabled client for this member.
   const [studioAvailable, setStudioAvailable] = useState(null); // null = not yet known
+  const [studioClientIds, setStudioClientIds] = useState(() => new Set());
   const studioSeq = useRef(0);
   const studioApi = React.useMemo(() => injectedStudioApi || createStudioApi({
     base: apiBase,
@@ -188,7 +190,8 @@ export default function ClientPortal({ auth, user, apiBase, onExitToStaff, porta
       const list = Array.isArray(data?.clients) ? data.clients : [];
       setClients(list);
       setError('');
-      const wanted = initialRef.current ? list.find(c => String(c.id) === String(initialRef.current)) : null;
+      const wantedId = initialRef.current || peekStudioLink()?.client || null;
+      const wanted = wantedId ? list.find(c => String(c.id) === String(wantedId)) : null;
       initialRef.current = null; // applies to the first load only
       setSelected(sel => (sel && list.some(c => String(c.id) === String(sel.id)) ? sel : (wanted || (list.length === 1 ? list[0] : null))));
     } catch (err) {
@@ -214,17 +217,25 @@ export default function ClientPortal({ auth, user, apiBase, onExitToStaff, porta
     try {
       const b = await studioApi.bootstrap();
       if (stale()) return;
-      setStudioAvailable(portalStudioClients(b).length > 0);
+      const enabled = portalStudioClients(b);
+      setStudioClientIds(new Set(enabled.map(c => String(c.id))));
+      setStudioAvailable(enabled.length > 0);
     } catch (err) {
       if (stale()) return;
       // Revoked or disabled: hide and unmount creative content. Transient errors keep the current state.
-      if (err?.status !== 0) setStudioAvailable(false);
+      if (err?.status !== 0) { setStudioClientIds(new Set()); setStudioAvailable(false); }
     }
   }, [auth, studioApi]);
 
+  const selectedHasStudio = Boolean(selected && studioClientIds.has(String(selected.id)));
+
   useEffect(() => {
     if (studioAvailable === false && section === 'creative') setSection('tasks');
-  }, [studioAvailable, section]);
+    if (studioAvailable === false && section === 'uploads') setSection('tasks');
+    if (selected && studioAvailable === true && !studioClientIds.has(String(selected.id)) && section !== 'tasks') {
+      setSection('tasks');
+    }
+  }, [studioAvailable, section, selected, studioClientIds]);
 
   useEffect(() => {
     setStudioAvailable(null);
@@ -267,19 +278,7 @@ export default function ClientPortal({ auth, user, apiBase, onExitToStaff, porta
         </div>
       </header>
       <main className="max-w-6xl mx-auto p-4">
-        {studioAvailable === true && (
-          <div className="flex gap-1 mb-4 p-1 rounded-full bg-white border border-slate-200 w-fit" role="tablist" aria-label="Portal section">
-            {[['tasks', 'Tasks'], ['creative', 'Creative approvals']].map(([id, label]) => (
-              <button key={id} role="tab" aria-selected={section === id} data-testid={`tab-portal-${id}`} onClick={() => setSection(id)}
-                className={`px-4 py-1.5 rounded-full text-xs font-bold transition-colors ${section === id ? 'bg-indigo-50 text-indigo-700' : 'text-slate-500 hover:text-slate-700'}`}>{label}</button>
-            ))}
-          </div>
-        )}
-        {section === 'creative' && studioAvailable === true ? (
-          <PortalStudio key={user.uid} auth={auth} apiBase={apiBase} onRevoked={handleStudioRevoked} api={injectedStudioApi} />
-        ) : section === 'creative' && studioAvailable === null ? (
-          <div className="grid gap-3 mt-2" aria-busy="true">{[0, 1].map(i => <div key={i} className="h-20 rounded-xl bg-white/70 animate-pulse" />)}</div>
-        ) : error ? (
+        {error ? (
           <div className="bg-white border border-slate-100 rounded-2xl p-8 text-center shadow-sm max-w-md mx-auto mt-10">
             <AlertTriangle size={28} className="text-amber-500 mx-auto mb-2" />
             <p data-testid="text-portal-me-error" className="text-sm font-bold text-slate-800">{error}</p>
@@ -288,16 +287,55 @@ export default function ClientPortal({ auth, user, apiBase, onExitToStaff, porta
         ) : clients === null ? (
           <div className="grid gap-3 sm:grid-cols-2 mt-2">{[0, 1].map(i => <div key={i} className="h-20 rounded-xl bg-white/70 animate-pulse" />)}</div>
         ) : selected ? (
-          <ClientTasks
-            key={selected.id}
-            initialView={initialTaskView}
-            initialTaskId={String(selected.id) === String(initialClientId) ? initialTaskId : undefined}
-            client={selected}
-            api={api}
-            auth={auth}
-            onBack={() => setSelected(null)}
-            onRevoked={handleRevoked}
-          />
+          <div className="space-y-4">
+            {/* Workspace Header + 3 Tabs Inside Workspace */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {clients.length > 1 && (
+                  <button
+                    type="button"
+                    data-testid="button-portal-all-workspaces"
+                    onClick={() => { setSelected(null); setSection('tasks'); }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors"
+                  >
+                    <ArrowLeft size={13} /> All workspaces
+                  </button>
+                )}
+                <div className="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-600 font-black text-xs flex items-center justify-center shrink-0">
+                  {(selected.name || '?').slice(0, 2).toUpperCase()}
+                </div>
+                <h2 className="text-lg font-extrabold text-slate-900 tracking-tight truncate">{selected.name}</h2>
+              </div>
+
+              {selectedHasStudio && studioAvailable === true && (
+                <div className="flex flex-wrap gap-1 p-1 rounded-full bg-white border border-slate-200 w-fit" role="tablist" aria-label="Portal section">
+                  {[['tasks', 'Tasks'], ['creative', 'Creative approvals'], ['uploads', 'Client uploads']].map(([id, label]) => (
+                    <button key={id} role="tab" aria-selected={section === id} data-testid={`tab-portal-${id}`} onClick={() => setSection(id)}
+                      className={`px-4 py-1.5 rounded-full text-xs font-bold transition-colors ${section === id ? 'bg-indigo-50 text-indigo-700' : 'text-slate-500 hover:text-slate-700'}`}>{label}</button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {section === 'creative' && selectedHasStudio && studioAvailable === true ? (
+              <PortalStudio key={`${user.uid}-${selected.id}`} auth={auth} apiBase={apiBase} onRevoked={handleStudioRevoked} api={injectedStudioApi} scopedClientId={selected.id} />
+            ) : section === 'uploads' && selectedHasStudio && studioAvailable === true ? (
+              <PortalUploads key={`uploads-${user.uid}-${selected.id}`} auth={auth} apiBase={apiBase} onRevoked={handleStudioRevoked} api={injectedStudioApi} scopedClientId={selected.id} />
+            ) : (section === 'creative' || section === 'uploads') && studioAvailable === null ? (
+              <div className="grid gap-3 mt-2" aria-busy="true">{[0, 1].map(i => <div key={i} className="h-20 rounded-xl bg-white/70 animate-pulse" />)}</div>
+            ) : (
+              <ClientTasks
+                key={selected.id}
+                initialView={initialTaskView}
+                initialTaskId={String(selected.id) === String(initialClientId) ? initialTaskId : undefined}
+                client={selected}
+                api={api}
+                auth={auth}
+                onBack={clients.length > 1 ? () => { setSelected(null); setSection('tasks'); } : undefined}
+                onRevoked={handleRevoked}
+              />
+            )}
+          </div>
         ) : clients.length === 0 ? (
           <div className="bg-white border border-slate-100 rounded-2xl p-8 text-center shadow-sm max-w-md mx-auto mt-10">
             <Building2 size={26} className="text-slate-300 mx-auto mb-2" />
@@ -309,7 +347,7 @@ export default function ClientPortal({ auth, user, apiBase, onExitToStaff, porta
             <h2 className="text-xl font-bold text-slate-900 tracking-tight mb-3">Your workspaces</h2>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {clients.map(c => (
-                <button key={c.id} data-testid={`card-portal-client-${c.id}`} onClick={() => setSelected(c)} className="group bg-white border border-slate-100 rounded-xl p-4 shadow-sm text-left hover:border-indigo-200 transition-colors flex items-center gap-3">
+                <button key={c.id} data-testid={`card-portal-client-${c.id}`} onClick={() => { setSelected(c); setSection('tasks'); }} className="group bg-white border border-slate-100 rounded-xl p-4 shadow-sm text-left hover:border-indigo-200 transition-colors flex items-center gap-3">
                   <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 font-black text-sm flex items-center justify-center">{(c.name || '?').slice(0, 2).toUpperCase()}</div>
                   <span className="flex-1 text-sm font-bold text-slate-900 truncate">{c.name}</span>
                   <ArrowRight size={15} className="text-slate-300 group-hover:text-indigo-500 transition-colors" />

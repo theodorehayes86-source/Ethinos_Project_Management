@@ -44,7 +44,7 @@ export const studioPreviewApi = (api, clients) => ({
 });
 
 // readOnly: staff preview. Same rendering as the client; approvals/replies are suppressed.
-export default function PortalStudio({ auth, apiBase, onRevoked, api: injectedApi, readOnly = false }) {
+export default function PortalStudio({ auth, apiBase, onRevoked, api: injectedApi, readOnly = false, scopedClientId = null }) {
   const realApi = useMemo(() => (injectedApi ? null : createStudioApi({ base: apiBase, getToken: async () => (auth.currentUser ? auth.currentUser.getIdToken() : null) })), [auth, apiBase, injectedApi]);
   const api = injectedApi || realApi;
   const [items, setItems] = useState(null);
@@ -80,7 +80,8 @@ export default function PortalStudio({ auth, apiBase, onRevoked, api: injectedAp
     const s = ++seq.current;
     try {
       const b = await api.bootstrap();
-      const cl = b.clients || [];
+      const rawCl = b.clients || [];
+      const cl = scopedClientId ? rawCl.filter(c => String(c.id) === String(scopedClientId)) : rawCl;
       const [lists, wfResults] = await Promise.all([
         Promise.all(cl.map(c => api.list(c.id).then(d => d.deliverables || []))),
         Promise.allSettled(cl.map(c => (api.workflows ? api.workflows(c.id).then(d => d.workflows || []) : Promise.resolve([])))),
@@ -100,7 +101,7 @@ export default function PortalStudio({ auth, apiBase, onRevoked, api: injectedAp
       setItems(null); setError(e.message);
       if (e.status === 401 || e.status === 403) onRevoked?.();
     }
-  }, [api, onRevoked]);
+  }, [api, onRevoked, scopedClientId]);
   useEffect(() => {
     load();
     const t = setInterval(load, 30000);
@@ -396,21 +397,6 @@ export default function PortalStudio({ auth, apiBase, onRevoked, api: injectedAp
         </div>
       ) : (
       <>
-      {/* Assets / Brief / PPT Shared by Client — Clients can upload directly from Client Portal */}
-      {clients.length > 0 && (
-        <ClientSharedInputsSection
-          api={api}
-          clientId={activeWorkflow?.clientId || clients[0].id}
-          clientName={clients.length === 1 ? clients[0].name : ''}
-          workflow={activeWorkflow || workflows.find(w => !w.archived && w.workflowType === 'bau') || workflows[0] || null}
-          workflows={workflows}
-          canUpload={!readOnly}
-          isClientPortal={true}
-          readOnly={readOnly}
-          onWorkflowUpdated={upsertWorkflow}
-        />
-      )}
-
       {/* Client -> Campaign / BAU -> Assets Hierarchy Section */}
       {workflows.length > 0 && (
         <section data-testid="section-portal-workflow-hierarchy" aria-label="Campaign and BAU tracks" className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-3">
