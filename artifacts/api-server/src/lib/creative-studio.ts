@@ -159,12 +159,13 @@ export function computeWorkflowStage(raw: RecordData): string {
   const merged = Boolean(raw.mergedIntoCalendar);
 
   if (wfType === "bau") {
-    if (calStatus === "approved" && deckStatus === "approved") return "ready_for_final_content";
+    if (deckStatus === "approved") return "ready_for_final_content";
     if (deckStatus === "pending") return "awaiting_deck_approval";
     if (deckStatus === "changes_requested") return "deck_changes";
     if (calStatus === "approved") return "calendar_approved";
     if (calStatus === "pending") return "awaiting_calendar_approval";
     if (calStatus === "changes_requested") return "calendar_changes";
+    if (raw.calendarShared) return "calendar_shared";
     return "calendar_draft";
   }
 
@@ -186,11 +187,8 @@ export function assertWorkflowReadyForFinalContent(workflow: RecordData): void {
   const merged = Boolean(workflow.mergedIntoCalendar);
 
   if (wfType === "bau") {
-    if (!calApproved) {
-      fail(409, "BAU workflows require content calendar approval before submitting final content.", "WORKFLOW_STAGE_GATE");
-    }
     if (!deckApproved) {
-      fail(409, "BAU workflows require deck approval before submitting final content.", "WORKFLOW_STAGE_GATE");
+      fail(409, "BAU workflows require deck approval before sending final content to the client.", "WORKFLOW_STAGE_GATE");
     }
     return;
   }
@@ -645,6 +643,7 @@ export const fields = [
   "platforms", "placements", "previewSpecId", "profileHandle", "profileName",
   "adHeadline", "adCta", "destinationUrl", "displayUrl",
   "productionDueDate", "productionDueTime", "plannedAt", "timezone", "campaignId",
+  "expectedAssetFileNames", "assetLink", "firstComment",
 ];
 export function editable(body: any, creating = false): RecordData {
   strict(body, [...fields, ...(creating ? [] : ["revision"])]);
@@ -653,6 +652,7 @@ export function editable(body: any, creating = false): RecordData {
     previewSpecId: null, profileHandle: null, profileName: null,
     adHeadline: null, adCta: null, destinationUrl: null, displayUrl: null,
     productionDueDate: null, productionDueTime: null, plannedAt: null, timezone: "Asia/Kolkata", campaignId: null,
+    expectedAssetFileNames: [], assetLink: null, firstComment: null,
   } : {};
   if (body.productionDueTime && !body.productionDueDate) fail(400, "Provide a production date with its deadline time.");
   if (creating && ["title", "type", "ownerId", "brief"].some(k => body[k] === undefined)) fail(400, "Title, type, owner and brief are required.");
@@ -688,6 +688,27 @@ export function editable(body: any, creating = false): RecordData {
     }
     else if (k === "destinationUrl") {
       out[k] = v !== null && v !== "" ? https(v) : null;
+    }
+    else if (k === "assetLink") {
+      out[k] = v !== null && v !== "" ? https(v) : null;
+    }
+    else if (k === "firstComment") {
+      out[k] = v !== null && v !== "" ? text(v, 2000, false) || null : null;
+    }
+    else if (k === "expectedAssetFileNames") {
+      if (v === null) { out[k] = []; }
+      else {
+        if (!Array.isArray(v) || v.length > 20) fail(400, "Provide up to 20 asset file names.");
+        const cleaned: string[] = [];
+        for (const rawName of v) {
+          if (typeof rawName !== "string") fail(400, "Asset file names must be text.");
+          const trimmed = rawName.trim();
+          if (!trimmed) continue;
+          if (trimmed.length > 200) fail(400, "Each asset file name must be 200 characters or fewer.");
+          if (!cleaned.includes(trimmed)) cleaned.push(trimmed);
+        }
+        out[k] = cleaned;
+      }
     }
     else if (k === "displayUrl") {
       out[k] = v !== null && v !== "" ? text(v, 200, false) || null : null;
@@ -788,27 +809,75 @@ function sortProjectedAssets(list: RecordData[]): RecordData[] {
     return Number(a.updatedAt ?? 0) - Number(b.updatedAt ?? 0);
   });
 }
+export const PUBLISH_STATUSES = ["draft", "ready_to_publish", "scheduled", "published", "failed"] as const;
+export type PublishStatus = (typeof PUBLISH_STATUSES)[number];
+
+export function buildPublishingPayload(item: RecordData): RecordData {
+  const existing = item.publishing && typeof item.publishing === "object" ? item.publishing : {};
+  const derivedStatus: PublishStatus =
+    PUBLISH_STATUSES.includes(existing.status)
+      ? existing.status
+      : item.scheduled
+        ? "scheduled"
+        : item.stage === "final_approved"
+          ? "ready_to_publish"
+          : "draft";
+  return {
+    status: derivedStatus,
+    platforms: Array.isArray(item.platforms) ? item.platforms : [],
+    placements: Array.isArray(item.placements) ? item.placements : [],
+    accountHandle: item.profileHandle ?? null,
+    scheduledAt: item.plannedAt ?? null,
+    timezone: item.timezone ?? "Asia/Kolkata",
+    caption: typeof item.caption === "string" ? item.caption : "",
+    hashtags: Array.isArray(item.hashtags) ? item.hashtags : [],
+    firstComment: item.firstComment ?? null,
+    adHeadline: item.adHeadline ?? null,
+    adCta: item.adCta ?? null,
+    destinationUrl: item.destinationUrl ?? null,
+    externalPostId: existing.externalPostId ?? null,
+    externalPostUrl: existing.externalPostUrl ?? null,
+    publishedAt: existing.publishedAt ?? null,
+    lastError: existing.lastError ?? null,
+  };
+}
+
 export function project(item: RecordData, external: boolean): RecordData {
   const common = [
     "id", "clientId", "title", "type", "caption", "description", "hashtags",
     "platforms", "placements", "previewSpecId", "profileHandle", "profileName",
-    "adHeadline", "adCta", "destinationUrl", "displayUrl",
+    "adHeadline", "adCta", "destinationUrl", "displayUrl", "assetLink", "firstComment",
     "plannedAt", "timezone", "revision", "stage", "shared", "archived", "scheduled", "createdAt", "updatedAt",
     "inCalendar", "mergedIntoCalendarAt", "mergedIntoCalendarAtIso", "mergedIntoCalendarByName", "mergedIntoCalendarBySide",
   ];
-  const result = Object.fromEntries([...common, ...(!external ? ["ownerId", "brief", "productionDueDate", "productionDueTime", "campaignId", "importedAt", "importedAtIso", "importedBy", "importedByName", "importedBySide"] : [])].map(k => [k, item[k] ?? null]));
+  const result = Object.fromEntries([...common, ...(!external ? ["ownerId", "brief", "productionDueDate", "productionDueTime", "campaignId", "expectedAssetFileNames", "importedAt", "importedAtIso", "importedBy", "importedByName", "importedBySide"] : [])].map(k => [k, item[k] ?? null]));
   result.inCalendar = item.inCalendar === true;
   result.platforms = item.platforms ?? [];
   result.placements = Array.isArray(item.placements) ? item.placements : [];
   result.hashtags = Array.isArray(item.hashtags) ? item.hashtags : [];
   result.description = typeof item.description === "string" ? item.description : "";
+  if (!external) {
+    result.expectedAssetFileNames = Array.isArray(item.expectedAssetFileNames) ? item.expectedAssetFileNames : [];
+  }
+  result.publishing = buildPublishingPayload(item);
   // A client sees submitted snapshots, never unpublished asset replacements or internal slide notes.
+  // For shared BAU calendar items that do not yet have a reference approval snapshot, expose mapped
+  // calendar reference assets so the client can click and preview them directly from the shared calendar.
+  const externalAssets = (() => {
+    const snapAssets = Object.entries(item.approvals ?? {}).flatMap(([phase, approval]) =>
+      values((approval as RecordData).snapshot?.assets).map(a => projectAsset({ ...a, phase }, true))
+    );
+    const hasRefSnapshot = Boolean(item.approvals?.reference?.snapshot?.assets && Object.keys(item.approvals.reference.snapshot.assets).length > 0);
+    if (item.inCalendar === true && item.shared === true && !hasRefSnapshot) {
+      const calRefs = values(item.assets)
+        .filter(a => a.phase === "reference")
+        .map(a => projectAsset(a, true));
+      return [...calRefs, ...snapAssets];
+    }
+    return snapAssets;
+  })();
   result.assets = sortProjectedAssets(
-    external
-      ? Object.entries(item.approvals ?? {}).flatMap(([phase, approval]) =>
-          values((approval as RecordData).snapshot?.assets).map(a => projectAsset({ ...a, phase }, true))
-        )
-      : values(item.assets).map(a => projectAsset(a, false))
+    external ? externalAssets : values(item.assets).map(a => projectAsset(a, false))
   );
   result.approvals = Object.fromEntries(Object.entries(item.approvals ?? {}).map(([phase, a]) => {
     const approval = a as RecordData;

@@ -32,7 +32,11 @@ export type CalendarImportFieldSpec = {
     | "adHeadline"
     | "adCta"
     | "destinationUrl"
-    | "ownerEmail";
+    | "ownerEmail"
+    | "assetFileNames"
+    | "assetLink"
+    | "firstComment"
+    | "accountHandle";
   label: string;
   required: boolean;
   aliases: readonly string[];
@@ -48,10 +52,14 @@ export const CALENDAR_IMPORT_SCHEMA: readonly CalendarImportFieldSpec[] = [
   { key: "plannedDate", label: "Planned Date", required: false, aliases: ["planned date", "post date", "go live date", "live date", "date", "publish date", "plannedat"], example: "2026-11-01", description: "YYYY-MM-DD go-live date" },
   { key: "plannedTime", label: "Planned Time", required: false, aliases: ["planned time", "post time", "go live time", "time"], example: "10:00", description: "HH:MM 24-hour time in the row timezone (default 10:00)" },
   { key: "timezone", label: "Timezone", required: false, aliases: ["timezone", "tz", "time zone"], example: "Asia/Kolkata", description: "IANA timezone (defaults to client timezone)" },
+  { key: "assetFileNames", label: "Asset File Name(s)", required: false, aliases: ["asset file name", "asset file names", "asset filename", "asset filenames", "file name", "file names", "filename", "filenames", "asset name", "asset names", "media file", "media files"], example: "diwali_hero_01.png", description: "Comma-separated media filenames to auto-match when uploading assets (e.g. post_01.png, slide_02.png)" },
+  { key: "assetLink", label: "Asset / Reference Link", required: false, aliases: ["asset link", "asset / reference link", "reference link", "drive link", "figma link", "canva link", "creative link", "media link", "asset url"], example: "https://drive.google.com/file/d/example", description: "Optional HTTPS link to asset, Drive folder, Figma, or Canva file" },
   { key: "brief", label: "Brief", required: false, aliases: ["brief", "creative brief", "objective", "notes"], example: "Festive launch hero banner highlighting 20% offer", description: "Internal creative brief" },
   { key: "caption", label: "Caption", required: false, aliases: ["caption", "copy", "post copy", "post caption"], example: "Celebrate the festive season with us!", description: "Post caption / copy" },
+  { key: "firstComment", label: "First Comment", required: false, aliases: ["first comment", "pinned comment", "comment"], example: "Shop the festive edit via link in bio!", description: "Optional first comment for future social auto-publishing" },
   { key: "description", label: "Description", required: false, aliases: ["description", "details", "alt description"], example: "Warm gold festive palette with product focus", description: "Deliverable description" },
   { key: "hashtags", label: "Hashtags", required: false, aliases: ["hashtags", "tags"], example: "#Diwali2026, #FestiveLaunch", description: `Comma-separated hashtags (up to ${MAX_HASHTAGS})` },
+  { key: "accountHandle", label: "Account Handle", required: false, aliases: ["account handle", "handle", "social handle", "page handle", "profile handle", "channel handle"], example: "@ethinosbrand", description: "Target social handle for preview and future auto-publishing" },
   { key: "productionDueDate", label: "Production Due Date", required: false, aliases: ["production due date", "due date", "internal due date", "deadline"], example: "2026-10-28", description: "YYYY-MM-DD internal production deadline" },
   { key: "productionDueTime", label: "Production Due Time", required: false, aliases: ["production due time", "due time", "deadline time"], example: "17:00", description: "HH:MM internal deadline time" },
   { key: "adHeadline", label: "Ad Headline", required: false, aliases: ["ad headline", "headline"], example: "Shop the Festive Edit", description: "Optional paid ad headline" },
@@ -59,6 +67,26 @@ export const CALENDAR_IMPORT_SCHEMA: readonly CalendarImportFieldSpec[] = [
   { key: "destinationUrl", label: "Destination URL", required: false, aliases: ["destination url", "landing page", "url", "link"], example: "https://example.com/festive", description: "Optional HTTPS landing URL" },
   { key: "ownerEmail", label: "Owner Email", required: false, aliases: ["owner email", "owner", "assignee", "assignee email"], example: "designer@ethinos.com", description: "Staff editor email (defaults to importer)" },
 ] as const;
+
+export function normalizeAssetFileKey(name: string): { exact: string; stem: string } {
+  const base = String(name || "").trim().split(/[\\/]/).pop() ?? "";
+  const exact = base.toLowerCase();
+  const stem = exact.replace(/\.[^.]+$/, "");
+  return { exact, stem };
+}
+
+export function matchAssetFileName(uploadedName: string, expectedNames: readonly string[]): boolean {
+  if (!uploadedName || !expectedNames?.length) return false;
+  const up = normalizeAssetFileKey(uploadedName);
+  if (!up.exact) return false;
+  for (const raw of expectedNames) {
+    const exp = normalizeAssetFileKey(raw);
+    if (!exp.exact) continue;
+    if (up.exact === exp.exact) return true;
+    if (up.stem && exp.stem && up.stem === exp.stem) return true;
+  }
+  return false;
+}
 
 export type CalendarColumnMapping = Partial<Record<CalendarImportFieldSpec["key"], string>>;
 
@@ -432,6 +460,37 @@ export function validateCalendarImportRows(
       }
     }
 
+    const expectedAssetFileNames: string[] = [];
+    const rawAssetFiles = getVal(raw, "assetFileNames");
+    if (rawAssetFiles) {
+      const list = splitList(rawAssetFiles);
+      if (list.length > 20) errors.push("Provide up to 20 asset file names per row.");
+      for (const name of list) {
+        if (name.length > 200) errors.push(`Asset file name "${name.slice(0, 40)}..." exceeds 200 characters.`);
+        else if (!expectedAssetFileNames.includes(name)) expectedAssetFileNames.push(name);
+      }
+    }
+
+    let assetLink: string | null = null;
+    const rawAssetLink = getVal(raw, "assetLink");
+    if (rawAssetLink) {
+      try {
+        assetLink = https(rawAssetLink);
+      } catch {
+        errors.push(`Invalid asset link "${rawAssetLink}". Use an HTTPS URL.`);
+      }
+    }
+
+    const firstComment = getVal(raw, "firstComment") || null;
+    if (firstComment && firstComment.length > 2000) errors.push("First Comment exceeds 2,000 characters.");
+
+    let profileHandle: string | null = null;
+    const rawHandle = getVal(raw, "accountHandle");
+    if (rawHandle) {
+      if (rawHandle.length > 64) errors.push("Account Handle must be 64 characters or fewer.");
+      else profileHandle = rawHandle.startsWith("@") ? rawHandle : `@${rawHandle}`;
+    }
+
     let ownerId = opts.defaultOwnerId;
     const rawOwnerEmail = getVal(raw, "ownerEmail").toLowerCase();
     if (rawOwnerEmail) {
@@ -460,7 +519,7 @@ export function validateCalendarImportRows(
         platforms,
         placements,
         previewSpecId: placements[0] ?? null,
-        profileHandle: null,
+        profileHandle,
         profileName: null,
         adHeadline,
         adCta,
@@ -470,6 +529,9 @@ export function validateCalendarImportRows(
         productionDueTime,
         plannedAt,
         timezone: tz,
+        expectedAssetFileNames,
+        assetLink,
+        firstComment,
       },
     };
   });

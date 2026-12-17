@@ -5,7 +5,7 @@ import {
   Plus, ChevronLeft, ChevronRight, CalendarDays, LayoutList, Eye, Users, Copy, Archive, ArchiveRestore,
   Pencil, Share2, EyeOff, CalendarCheck, Undo2, BellRing, ExternalLink, Link2, CheckCircle2,
   AlertTriangle, Sparkles, X, Clock, RefreshCw, Lock, Settings2, Upload, ArrowUp, ArrowDown, Film, FileText, Image as ImageIcon, Tag,
-  Maximize2, Minimize2, BarChart3, FileSpreadsheet, Layers, AlertCircle,
+  Maximize2, Minimize2, BarChart3, FileSpreadsheet, Layers, AlertCircle, Building2, Megaphone, ArrowLeft, ArrowRight,
 } from 'lucide-react';
 import {
   createStudioApi, TYPES, PLATFORMS, ASSET_KINDS, TIMEZONES, stageLabel, isHttps, localToUtc, utcToLocal,
@@ -28,6 +28,8 @@ import StudioReminderLog, { canSeeReminderLog } from './StudioReminderLog.jsx';
 import StudioRepository from './StudioRepository.jsx';
 import CampaignPicker from './CampaignPicker.jsx';
 import CalendarImportModal from './CalendarImportModal.jsx';
+import BauWorkstreamPanel from './BauWorkstreamPanel.jsx';
+import CampaignsPlaceholderPanel from './CampaignsPlaceholderPanel.jsx';
 import { StampMeta, TrackerTable } from './StudioTracker.jsx';
 import {
   WorkflowColorDot, WorkflowTypeBadge, PendingApprovalBadge, WorkflowStepper,
@@ -56,7 +58,8 @@ export default function StudioWorkspace({ auth, apiBase, currentUser }) {
   const [bootError, setBootError] = useState('');
   const [items, setItems] = useState(null);
   const [loadError, setLoadError] = useState('');
-  const [view, setView] = useState(prefs.view || 'plan');
+  const [view, setView] = useState(prefs.view || 'client_page');
+  const [workstream, setWorkstream] = useState(prefs.workstream === 'campaigns' ? 'campaigns' : 'bau');
   const [mode, setMode] = useState('team');
   const [month, setMonth] = useState(prefs.month || nowMonth());
   const [planLayout, setPlanLayout] = useState(isStudioLayout(prefs.planLayout) ? prefs.planLayout : 'list');
@@ -108,8 +111,8 @@ export default function StudioWorkspace({ auth, apiBase, currentUser }) {
   }, [selectedId, items, initialLink]);
   useEffect(() => () => writeStudioLink(null), []);
   useEffect(() => {
-    sessionStorage.setItem(PREF_KEY, JSON.stringify({ view, month, planLayout, type, clientF, campaignF, stageF, ownerF, deadlineF, cardF }));
-  }, [view, month, planLayout, type, clientF, campaignF, stageF, ownerF, deadlineF, cardF]);
+    sessionStorage.setItem(PREF_KEY, JSON.stringify({ view, month, planLayout, workstream, type, clientF, campaignF, stageF, ownerF, deadlineF, cardF }));
+  }, [view, month, planLayout, workstream, type, clientF, campaignF, stageF, ownerF, deadlineF, cardF]);
 
   const enabledClients = useMemo(() => (boot?.clients || []).filter(c => boot.configs?.[c.id]?.enabled === true), [boot]);
   const editable = useMemo(() => new Set(boot?.capabilities?.editableClientIds || []), [boot]);
@@ -173,6 +176,24 @@ export default function StudioWorkspace({ auth, apiBase, currentUser }) {
     if (!boot) return;
     loadWorkflows();
   }, [boot, loadWorkflows]);
+
+  const ensureBauWorkflow = useCallback(async (client) => {
+    const existing = (workflowsByClient[client.id] || boot?.campaigns?.[client.id] || [])
+      .find(w => !w.archived && w.workflowType === 'bau');
+    if (existing) return existing;
+    const res = await api.createCampaign(client.id, {
+      name: `${client.name} BAU`,
+      workflowType: 'bau',
+    });
+    const wf = res.workflow || res.campaign;
+    if (wf) {
+      setWorkflowsByClient(prev => ({
+        ...prev,
+        [client.id]: [...(prev[client.id] || []), wf],
+      }));
+    }
+    return wf;
+  }, [api, workflowsByClient, boot]);
 
   const scopedWorkflows = useMemo(() => {
     const scopeClients = clientF === 'all' ? enabledClients : enabledClients.filter(c => c.id === clientF);
@@ -319,7 +340,16 @@ export default function StudioWorkspace({ auth, apiBase, currentUser }) {
 
   const canCreate = enabledClients.some(c => editable.has(c.id));
   const showLog = mode === 'team' && canSeeReminderLog(boot);
-  const activeView = view === 'log' && !showLog ? 'plan' : view;
+  const activeView = view === 'log' && !showLog ? 'client_page' : view;
+  const activeClientPageClient = clientF !== 'all'
+    ? enabledClients.find(c => c.id === clientF) || null
+    : enabledClients.length === 1
+      ? enabledClients[0]
+      : null;
+  const activeClientBauWorkflow = activeClientPageClient
+    ? (workflowsByClient[activeClientPageClient.id] || boot?.campaigns?.[activeClientPageClient.id] || [])
+        .find(w => !w.archived && w.workflowType === 'bau') || null
+    : null;
   const seg = (on) => `flex-1 @3xl:flex-none whitespace-nowrap px-3 @3xl:px-3.5 py-2 @3xl:py-1.5 rounded-lg text-xs font-semibold transition-colors ${on ? 'bg-indigo-50 text-indigo-700' : 'text-slate-500 hover:text-slate-800'}`;
 
   return (
@@ -327,7 +357,11 @@ export default function StudioWorkspace({ auth, apiBase, currentUser }) {
       <div className="flex flex-col @3xl:flex-row @3xl:flex-wrap @3xl:items-center gap-2.5 @3xl:gap-3 @3xl:justify-between mb-4 @3xl:mb-5">
         <div className="flex items-baseline gap-2 min-w-0 flex-wrap">
           <h2 className="text-lg font-black tracking-tight uppercase">Creative Studio</h2>
-          <span className="text-xs text-slate-400">/ {activeView === 'plan' ? 'Content calendar' : activeView === 'campaigns' ? 'Campaigns overview' : activeView === 'analytics' ? 'Review analytics' : activeView === 'repository' ? 'Asset repository' : activeView === 'log' ? 'Reminder log' : 'Deliverables tracker'}</span>
+          <span className="text-xs text-slate-400">
+            / {activeView === 'client_page'
+              ? (activeClientPageClient ? `${activeClientPageClient.name} — ${workstream === 'bau' ? 'BAU' : 'Campaigns'}` : 'Client Page')
+              : activeView === 'plan' ? 'Content calendar' : activeView === 'campaigns' ? 'Campaigns overview' : activeView === 'analytics' ? 'Review analytics' : activeView === 'repository' ? 'Asset repository' : activeView === 'log' ? 'Reminder log' : 'Deliverables tracker'}
+          </span>
         </div>
         <ClientSelect clients={enabledClients} value={clientF} onChange={selectClient} />
         <div role="tablist" aria-label="Viewing as" className="flex items-center gap-1 p-1 rounded-xl bg-white border border-slate-200 w-full @3xl:w-auto">
@@ -352,6 +386,8 @@ export default function StudioWorkspace({ auth, apiBase, currentUser }) {
         </div>
       ) : (<>
 
+      {activeView !== 'client_page' && (
+        <>
       <StudioSummaryCards counts={counts} active={cardF} onSelect={key => {
         setCardF(key); setSelectedId(null);
         if (activeView === 'log' || activeView === 'repository') setView('tracker');
@@ -470,14 +506,16 @@ export default function StudioWorkspace({ auth, apiBase, currentUser }) {
           </div>
         )}
       </section>
+        </>
+      )}
 
       <div className="grid grid-cols-2 @3xl:flex @3xl:flex-wrap items-center gap-2 mb-4">
         <div className="col-span-2 flex p-1 rounded-xl bg-white border border-slate-200 overflow-x-auto">
-          {[['workflows', 'BAU & Campaigns'], ['plan', 'Content plan'], ['tracker', 'Deliverables'], ['campaigns', 'Campaigns'], ['analytics', 'Analytics'], ['repository', 'Repository'], ...(showLog ? [['log', 'Reminder log']] : [])].map(([id, label]) => (
+          {[['client_page', 'Client Page'], ['plan', 'Content plan'], ['tracker', 'Deliverables'], ['analytics', 'Analytics'], ['repository', 'Repository'], ...(showLog ? [['log', 'Reminder log']] : [])].map(([id, label]) => (
             <button key={id} data-testid={`button-view-${id}`} onClick={() => setView(id)} className={seg(activeView === id)}>{label}</button>
           ))}
         </div>
-        {activeView !== 'repository' && (<>
+        {activeView !== 'repository' && activeView !== 'client_page' && (<>
         <div className="col-span-2 flex p-1 rounded-xl bg-white border border-slate-200 overflow-x-auto">
           {['All', ...TYPES].map(t => (
             <button key={t} data-testid={`filter-type-${t}`} onClick={() => setType(t)} className={seg(type === t)}>{t === 'All' ? 'All' : `${t}s`}</button>
@@ -527,7 +565,212 @@ export default function StudioWorkspace({ auth, apiBase, currentUser }) {
       {bootError && <div className="mb-3"><ErrorBanner message={`Could not refresh access: ${bootError}`} onRetry={loadBoot} /></div>}
       {loadError && <div className="mb-3"><ErrorBanner message={loadError} onRetry={loadItems} /></div>}
 
-      {activeView === 'repository' ? (
+      {activeView === 'client_page' ? (
+        <div data-testid="view-client-page" className={
+          selected
+            ? (detailExpanded ? 'grid grid-cols-1 gap-4 items-start' : '@4xl:grid @4xl:grid-cols-[minmax(380px,50%)_minmax(0,50%)] gap-4 items-start')
+            : 'space-y-4'
+        }>
+          <div className={`min-w-0 space-y-4 ${selected && detailExpanded ? 'hidden' : ''}`}>
+            {!activeClientPageClient ? (
+              <section data-testid="section-client-directory" className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-900">Select a Client Page</h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Choose a client to open their workspace split into <strong className="text-slate-700">BAU</strong> and <strong className="text-slate-700">Campaigns</strong>.
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {enabledClients.map(c => {
+                    const cItems = (items || []).filter(i => i.clientId === c.id && !i.archived);
+                    const cBau = (workflowsByClient[c.id] || boot?.campaigns?.[c.id] || []).find(w => !w.archived && w.workflowType === 'bau');
+                    const deckSt = cBau?.approvals?.deck?.status || 'draft';
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        data-testid={`card-client-page-${c.id}`}
+                        onClick={() => { selectClient(c.id); setSelectedId(null); }}
+                        className="text-left rounded-2xl border border-slate-200 bg-white hover:border-indigo-500 hover:bg-indigo-50/30 p-4 transition-all space-y-3"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="h-9 w-9 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center shrink-0">
+                              <Building2 size={16} className="text-indigo-600" />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-sm font-extrabold text-slate-900 truncate">{c.name}</p>
+                              <p className="text-[11px] text-slate-400">{boot?.configs?.[c.id]?.timezone || 'Asia/Kolkata'}</p>
+                            </div>
+                          </div>
+                          <ArrowRight size={15} className="text-slate-400 shrink-0 mt-1" />
+                        </div>
+                        <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+                          <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-bold">
+                            BAU: {cItems.length} item{cItems.length === 1 ? '' : 's'}
+                          </span>
+                          <span className={`px-2 py-0.5 rounded-full font-bold ${
+                            deckSt === 'approved'
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : deckSt === 'pending'
+                                ? 'bg-amber-50 text-amber-700'
+                                : 'bg-slate-100 text-slate-500'
+                          }`}>
+                            Deck: {deckSt === 'approved' ? 'Approved' : deckSt === 'pending' ? 'In Review' : 'Draft'}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            ) : (
+              <>
+                {/* Client Page Header + 2-Workstream Split (BAU | Campaigns) */}
+                <section data-testid="section-client-page-header" className="rounded-2xl border border-slate-200 bg-white p-4 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {enabledClients.length > 1 && (
+                        <button
+                          type="button"
+                          data-testid="button-back-all-clients"
+                          onClick={() => { selectClient('all'); setSelectedId(null); }}
+                          className={`${btnGhost} !py-1.5 !px-2.5 text-xs`}
+                        >
+                          <ArrowLeft size={13} /> Clients
+                        </button>
+                      )}
+                      <div className="min-w-0">
+                        <h3 className="text-base font-extrabold text-slate-900 truncate">{activeClientPageClient.name}</h3>
+                        <p className="text-[11px] text-slate-400">
+                          Client Page · {boot?.configs?.[activeClientPageClient.id]?.timezone || 'Asia/Kolkata'}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => { loadItems(); loadWorkflows(); }}
+                      className={`${btnGhost} !py-1.5 !px-2.5 text-xs`}
+                      aria-label="Refresh client page"
+                    >
+                      <RefreshCw size={13} /> Refresh
+                    </button>
+                  </div>
+
+                  {/* Two Workstream Split Cards: BAU | Campaigns */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3" role="tablist" aria-label="Client workstreams">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={workstream === 'bau'}
+                      data-testid="button-workstream-bau"
+                      onClick={() => setWorkstream('bau')}
+                      className={`text-left rounded-2xl border p-4 transition-all ${
+                        workstream === 'bau'
+                          ? 'border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-200 shadow-xs'
+                          : 'border-slate-200 bg-white hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <div className={`h-8 w-8 rounded-xl flex items-center justify-center ${workstream === 'bau' ? 'bg-indigo-600 text-white' : 'bg-indigo-50 text-indigo-600'}`}>
+                            <CalendarDays size={16} />
+                          </div>
+                          <div>
+                            <p className="text-sm font-extrabold text-slate-900">BAU</p>
+                            <p className="text-[11px] text-slate-500">Excel calendar, mapped assets, deck & final approvals</p>
+                          </div>
+                        </div>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-700">
+                          {(items || []).filter(i => i.clientId === activeClientPageClient.id && !i.archived).length} posts
+                        </span>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={workstream === 'campaigns'}
+                      data-testid="button-workstream-campaigns"
+                      onClick={() => setWorkstream('campaigns')}
+                      className={`text-left rounded-2xl border p-4 transition-all ${
+                        workstream === 'campaigns'
+                          ? 'border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-200 shadow-xs'
+                          : 'border-slate-200 bg-white hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <div className={`h-8 w-8 rounded-xl flex items-center justify-center ${workstream === 'campaigns' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'}`}>
+                            <Megaphone size={16} />
+                          </div>
+                          <div>
+                            <p className="text-sm font-extrabold text-slate-900">Campaigns</p>
+                            <p className="text-[11px] text-slate-500">Separate campaign workstream — rebuilding next</p>
+                          </div>
+                        </div>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600">
+                          Coming Next
+                        </span>
+                      </div>
+                    </button>
+                  </div>
+                </section>
+
+                {workstream === 'bau' ? (
+                  <BauWorkstreamPanel
+                    api={api}
+                    boot={boot}
+                    client={activeClientPageClient}
+                    canEdit={editable.has(activeClientPageClient.id)}
+                    items={(items || []).filter(i => i.clientId === activeClientPageClient.id && !i.archived)}
+                    bauWorkflow={activeClientBauWorkflow}
+                    month={month}
+                    onChangeMonth={setMonth}
+                    onEnsureBauWorkflow={ensureBauWorkflow}
+                    onRefresh={async () => { await Promise.all([loadItems(), loadWorkflows()]); }}
+                    onSelectDeliverable={(item) => setSelectedId(item.id)}
+                    onOpenNewDeliverable={async () => {
+                      const wf = await ensureBauWorkflow(activeClientPageClient);
+                      setEditing({ clientId: activeClientPageClient.id, campaignId: wf?.id || '' });
+                    }}
+                  />
+                ) : (
+                  <CampaignsPlaceholderPanel
+                    clientName={activeClientPageClient.name}
+                    onSwitchToBau={() => setWorkstream('bau')}
+                  />
+                )}
+              </>
+            )}
+          </div>
+
+          {selected && (
+            <div className="fixed inset-0 z-[110] bg-white overflow-y-auto @4xl:static @4xl:z-auto @4xl:bg-transparent @4xl:overflow-visible @4xl:sticky @4xl:top-3">
+              <Detail
+                key={selected.id}
+                item={selected}
+                api={api}
+                boot={boot}
+                mode={mode}
+                editable={editable.has(selected.clientId)}
+                clientName={clientName(selected.clientId)}
+                ownerName={ownerName}
+                campaign={campaignInfo(selected.clientId, selected.campaignId)}
+                currentUser={currentUser}
+                stageNav={stageNav}
+                expanded={detailExpanded}
+                onToggleExpand={() => setDetailExpanded(v => !v)}
+                onClose={() => { setSelectedId(null); setDetailExpanded(false); }}
+                onChange={upsert}
+                onEdit={() => setEditing(selected)}
+                onDuplicated={(d) => { upsert(d); setSelectedId(d.id); }}
+                onReload={loadItems}
+              />
+            </div>
+          )}
+        </div>
+      ) : activeView === 'repository' ? (
         <div className="min-w-0 bg-white rounded-2xl border border-slate-200 p-3 @3xl:p-5">
           <StudioRepository
             api={api}

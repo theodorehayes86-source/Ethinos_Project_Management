@@ -21,6 +21,7 @@ export const PLACEMENT_GROUPS = [
   { id: 'meta_facebook', label: 'Meta — Facebook', shortLabel: 'Facebook', platform: 'Facebook' },
   { id: 'google_youtube', label: 'Google Display & YouTube', shortLabel: 'Google / YouTube', platform: 'Google Display' },
   { id: 'linkedin', label: 'LinkedIn', shortLabel: 'LinkedIn', platform: 'LinkedIn' },
+  { id: 'x_social', label: 'X (Twitter)', shortLabel: 'X', platform: 'X' },
 ];
 
 export const CTA_OPTIONS = [
@@ -47,6 +48,10 @@ export const SAFE_ZONES = {
   story: { topPct: 14, bottomPct: 20, leftPct: 0, rightPct: 0, label: 'Story safe zone (14% top, 20% bottom)' },
   reel: { topPct: 14, bottomPct: 35, leftPct: 6, rightPct: 6, label: 'Reel safe zone (14% top, 35% bottom, 6% sides)' },
   short: { topPct: 12, bottomPct: 30, leftPct: 6, rightPct: 16, label: 'Shorts safe zone (12% top, 30% bottom, 16% right rail)' },
+  yt_channel_banner: { topPct: 35.3, bottomPct: 35.3, leftPct: 19.8, rightPct: 19.8, desktopStripTopPct: 35.3, desktopStripBottomPct: 35.3, label: 'YouTube all-device safe area (1546×423) & desktop strip (2560×423)' },
+  meta_fb_page_cover: { topPct: 0, bottomPct: 0, leftPct: 12.4, rightPct: 12.4, label: 'Facebook Page Cover mobile safe crop (640×315 centered)' },
+  meta_fb_group_cover: { topPct: 11.3, bottomPct: 11.3, leftPct: 0, rightPct: 0, label: 'Facebook Group Cover center vertical safe area (1640×662)' },
+  x_header_banner: { topPct: 14, bottomPct: 14, leftPct: 0, rightPct: 0, avatarZone: true, label: 'X Profile Header safe area (1500×360) + bottom-left avatar overlap' },
 };
 
 // Canonical API-ready placement registry (Meta, Google Display/YouTube, LinkedIn).
@@ -154,6 +159,32 @@ export const PLACEMENTS = [
     crops: [],
     note: 'Mobile-only 9:16 Facebook Story with top progress bars and bottom reply/CTA clearance (top 14%, bottom 20%).',
   },
+  {
+    id: 'meta_fb_page_cover', group: 'meta_facebook', channel: 'facebook', platform: 'Facebook',
+    label: 'Facebook Page Cover (851×315)', shortLabel: 'FB Page Cover',
+    w: 851, h: 315, ratio: '2.7:1', devices: ['desktop', 'mobile'], defaultDevice: 'desktop',
+    cardinality: 'single', adCapable: false, sponsored: false, bannerKind: 'meta_fb_page_cover',
+    safeZone: 'meta_fb_page_cover', mobileDims: { w: 640, h: 360 },
+    crops: [],
+    note: 'Meta Facebook Page Cover: 851×315 desktop (640×360 mobile safe crop). Keep logos and key text inside centered 640×315 safe area.',
+  },
+  {
+    id: 'meta_fb_event_cover', group: 'meta_facebook', channel: 'facebook', platform: 'Facebook',
+    label: 'Facebook Event Cover (1920×1005)', shortLabel: 'FB Event Cover',
+    w: 1920, h: 1005, ratio: '1.91:1', devices: ['desktop', 'mobile'], defaultDevice: 'desktop',
+    cardinality: 'single', adCapable: false, sponsored: false, bannerKind: 'meta_fb_event_cover',
+    crops: [],
+    note: 'Meta Facebook Event Cover (1920×1005, 1.91:1). Displayed at top of event pages and newsfeed invites.',
+  },
+  {
+    id: 'meta_fb_group_cover', group: 'meta_facebook', channel: 'facebook', platform: 'Facebook',
+    label: 'Facebook Group Cover (1640×856)', shortLabel: 'FB Group Cover',
+    w: 1640, h: 856, ratio: '1.91:1', devices: ['desktop', 'mobile'], defaultDevice: 'desktop',
+    cardinality: 'single', adCapable: false, sponsored: false, bannerKind: 'meta_fb_group_cover',
+    safeZone: 'meta_fb_group_cover',
+    crops: [],
+    note: 'Meta Facebook Group Cover (1640×856). Keep critical text inside the 1640×662 center vertical safe area.',
+  },
 
   // ---- Google Display & YouTube ----
   {
@@ -228,6 +259,15 @@ export const PLACEMENTS = [
     crops: [],
     note: 'YouTube In-Feed / Discovery thumbnail card (16:9, <=2 MB thumbnail, headline <=100 chars, description <=70 chars).',
   },
+  {
+    id: 'yt_channel_banner', group: 'google_youtube', channel: 'youtube', platform: 'YouTube',
+    label: 'YouTube Channel Banner (2560×1440)', shortLabel: 'YT Channel Banner',
+    w: 2560, h: 1440, ratio: '16:9', devices: ['desktop', 'mobile'], defaultDevice: 'desktop',
+    cardinality: 'single', adCapable: false, sponsored: false, bannerKind: 'youtube_channel',
+    safeZone: 'yt_channel_banner',
+    crops: [],
+    note: 'YouTube Channel Banner (2560×1440 TV canvas). All-device safe area: 1546×423 centered; Desktop strip: 2560×423.',
+  },
 
   // ---- LinkedIn (Organic & Ads) ----
   {
@@ -256,6 +296,17 @@ export const PLACEMENTS = [
     captionLimit: 600, foldMobile: 150, foldDesktop: 150, headlineLimit: 200, headlineShortRec: 70, descriptionLimit: 300,
     crops: [],
     note: 'LinkedIn Marketing Solutions Sponsored Content: intro text <=150 chars recommended (600 max), headline <=70 chars recommended (200 max).',
+  },
+
+  // ---- X (Twitter) ----
+  {
+    id: 'x_header_banner', group: 'x_social', channel: 'x', platform: 'X',
+    label: 'X Profile Header (1500×500)', shortLabel: 'X Header Banner',
+    w: 1500, h: 500, ratio: '3:1', devices: ['desktop', 'mobile'], defaultDevice: 'desktop',
+    cardinality: 'single', adCapable: false, sponsored: false, bannerKind: 'x_header_banner',
+    safeZone: 'x_header_banner',
+    crops: [],
+    note: 'X Profile Header Banner (1500×500, 3:1). Leave bottom-left clear for circular avatar overlap and keep text within 1500×360 mobile safe area.',
   },
 ];
 
@@ -288,7 +339,9 @@ export const PREVIEW_SPECS = [
   { id: 'fb_video-16x9', placementId: 'meta_fb_feed', platform: 'fb', label: 'Video (16:9)', w: 1920, h: 1080, ratio: '16:9', kind: 'video', mode: 'feed', crops: [], note: 'Widescreen 16:9 Facebook feed video.' },
   { id: 'fb_story-image', placementId: 'meta_fb_story', platform: 'fb', label: 'Story (9:16)', w: 1080, h: 1920, ratio: '9:16', kind: 'image', mode: 'story', safeZone: 'story', crops: [], note: 'Facebook Story 9:16 with top 14% / bottom 20% UI clearance.' },
   { id: 'fb_reel', placementId: 'meta_fb_reel', platform: 'fb', label: 'Reel (9:16)', w: 1080, h: 1920, ratio: '9:16', kind: 'video', mode: 'reel', safeZone: 'reel', crops: [], note: 'Facebook Reel 9:16 with safe-zone overlays.' },
-  { id: 'fb_page-cover', placementId: 'meta_fb_feed', platform: 'fb', label: 'Page Cover (851×315)', w: 851, h: 315, ratio: '2.7:1', kind: 'image', mode: 'cover', mobileSafeWidthPct: 75, crops: ['fbMobileCover'], note: 'Desktop shows full 851×315; Mobile crops ~12.5% from each side.' },
+  { id: 'fb_page-cover', placementId: 'meta_fb_page_cover', platform: 'fb', label: 'Page Cover (851×315)', w: 851, h: 315, ratio: '2.7:1', kind: 'image', mode: 'cover', mobileSafeWidthPct: 75, crops: ['fbMobileCover'], note: 'Desktop shows full 851×315; Mobile crops ~12.5% from each side.' },
+  { id: 'fb_event-cover', placementId: 'meta_fb_event_cover', platform: 'fb', label: 'Event Cover (1920×1005)', w: 1920, h: 1005, ratio: '1.91:1', kind: 'image', mode: 'cover', crops: [], note: 'Facebook Event Cover 1920×1005.' },
+  { id: 'fb_group-cover', placementId: 'meta_fb_group_cover', platform: 'fb', label: 'Group Cover (1640×856)', w: 1640, h: 856, ratio: '1.91:1', kind: 'image', mode: 'cover', crops: [], note: 'Facebook Group Cover 1640×856 (1640×662 center safe area).' },
   { id: 'fb_profile-photo', placementId: 'meta_fb_feed', platform: 'fb', label: 'Profile Photo (1:1 Circle)', w: 320, h: 320, ratio: '1:1', kind: 'image', mode: 'profile', circle: true, crops: [], note: 'Circular Facebook Page avatar.' },
 
   // ---- Google Display ----
@@ -302,6 +355,7 @@ export const PREVIEW_SPECS = [
   { id: 'yt_video-16x9', placementId: 'yt_instream', platform: 'yt', label: 'Video / In-Stream (16:9)', w: 1920, h: 1080, ratio: '16:9', kind: 'video', mode: 'feed', crops: [], note: 'Standard 16:9 YouTube video / In-Stream ad.' },
   { id: 'yt_short', placementId: 'yt_shorts', platform: 'yt', label: 'Short (9:16)', w: 1080, h: 1920, ratio: '9:16', kind: 'video', mode: 'reel', safeZone: 'short', crops: [], note: 'Keep clear of right-side action rail (16%) and bottom 30%.' },
   { id: 'yt_thumbnail', placementId: 'yt_infeed', platform: 'yt', label: 'In-Feed / Thumbnail (16:9, <2 MB)', w: 1280, h: 720, ratio: '16:9', kind: 'image', mode: 'feed', maxThumbnailBytes: 2 * 1024 * 1024, crops: [], note: 'YouTube enforces a 2 MB maximum for custom thumbnails.' },
+  { id: 'yt_channel-banner', placementId: 'yt_channel_banner', platform: 'yt', label: 'Channel Banner (2560×1440)', w: 2560, h: 1440, ratio: '16:9', kind: 'image', mode: 'cover', crops: [], note: 'YouTube Channel Banner 2560×1440 with 1546×423 all-device safe area and 2560×423 desktop strip.' },
 
   // ---- LinkedIn ----
   { id: 'li_image-landscape', placementId: 'li_feed', platform: 'li', label: 'Feed Landscape (1.91:1)', w: 1200, h: 627, ratio: '1.91:1', kind: 'image', mode: 'feed', crops: [], note: 'LinkedIn landscape feed post.' },
@@ -315,7 +369,7 @@ export const PREVIEW_SPECS = [
   { id: 'x_image-16x9', platform: 'x', label: 'Feed Image (16:9)', w: 1600, h: 900, ratio: '16:9', kind: 'image', mode: 'feed', crops: [], note: 'Single-image 16:9 X post.' },
   { id: 'x_image-1x1', platform: 'x', label: 'Feed Square (1:1)', w: 1080, h: 1080, ratio: '1:1', kind: 'image', mode: 'feed', crops: [], note: 'Square X post.' },
   { id: 'x_video-16x9', platform: 'x', label: 'Video (16:9)', w: 1920, h: 1080, ratio: '16:9', kind: 'video', mode: 'feed', crops: [], note: 'Widescreen X video.' },
-  { id: 'x_header', platform: 'x', label: 'Profile Header (3:1)', w: 1500, h: 500, ratio: '3:1', kind: 'image', mode: 'cover', mobileSafeWidthPct: 82, crops: [], note: 'Profile banner 1500×500.' },
+  { id: 'x_header', placementId: 'x_header_banner', platform: 'x', label: 'Profile Header (3:1)', w: 1500, h: 500, ratio: '3:1', kind: 'image', mode: 'cover', mobileSafeWidthPct: 82, crops: [], note: 'Profile banner 1500×500 with bottom-left avatar overlap.' },
   { id: 'pin_standard', platform: 'pin', label: 'Standard Pin (2:3)', w: 1000, h: 1500, ratio: '2:3', kind: 'image', mode: 'feed', crops: [], note: 'Classic 2:3 vertical Pin.' },
   { id: 'pin_video', platform: 'pin', label: 'Video Pin (9:16)', w: 1080, h: 1920, ratio: '9:16', kind: 'video', mode: 'reel', crops: [], note: 'Vertical 9:16 video Pin.' },
   { id: 'snap_story-image', platform: 'snap', label: 'Story Image (9:16)', w: 1080, h: 1920, ratio: '9:16', kind: 'image', mode: 'story', safeZone: 'story', crops: [], note: 'Snapchat Story with top 14% / bottom 20% UI clearance.' },
@@ -354,8 +408,25 @@ export function resolveDeliverablePlacements(item) {
   const type = String(item?.type || 'Post');
   const assets = Array.isArray(item?.assets) ? item.assets : [];
   const slideCount = assets.filter(a => a.kind === 'slide').length;
+  const hasBannerAsset = type === 'Banner' || assets.some(a => a.kind === 'banner');
   const hasPdf = assets.some(a => a.mediaKind === 'pdf' || a.kind === 'document' || /\.pdf(\?|$)/i.test(a.url || ''));
   const hasAd = Boolean(item?.adHeadline || item?.adCta || item?.destinationUrl);
+
+  if (hasBannerAsset) {
+    if (platforms.includes('YouTube')) add('yt_channel_banner');
+    if (platforms.includes('Facebook')) {
+      add('meta_fb_page_cover');
+      add('meta_fb_event_cover');
+      add('meta_fb_group_cover');
+    }
+    if (platforms.includes('X')) add('x_header_banner');
+    if (out.length === 0) {
+      add('yt_channel_banner');
+      add('meta_fb_page_cover');
+      add('x_header_banner');
+    }
+    return out;
+  }
 
   if (platforms.includes('Instagram')) {
     if (type === 'Reel') add('meta_ig_reel');
@@ -386,6 +457,9 @@ export function resolveDeliverablePlacements(item) {
     if (type === 'Carousel' || type === 'Document' || hasPdf || slideCount > 1) add('li_carousel');
     else if (hasAd) add('li_sponsored');
     else add('li_feed');
+  }
+  if (platforms.includes('X')) {
+    add('x_header_banner');
   }
 
   // Fallback for legacy deliverables with no platforms set

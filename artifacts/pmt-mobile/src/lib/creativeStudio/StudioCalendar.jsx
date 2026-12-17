@@ -2,9 +2,10 @@
 // clicking an item calls onOpen(id); planned dates are never changed here.
 // Duplicated in pmt-mobile; keep in sync.
 import React, { useEffect, useMemo, useState } from 'react';
-import { Clock } from 'lucide-react';
+import { Clock, AlertCircle } from 'lucide-react';
 import { stageLabel, fmtInstant, tzShort } from './core.js';
 import { studioMonthGrid, groupStudioByDay, DEADLINE_TONES, studioDeadlineTone, mostUrgentStudioTone } from './calendar.js';
+import { isDeliverablePendingApproval } from './workflows.js';
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const tone = (i, now) => DEADLINE_TONES[studioDeadlineTone(i, now)];
@@ -28,24 +29,36 @@ export function StudioDeadlineLegend() {
   );
 }
 
-function Chip({ i, active, onOpen, clientName, now }) {
+function Chip({ i, active, onOpen, clientName, campaignColor, now }) {
+  const needsApproval = isDeliverablePendingApproval(i);
   return (
     <button type="button" data-testid={`calendar-item-${i.id}`} onClick={() => onOpen(i.id)}
       title={deadlineText(i, now)} aria-label={`${i.title}, ${i.type}, ${clientName(i.clientId)}, ${stageLabel(i.stage)}, ${timeOf(i)}, ${deadlineText(i, now)}`}
-      className={`w-full text-left rounded-md border border-slate-200 border-l-[3px] ${tone(i, now).border} px-1.5 py-1 bg-white hover:bg-indigo-50 focus-visible:outline-none focus-visible:ring-2 ring-indigo-400 ${active ? '!bg-indigo-50 border-indigo-200' : ''} ${i.archived ? 'opacity-60' : ''}`}>
-      <span className="block text-[11px] font-semibold text-slate-800 truncate">{i.title}</span>
+      className={`w-full text-left rounded-md border ${needsApproval ? 'border-amber-300 bg-amber-50' : 'border-slate-200 bg-white'} border-l-[3px] ${campaignColor ? '' : tone(i, now).border} px-1.5 py-1 hover:bg-indigo-50 focus-visible:outline-none focus-visible:ring-2 ring-indigo-400 ${active ? '!bg-indigo-50 border-indigo-200' : ''} ${i.archived ? 'opacity-60' : ''}`}
+      style={campaignColor ? { borderLeftColor: campaignColor } : undefined}>
+      <span className="flex items-center gap-1 text-[11px] font-semibold text-slate-800 truncate">
+        {campaignColor && <i aria-hidden="true" className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: campaignColor }} />}
+        <span className="truncate">{i.title}</span>
+        {needsApproval && <AlertCircle size={10} className="text-amber-700 shrink-0 ml-auto" />}
+      </span>
       <span className="block text-[10px] text-slate-500 truncate">{i.type} · {clientName(i.clientId)}</span>
       <span className="block text-[10px] text-slate-400 truncate">{stageLabel(i.stage)}{i.scheduled ? ' · Scheduled' : ''}</span>
     </button>
   );
 }
 
-function AgendaRow({ i, active, onOpen, clientName, now }) {
+function AgendaRow({ i, active, onOpen, clientName, campaignColor, now }) {
+  const needsApproval = isDeliverablePendingApproval(i);
   return (
     <button type="button" data-testid={`agenda-item-${i.id}`} onClick={() => onOpen(i.id)}
-      title={deadlineText(i, now)} className={`w-full text-left flex items-start gap-2.5 rounded-xl border border-slate-200 border-l-4 ${tone(i, now).border} px-3 py-2 bg-white hover:bg-slate-50 ${active ? '!bg-indigo-50' : ''}`}>
+      title={deadlineText(i, now)} className={`w-full text-left flex items-start gap-2.5 rounded-xl border ${needsApproval ? 'border-amber-300 bg-amber-50' : 'border-slate-200 bg-white'} border-l-4 ${campaignColor ? '' : tone(i, now).border} px-3 py-2 hover:bg-slate-50 ${active ? '!bg-indigo-50' : ''}`}
+      style={campaignColor ? { borderLeftColor: campaignColor } : undefined}>
       <span className="min-w-0 flex-1">
-        <span className="block text-sm font-semibold truncate">{i.title}</span>
+        <span className="flex items-center gap-1.5 text-sm font-semibold truncate">
+          {campaignColor && <i aria-hidden="true" className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: campaignColor }} />}
+          <span className="truncate">{i.title}</span>
+          {needsApproval && <span className="px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[9px] font-black uppercase shrink-0">Approval</span>}
+        </span>
         <span className="block text-[11px] text-slate-500 truncate">{i.type} · {clientName(i.clientId)} · {stageLabel(i.stage)}</span>
         <span className="block text-[10px] text-slate-500">{deadlineText(i, now)}</span>
       </span>
@@ -55,7 +68,7 @@ function AgendaRow({ i, active, onOpen, clientName, now }) {
 }
 
 /** items: the already-filtered authorized dataset. month: 'YYYY-MM'. todayKey: 'YYYY-MM-DD'. */
-export default function StudioCalendar({ items, month, todayKey, selectedId, onOpen, clientName = () => '' }) {
+export default function StudioCalendar({ items, month, todayKey, selectedId, onOpen, clientName = () => '', campaignColorFor = null }) {
   const grid = useMemo(() => studioMonthGrid(month), [month]);
   const { byDay, unscheduled } = useMemo(() => groupStudioByDay(items), [items]);
   const firstWithItems = grid.find(c => c.inMonth && byDay[c.key])?.key;
@@ -93,7 +106,7 @@ export default function StudioCalendar({ items, month, todayKey, selectedId, onO
                 {list.length > 0 && (
                   <>
                     <div className="hidden @3xl:block space-y-1 mt-1">
-                      {list.slice(0, 3).map(i => <Chip key={i.id} i={i} active={i.id === selectedId} onOpen={onOpen} clientName={clientName} now={now} />)}
+                      {list.slice(0, 3).map(i => <Chip key={i.id} i={i} active={i.id === selectedId} onOpen={onOpen} clientName={clientName} campaignColor={campaignColorFor?.(i.clientId, i.campaignId) || null} now={now} />)}
                       {list.length > 3 && <button type="button" onClick={() => setPicked(c.key)} className="text-[10px] font-semibold text-indigo-600 hover:underline">+{list.length - 3} more</button>}
                     </div>
                     <div className="@3xl:hidden flex flex-wrap justify-center gap-0.5 mt-1" aria-hidden="true">
@@ -112,7 +125,7 @@ export default function StudioCalendar({ items, month, todayKey, selectedId, onO
         <h4 className="text-sm font-bold text-slate-800">{longDay(pickedKey)} <span className="text-xs font-normal text-slate-400">· {dayItems.length} item{dayItems.length === 1 ? '' : 's'}</span></h4>
         {dayItems.length === 0
           ? <p className="text-xs text-slate-400">Nothing planned on this day.</p>
-          : dayItems.map(i => <AgendaRow key={i.id} i={i} active={i.id === selectedId} onOpen={onOpen} clientName={clientName} now={now} />)}
+          : dayItems.map(i => <AgendaRow key={i.id} i={i} active={i.id === selectedId} onOpen={onOpen} clientName={clientName} campaignColor={campaignColorFor?.(i.clientId, i.campaignId) || null} now={now} />)}
       </section>
 
       <section aria-label="Unscheduled" data-testid="calendar-unscheduled">

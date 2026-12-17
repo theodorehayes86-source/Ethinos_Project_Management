@@ -328,3 +328,70 @@ export function isDeliverablePendingApproval(item) {
     )
   );
 }
+
+// ---- Filename Auto-Mapping (Excel -> Uploaded Assets) ----
+export function normalizeAssetFileKey(name) {
+  const base = String(name || '').trim().split(/[\\/]/).pop() || '';
+  const exact = base.toLowerCase();
+  const stem = exact.replace(/\.[^.]+$/, '');
+  return { exact, stem };
+}
+
+export function matchAssetFileName(uploadedName, expectedNames) {
+  if (!uploadedName || !Array.isArray(expectedNames) || !expectedNames.length) return false;
+  const up = normalizeAssetFileKey(uploadedName);
+  if (!up.exact) return false;
+  for (const raw of expectedNames) {
+    const exp = normalizeAssetFileKey(raw);
+    if (!exp.exact) continue;
+    if (up.exact === exp.exact) return true;
+    if (up.stem && exp.stem && up.stem === exp.stem) return true;
+  }
+  return false;
+}
+
+export function autoMatchFilesToDeliverables(files, deliverables) {
+  const list = Array.from(files || []);
+  const items = (deliverables || []).filter(d => !d.archived);
+  return list.map((file, idx) => {
+    const byExpected = items.find(d => matchAssetFileName(file.name, d.expectedAssetFileNames));
+    const byTitle = !byExpected
+      ? items.find(d => {
+          const stem = normalizeAssetFileKey(file.name).stem.replace(/[_-]+/g, ' ').trim();
+          const title = String(d.title || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+          return stem.length >= 4 && title && (title === stem || title.includes(stem) || stem.includes(title));
+        })
+      : null;
+    const match = byExpected || byTitle || null;
+    return {
+      key: `${file.name}-${file.size}-${idx}`,
+      file,
+      deliverableId: match ? match.id : '',
+      matchReason: byExpected ? 'excel_filename' : byTitle ? 'title_match' : 'unmatched',
+    };
+  });
+}
+
+// ---- Social Auto-Publishing Readiness Metadata (Phase 2) ----
+export const PUBLISHING_STATUS_META = {
+  draft: { label: 'Draft', cls: 'bg-slate-100 text-slate-600 border-slate-200' },
+  ready_to_publish: { label: 'Ready to Publish', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  scheduled: { label: 'Scheduled', cls: 'bg-indigo-50 text-indigo-700 border-indigo-200' },
+  published: { label: 'Published', cls: 'bg-emerald-100 text-emerald-800 border-emerald-300' },
+  failed: { label: 'Publish Failed', cls: 'bg-red-50 text-red-700 border-red-200' },
+};
+
+export const BAU_CALENDAR_SCHEMA_GUIDE = [
+  { col: 'Title', req: true, example: 'Diwali Launch Hero Post', notes: 'Post / deliverable title' },
+  { col: 'Content Type', req: true, example: 'Post', notes: 'Post, Reel, Story, Carousel, Video, Banner, Static, Ad' },
+  { col: 'Platforms', req: false, example: 'Instagram, Facebook', notes: 'Comma-separated channels (Instagram, Facebook, X, LinkedIn, YouTube, etc.)' },
+  { col: 'Planned Date', req: false, example: '2026-11-01', notes: 'YYYY-MM-DD publish date' },
+  { col: 'Planned Time', req: false, example: '10:00', notes: 'HH:MM 24-hour time' },
+  { col: 'Asset File Name(s)', req: false, example: 'diwali_01.png, diwali_02.png', notes: 'Auto-matches files uploaded in Bulk Asset Upload' },
+  { col: 'Asset / Reference Link', req: false, example: 'https://drive.google.com/...', notes: 'Clickable external Drive / Figma / Canva link' },
+  { col: 'Caption', req: false, example: 'Celebrate the festive season!', notes: 'Social post copy (used in preview & future auto-publish)' },
+  { col: 'Hashtags', req: false, example: '#Diwali2026, #Brand', notes: 'Comma-separated hashtags' },
+  { col: 'First Comment', req: false, example: 'Link in bio!', notes: 'Saved for Phase 2 social auto-publishing' },
+  { col: 'Account Handle', req: false, example: '@brandhandle', notes: 'Target social handle for preview & Phase 2 auto-publish' },
+  { col: 'Destination URL', req: false, example: 'https://example.com/offer', notes: 'Optional HTTPS landing page link' },
+];

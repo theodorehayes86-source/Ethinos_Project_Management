@@ -14,6 +14,7 @@ import {
   WorkflowColorDot, WorkflowTypeBadge, PendingApprovalBadge, WorkflowStepper, WorkflowDetailPanel,
 } from './WorkflowComponents.jsx';
 import { resolveWorkflowColor, countWorkflowPendingApprovals, fmtDateTime } from './workflows.js';
+import CampaignsPlaceholderPanel from './CampaignsPlaceholderPanel.jsx';
 
 const LAYOUT_KEY = 'flowpro_portal_studio_layout';
 const viewerTz = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata'; } catch { return 'Asia/Kolkata'; } };
@@ -54,6 +55,7 @@ export default function PortalStudio({ auth, apiBase, onRevoked, api: injectedAp
   const [openId, setOpenIdRaw] = useState(() => peekStudioLink()?.item || null);
   const [previewMinimised, setPreviewMinimised] = useState(false);
   const [actionFilter, setActionFilter] = useState('all'); // 'all' | 'action'
+  const [portalWorkstream, setPortalWorkstream] = useState('bau'); // 'bau' | 'campaigns'
   const [bulkIds, setBulkIds] = useState(() => new Set());
   const [bulkNote, setBulkNote] = useState('');
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -242,6 +244,57 @@ export default function PortalStudio({ auth, apiBase, onRevoked, api: injectedAp
 
       {linkMissing && <ErrorBanner message="That item is not shared with you or is no longer available." onRetry={() => setOpenId(null)} />}
 
+      {/* Workstream Split: BAU | Campaigns */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5" role="tablist" aria-label="Client portal workstreams">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={portalWorkstream === 'bau'}
+          data-testid="button-portal-workstream-bau"
+          onClick={() => setPortalWorkstream('bau')}
+          className={`text-left rounded-2xl border px-3.5 py-2.5 transition-all flex items-center justify-between gap-2 ${
+            portalWorkstream === 'bau'
+              ? 'border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-200'
+              : 'border-slate-200 bg-white hover:bg-slate-50'
+          }`}
+        >
+          <div>
+            <p className="text-xs font-extrabold text-slate-900">BAU</p>
+            <p className="text-[11px] text-slate-500">Content calendar, deck preview & final approvals</p>
+          </div>
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-700 shrink-0">
+            {items.length} shared
+          </span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={portalWorkstream === 'campaigns'}
+          data-testid="button-portal-workstream-campaigns"
+          onClick={() => setPortalWorkstream('campaigns')}
+          className={`text-left rounded-2xl border px-3.5 py-2.5 transition-all flex items-center justify-between gap-2 ${
+            portalWorkstream === 'campaigns'
+              ? 'border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-200'
+              : 'border-slate-200 bg-white hover:bg-slate-50'
+          }`}
+        >
+          <div>
+            <p className="text-xs font-extrabold text-slate-900">Campaigns</p>
+            <p className="text-[11px] text-slate-500">Separate campaign workstream — coming next</p>
+          </div>
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 shrink-0">
+            Coming Next
+          </span>
+        </button>
+      </div>
+
+      {portalWorkstream === 'campaigns' ? (
+        <CampaignsPlaceholderPanel
+          clientName={clients.length === 1 ? clients[0].name : 'your brand'}
+          onSwitchToBau={() => setPortalWorkstream('bau')}
+        />
+      ) : (
+      <>
       {/* Client -> Campaign / BAU -> Assets Hierarchy Section */}
       {workflows.length > 0 && (
         <section data-testid="section-portal-workflow-hierarchy" aria-label="Campaign and BAU tracks" className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-3">
@@ -455,6 +508,8 @@ export default function PortalStudio({ auth, apiBase, onRevoked, api: injectedAp
           )}
         </div>
       )}
+      </>
+      )}
     </div>
   );
 }
@@ -510,9 +565,28 @@ function List({ list, name, phaseFor, selectedId, onOpen, accent, compact = fals
             <p className="text-sm font-bold truncate mt-0.5">{i.title}</p>
             <div className="flex items-center justify-between mt-2 gap-2 flex-wrap">
               <StageStepper item={i} compact onSelectStage={() => onOpen(i.id)} />
-              <span className="text-[11px] font-semibold text-indigo-600 inline-flex items-center gap-1">
-                <Eye size={11} /> {isSelected ? 'Previewing' : 'Preview'}
-              </span>
+              <div className="flex items-center gap-2">
+                {(() => {
+                  const extLink = (i.assetLink && isHttps(i.assetLink))
+                    ? i.assetLink
+                    : (i.assets || []).find(a => a.source === 'link' && a.url && isHttps(a.url))?.url;
+                  if (!extLink) return null;
+                  return (
+                    <a
+                      href={extLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={e => e.stopPropagation()}
+                      className="text-[11px] font-semibold text-slate-600 hover:text-indigo-700 inline-flex items-center gap-1"
+                    >
+                      <ExternalLink size={11} /> Link
+                    </a>
+                  );
+                })()}
+                <span className="text-[11px] font-semibold text-indigo-600 inline-flex items-center gap-1">
+                  <Eye size={11} /> {isSelected ? 'Previewing' : 'Preview'}
+                </span>
+              </div>
             </div>
           </div>
         );

@@ -307,15 +307,7 @@ describe("BAU workflow approval order, collaborative inputs, and timestamp track
       .attach("file", VALID_PNG, { filename: "post1.png", contentType: "image/png" });
     expect(assetUp.status).toBe(201);
 
-    // GATE 1: Cannot submit BAU deck before calendar approval
-    const deckTooEarly = await request(app)
-      .post(`/api/creative-studio/clients/cA/workflows/${wfId}/actions`)
-      .set(asUser("staff"))
-      .send({ revision: deckRes.body.workflow.revision, action: "submit_deck", approverUid: "u-clientA" });
-    expect(deckTooEarly.status).toBe(409);
-    expect(deckTooEarly.body.code).toBe("WORKFLOW_STAGE_GATE");
-
-    // GATE 2: Cannot submit final deliverable before calendar & deck approval
+    // GATE: Draft final asset upload is allowed, but sending final deliverable to client requires deck approval
     const finalTooEarly = await request(app)
       .post(`/api/creative-studio/clients/cA/deliverables/${deliv.id}/actions`)
       .set(asUser("staff"))
@@ -323,38 +315,19 @@ describe("BAU workflow approval order, collaborative inputs, and timestamp track
     expect(finalTooEarly.status).toBe(409);
     expect(finalTooEarly.body.code).toBe("WORKFLOW_STAGE_GATE");
 
-    // Step 1: Submit calendar -> Client approves calendar
-    const subCal = await request(app)
+    // Step 1: Share calendar with client (optional calendar approval also still works)
+    const shareCal = await request(app)
       .post(`/api/creative-studio/clients/cA/workflows/${wfId}/actions`)
       .set(asUser("staff"))
-      .send({ revision: deckRes.body.workflow.revision, action: "submit_calendar", approverUid: "u-clientA" });
-    expect(subCal.status).toBe(200);
-    expect(subCal.body.workflow.stage).toBe("awaiting_calendar_approval");
-    expect(subCal.body.workflow.approvals.calendar.requestedByName).toBe("Priya Designer");
-    expect(subCal.body.workflow.approvals.calendar.requestedBySide).toBe("agency");
+      .send({ revision: deckRes.body.workflow.revision, action: "share_calendar" });
+    expect(shareCal.status).toBe(200);
+    expect(shareCal.body.workflow.calendarShared).toBe(true);
 
-    const appCal = await request(app)
-      .post(`/api/creative-studio/clients/cA/workflows/${wfId}/actions`)
-      .set(asUser("clientA"))
-      .send({ revision: subCal.body.workflow.revision, action: "decide", target: "calendar", decision: "approved" });
-    expect(appCal.status).toBe(200);
-    expect(appCal.body.workflow.stage).toBe("calendar_approved");
-    expect(appCal.body.workflow.approvals.calendar.decidedByName).toBe("Aarav Mehta");
-    expect(appCal.body.workflow.approvals.calendar.decidedBySide).toBe("client");
-    expect(appCal.body.workflow.approvals.calendar.decidedAtIso).toMatch(/Z$/);
-
-    // Still cannot submit final content until deck is approved
-    const finalStillEarly = await request(app)
-      .post(`/api/creative-studio/clients/cA/deliverables/${deliv.id}/actions`)
-      .set(asUser("staff"))
-      .send({ revision: assetUp.body.deliverable.revision, action: "request_approval", phase: "final", approverUid: "u-clientA" });
-    expect(finalStillEarly.status).toBe(409);
-
-    // Step 2: Submit BAU deck -> Client approves deck
+    // Step 2: Submit BAU deck directly for client preview & approval -> Client approves deck
     const subDeck = await request(app)
       .post(`/api/creative-studio/clients/cA/workflows/${wfId}/actions`)
       .set(asUser("staff"))
-      .send({ revision: appCal.body.workflow.revision, action: "submit_deck", approverUid: "u-clientA" });
+      .send({ revision: shareCal.body.workflow.revision, action: "submit_deck", approverUid: "u-clientA" });
     expect(subDeck.status).toBe(200);
     expect(subDeck.body.workflow.stage).toBe("awaiting_deck_approval");
 
@@ -366,12 +339,18 @@ describe("BAU workflow approval order, collaborative inputs, and timestamp track
     expect(appDeck.body.workflow.stage).toBe("ready_for_final_content");
 
     // Step 3: Submit final content -> Client approves -> Staff schedules
+    const delivList = await request(app).get("/api/creative-studio/clients/cA/deliverables").set(asUser("staff"));
+    const freshDeliv = delivList.body.deliverables.find((d: any) => d.id === deliv.id);
     const reqFinal = await request(app)
       .post(`/api/creative-studio/clients/cA/deliverables/${deliv.id}/actions`)
       .set(asUser("staff"))
-      .send({ revision: assetUp.body.deliverable.revision, action: "request_approval", phase: "final", approverUid: "u-clientA" });
+      .send({ revision: freshDeliv.revision, action: "request_approval", phase: "final", approverUid: "u-clientA" });
     expect(reqFinal.status).toBe(200);
     expect(reqFinal.body.deliverable.approvals.final.requestedBySide).toBe("agency");
+    expect(reqFinal.body.deliverable.publishing).toMatchObject({
+      status: "draft",
+      timezone: "Asia/Kolkata",
+    });
 
     const decFinal = await request(app)
       .post(`/api/creative-studio/clients/cA/deliverables/${deliv.id}/actions`)
@@ -397,7 +376,7 @@ describe("BAU workflow approval order, collaborative inputs, and timestamp track
     const actions = wfTracker.body.tracker.map((e: any) => e.action);
     expect(actions).toEqual(expect.arrayContaining([
       "input_uploaded", "input_linked", "deck_uploaded", "asset_uploaded",
-      "calendar_submitted", "calendar_approved", "deck_submitted", "deck_approved",
+      "calendar_shared", "deck_submitted", "deck_approved",
       "approval_requested", "approved", "scheduled",
     ]));
 
@@ -679,5 +658,61 @@ describe("Office file validation and schema-based calendar import", () => {
       .get(`/api/creative-studio/clients/cA/workflows/${wf.id}/tracker`)
       .set(asUser("staff"));
     expect(wfTracker.body.tracker.some((e: any) => e.action === "calendar_imported")).toBe(true);
+  });
+
+  it("imports Asset File Name(s), Asset Link, First Comment, and Account Handle and exposes clickable calendar links to clients once shared", async () => {
+    const { matchAssetFileName } = await import("../lib/creative-studio-calendar-import");
+    expect(matchAssetFileName("Diwali_Hero_01.PNG", ["diwali_hero_01.png"])).toBe(true);
+    expect(matchAssetFileName("diwali_hero_01.jpg", ["diwali_hero_01.png"])).toBe(true);
+    expect(matchAssetFileName("other.png", ["diwali_hero_01.png"])).toBe(false);
+
+    const wfRes = await request(app)
+      .post("/api/creative-studio/clients/cA/campaigns")
+      .set(asUser("staff"))
+      .send({ name: "Nov BAU", workflowType: "bau" });
+    const wf = wfRes.body.workflow || wfRes.body.campaign;
+
+    const csv = [
+      "Title,Content Type,Platforms,Planned Date,Planned Time,Asset File Name(s),Asset / Reference Link,Caption,First Comment,Account Handle",
+      "Festive Carousel,Post,Instagram,2026-11-20,10:00,\"festive_01.png, festive_02.png\",https://drive.google.com/file/d/festive,Happy Diwali!,Shop link in bio,ethinosbrand",
+    ].join("\n");
+
+    const commitRes = await request(app)
+      .post("/api/creative-studio/clients/cA/calendar-import/commit")
+      .set(asUser("staff"))
+      .field("workflowId", wf.id)
+      .attach("file", Buffer.from(csv, "utf8"), { filename: "nov-bau.csv", contentType: "text/csv" });
+    expect(commitRes.status).toBe(201);
+    const item = commitRes.body.deliverables[0];
+    expect(item.expectedAssetFileNames).toEqual(["festive_01.png", "festive_02.png"]);
+    expect(item.assetLink).toBe("https://drive.google.com/file/d/festive");
+    expect(item.firstComment).toBe("Shop link in bio");
+    expect(item.profileHandle).toBe("@ethinosbrand");
+    expect(item.assets.some((a: any) => a.source === "link" && a.url === "https://drive.google.com/file/d/festive")).toBe(true);
+    expect(item.publishing).toMatchObject({
+      status: "draft",
+      accountHandle: "@ethinosbrand",
+      firstComment: "Shop link in bio",
+      platforms: ["Instagram"],
+    });
+
+    // Share calendar with client -> client can see clickable calendar link asset
+    const wfLatest = await request(app)
+      .get(`/api/creative-studio/clients/cA/workflows/${wf.id}`)
+      .set(asUser("staff"));
+    const shareRes = await request(app)
+      .post(`/api/creative-studio/clients/cA/workflows/${wf.id}/actions`)
+      .set(asUser("staff"))
+      .send({ revision: wfLatest.body.workflow.revision, action: "share_calendar" });
+    expect(shareRes.status).toBe(200);
+
+    const clientList = await request(app)
+      .get("/api/creative-studio/clients/cA/deliverables")
+      .set(asUser("clientA"));
+    expect(clientList.status).toBe(200);
+    const clientItem = clientList.body.deliverables.find((d: any) => d.id === item.id);
+    expect(clientItem).toBeTruthy();
+    expect(clientItem.assetLink).toBe("https://drive.google.com/file/d/festive");
+    expect(clientItem.assets.some((a: any) => a.url === "https://drive.google.com/file/d/festive")).toBe(true);
   });
 });

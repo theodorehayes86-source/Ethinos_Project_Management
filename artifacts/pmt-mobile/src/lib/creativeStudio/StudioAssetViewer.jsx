@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { classifyAssetSource, organizeDeliverableMedia } from './previewSpecs.js';
 import { ASSET_KINDS, formatBytes, isHttps } from './core.js';
+import { StampMeta } from './StudioTracker.jsx';
 
 export function useAssetMediaUrl(api, clientId, deliverableId, asset) {
   const [state, setState] = useState({ url: null, loading: false, error: '', retryCount: 0 });
@@ -577,14 +578,14 @@ export default function StudioAssetViewer({ item, api, isClientView = false }) {
               <span className="text-xs font-bold text-slate-900 truncate">{active.label}</span>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
-              {(media.sourceInfo.kind === 'upload_image' || media.sourceInfo.kind === 'direct_image') && media.url && (
+              {(media.url || (['direct_image', 'direct_video', 'direct_pdf', 'sharepoint_embed'].includes(media.sourceInfo?.kind) && active.url)) && (
                 <button
                   type="button"
                   data-testid="button-open-lightbox"
-                  onClick={() => setLightbox({ asset: active, url: media.url })}
+                  onClick={() => setLightbox({ asset: active, url: media.url || active.url, mediaState: media })}
                   className="px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1"
                 >
-                  <Maximize2 size={11} /> Full size
+                  <Maximize2 size={11} /> Full-screen
                 </button>
               )}
               {isHttps(active.url) && (
@@ -657,6 +658,16 @@ export default function StudioAssetViewer({ item, api, isClientView = false }) {
               {active.width && active.height && <span>{active.width}×{active.height}px</span>}
               {active.sizeBytes && <span>{formatBytes(active.sizeBytes)}</span>}
             </div>
+            {(active.uploadedAt || active.updatedAt || active.uploadedByName) && (
+              <div>
+                <StampMeta
+                  prefix="Uploaded"
+                  at={active.uploadedAt || active.updatedAt}
+                  actorName={active.uploadedByName}
+                  actorSide={active.uploadedBySide}
+                />
+              </div>
+            )}
             {active.altText && <p><span className="font-bold text-slate-400 uppercase text-[9px]">Alt text:</span> {active.altText}</p>}
             {!isClientView && active.slideNote && (
               <p className="text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1 flex items-center gap-1">
@@ -686,36 +697,67 @@ export default function StudioAssetViewer({ item, api, isClientView = false }) {
         </div>
       )}
 
-      {/* Full-size Image Lightbox */}
-      {lightbox && (
+      {/* Universal Full-screen Lightbox (images, videos, PDFs, banners, embeds) */}
+      {lightbox && active && (
         <div
           data-testid="modal-asset-lightbox"
           role="dialog"
           aria-modal="true"
-          aria-label={lightbox.asset.label}
-          className="fixed inset-0 z-[150] bg-slate-950/90 flex flex-col items-center justify-center p-4"
+          aria-label={active.label || 'Full-screen preview'}
+          className="fixed inset-0 z-[150] bg-slate-950/95 flex flex-col items-center justify-center p-4"
           onMouseDown={(e) => { if (e.target === e.currentTarget) setLightbox(null); }}
         >
-          <div className="w-full max-w-4xl flex items-center justify-between text-white mb-3 gap-2">
+          <div className="w-full max-w-6xl flex items-center justify-between text-white mb-3 gap-2">
             <div className="min-w-0">
-              <p className="text-sm font-bold truncate">{lightbox.asset.label}</p>
-              {lightbox.asset.altText && <p className="text-xs text-slate-300 truncate">{lightbox.asset.altText}</p>}
+              <p className="text-sm font-bold truncate">
+                {active.label}
+                {visible.length > 1 ? ` (${safeIdx + 1} / ${visible.length})` : ''}
+              </p>
+              {active.altText && <p className="text-xs text-slate-300 truncate">{active.altText}</p>}
             </div>
-            <button
-              type="button"
-              data-testid="button-close-lightbox"
-              onClick={() => setLightbox(null)}
-              aria-label="Close full-size viewer"
-              className="p-2 rounded-full bg-white/10 hover:bg-white/20 text-white shrink-0"
-            >
-              <X size={18} />
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              {visible.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    disabled={safeIdx === 0}
+                    onClick={() => setIdx(i => Math.max(0, i - 1))}
+                    aria-label="Previous asset"
+                    className="p-2 rounded-full bg-white/10 hover:bg-white/20 text-white disabled:opacity-30"
+                  >
+                    <ChevronLeft size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={safeIdx >= visible.length - 1}
+                    onClick={() => setIdx(i => Math.min(visible.length - 1, i + 1))}
+                    aria-label="Next asset"
+                    className="p-2 rounded-full bg-white/10 hover:bg-white/20 text-white disabled:opacity-30"
+                  >
+                    <ChevronRight size={16} />
+                  </button>
+                </>
+              )}
+              <span className="text-[11px] text-slate-400 hidden sm:inline">Press Esc to close</span>
+              <button
+                type="button"
+                data-testid="button-close-lightbox"
+                onClick={() => setLightbox(null)}
+                aria-label="Close full-screen preview"
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-bold shrink-0"
+              >
+                <X size={15} /> Close
+              </button>
+            </div>
           </div>
-          <img
-            src={lightbox.url}
-            alt={lightbox.asset.altText || lightbox.asset.label}
-            className="max-w-full max-h-[80dvh] object-contain rounded-xl shadow-2xl"
-          />
+          <div className="w-full max-w-6xl h-[82dvh] flex items-center justify-center rounded-2xl overflow-hidden bg-black/50 border border-white/10">
+            <MediaSurface
+              asset={active}
+              mediaState={media}
+              className="max-w-full max-h-full w-full h-full object-contain"
+              controls={true}
+            />
+          </div>
         </div>
       )}
     </div>

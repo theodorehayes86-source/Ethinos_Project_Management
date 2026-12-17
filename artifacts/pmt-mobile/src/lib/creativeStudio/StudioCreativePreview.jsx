@@ -7,7 +7,7 @@ import {
   AlertTriangle, Bookmark, Camera, ChevronLeft, ChevronRight, Clapperboard, Eye, Film, Globe, Grid3X3, Heart, Home,
   Images, Info, Layers, Lock, MessageCircle, Monitor, MoreHorizontal, Music2, Play, PlusSquare, Repeat2, Search,
   Send, Share2, ShieldAlert, Smartphone, Sparkles, ThumbsDown, ThumbsUp, User, Volume2, X,
-  MapPin, Clock, Columns2,
+  MapPin, Clock, Columns2, Maximize2,
 } from 'lucide-react';
 import {
   CTA_LABELS, PLACEMENT_BY_ID, PLACEMENT_GROUPS, computeCropRect, computeSafeZoneInsets,
@@ -19,7 +19,53 @@ import { formatBytes } from './core.js';
 
 function SafeZoneOverlay({ spec }) {
   const z = computeSafeZoneInsets(spec);
-  if (!z.topPct && !z.bottomPct && !z.leftPct && !z.rightPct) return null;
+  if (!z.topPct && !z.bottomPct && !z.leftPct && !z.rightPct && !z.avatarZone) return null;
+
+  // Special multi-tier safe-zone overlay for YouTube Channel Banner (2560x1440)
+  if (spec?.id === 'yt_channel_banner') {
+    return (
+      <div data-testid="overlay-safe-zone" className="pointer-events-none absolute inset-0 z-30">
+        {/* Top & bottom TV-only regions */}
+        <div style={{ height: '35.3%' }} className="absolute top-0 inset-x-0 bg-slate-950/45 border-b border-dashed border-cyan-300 flex items-end justify-between px-2 pb-0.5">
+          <span className="text-[8px] font-black uppercase text-cyan-100 bg-black/65 px-1.5 rounded">TV only (2560×1440)</span>
+          <span className="text-[8px] font-black uppercase text-cyan-100 bg-black/65 px-1.5 rounded">Desktop strip: 2560×423</span>
+        </div>
+        <div style={{ height: '35.3%' }} className="absolute bottom-0 inset-x-0 bg-slate-950/45 border-t border-dashed border-cyan-300" />
+        {/* Left & right desktop-only wings inside 2560x423 strip */}
+        <div style={{ top: '35.3%', bottom: '35.3%', left: 0, width: '19.8%' }} className="absolute bg-amber-400/20 border-r-2 border-dashed border-amber-300" />
+        <div style={{ top: '35.3%', bottom: '35.3%', right: 0, width: '19.8%' }} className="absolute bg-amber-400/20 border-l-2 border-dashed border-amber-300" />
+        {/* Center all-device safe area 1546x423 */}
+        <div
+          style={{ top: '35.3%', bottom: '35.3%', left: '19.8%', right: '19.8%' }}
+          className="absolute border-2 border-emerald-400 flex items-start justify-center pt-0.5"
+        >
+          <span className="text-[8px] font-black uppercase tracking-wider text-emerald-100 bg-black/75 px-1.5 py-0.5 rounded">
+            All-device safe area (1546×423)
+          </span>
+        </div>
+      </div>
+    );
+  }
+
+  // Special overlay for X Profile Header (1500x500) with bottom-left avatar + mobile crop guides
+  if (spec?.id === 'x_header_banner') {
+    return (
+      <div data-testid="overlay-safe-zone" className="pointer-events-none absolute inset-0 z-30">
+        <div style={{ height: '14%' }} className="absolute top-0 inset-x-0 bg-amber-400/20 border-b border-dashed border-amber-300 flex items-end justify-center pb-0.5">
+          <span className="text-[8px] font-black uppercase text-amber-100 bg-black/65 px-1.5 rounded">Mobile crop margin (1500×360 safe)</span>
+        </div>
+        <div style={{ height: '14%' }} className="absolute bottom-0 inset-x-0 bg-amber-400/20 border-t border-dashed border-amber-300" />
+        {/* Bottom-left avatar overlap zone */}
+        <div
+          style={{ left: '3%', bottom: 0, width: '18%', height: '48%' }}
+          className="absolute rounded-t-full bg-red-500/35 border-2 border-dashed border-red-300 flex items-center justify-center"
+        >
+          <span className="text-[8px] font-black uppercase text-white bg-black/75 px-1 rounded">Avatar</span>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div data-testid="overlay-safe-zone" className="pointer-events-none absolute inset-0 z-30">
       {z.topPct > 0 && (
@@ -49,7 +95,9 @@ function SafeZoneOverlay({ spec }) {
           style={{ width: `${z.rightPct}%`, top: `${z.topPct}%`, bottom: `${z.bottomPct}%` }}
           className="absolute right-0 bg-amber-400/15 border-l border-dashed border-amber-300/80 flex items-center justify-center"
         >
-          <span className="text-[8px] font-black uppercase text-amber-100 bg-black/60 px-1 rounded -rotate-90 whitespace-nowrap">Rail {z.rightPct}%</span>
+          <span className="text-[8px] font-black uppercase text-amber-100 bg-black/60 px-1 rounded -rotate-90 whitespace-nowrap">
+            {spec?.id === 'meta_fb_page_cover' ? 'Mobile crop' : `Rail ${z.rightPct}%`}
+          </span>
         </div>
       )}
     </div>
@@ -295,7 +343,15 @@ export default function StudioCreativePreview({
   const [slideIdx, setSlideIdx] = useState(0);
   const [captionExpanded, setCaptionExpanded] = useState(false);
   const [measuredDims, setMeasuredDims] = useState(null);
+  const [fullscreen, setFullscreen] = useState(false);
   const touchStartX = useRef(null);
+
+  useEffect(() => {
+    if (!fullscreen) return;
+    const onKey = (e) => { if (e.key === 'Escape') setFullscreen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [fullscreen]);
 
   const hasFinalAssets = useMemo(() => (item?.assets || []).some(a => a.phase === 'final'), [item?.assets]);
   const [selectedPhase, setSelectedPhase] = useState(() => (isClientView ? 'all' : (hasFinalAssets ? 'final' : 'all')));
@@ -524,6 +580,127 @@ export default function StudioCreativePreview({
 
   const renderPlatformMockup = () => {
     const frameWidth = device === 'desktop' ? 'max-w-[560px]' : 'max-w-[340px]';
+
+    // ---- YOUTUBE CHANNEL BANNER (2560x1440) ----
+    if (placement.id === 'yt_channel_banner') {
+      return (
+        <div data-testid="mockup-yt_channel_banner" className="w-full max-w-[640px] rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-sm text-slate-900">
+          <div className="px-3.5 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-[11px]">
+            <span className="font-bold text-slate-800">YouTube Channel Banner · 2560×1440</span>
+            <span className="text-[10px] font-semibold text-slate-500">All-device safe: 1546×423 · Desktop strip: 2560×423</span>
+          </div>
+          {renderMediaViewport('16 / 9')}
+          <div className="px-4 py-3 flex items-center gap-3 bg-white border-t border-slate-100">
+            <AvatarCircle url={avatarMedia.url} name={displayName} size="w-12 h-12" />
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-black text-slate-900 truncate">{displayName}</p>
+              <p className="text-[11px] text-slate-500 truncate">{handle} · 48.2K subscribers · 142 videos</p>
+            </div>
+            <span className="px-3.5 py-1.5 rounded-full bg-slate-900 text-white text-[11px] font-bold shrink-0">Subscribe</span>
+          </div>
+          <div className="px-4 border-t border-slate-100 flex items-center gap-4 text-[11px] font-bold text-slate-500">
+            <span className="py-2 border-b-2 border-slate-900 text-slate-900">Home</span>
+            <span className="py-2">Videos</span>
+            <span className="py-2">Shorts</span>
+            <span className="py-2">Playlists</span>
+          </div>
+        </div>
+      );
+    }
+
+    // ---- META: FACEBOOK PAGE COVER (851x315 desktop / 640x360 mobile) ----
+    if (placement.id === 'meta_fb_page_cover') {
+      const isMobileCover = device === 'mobile';
+      return (
+        <div data-testid="mockup-meta_fb_page_cover" className={`w-full ${isMobileCover ? 'max-w-[360px] rounded-[28px] border-[5px] border-slate-900' : 'max-w-[640px] rounded-2xl border border-slate-200'} bg-white overflow-hidden shadow-sm text-slate-900`}>
+          <div className="px-3.5 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-[11px]">
+            <span className="font-bold text-slate-800">Facebook Page Cover · {isMobileCover ? '640×360 Mobile' : '851×315 Desktop'}</span>
+            <span className="text-[10px] font-semibold text-slate-500">Safe crop: 640×315</span>
+          </div>
+          <div className="relative">
+            {renderMediaViewport(isMobileCover ? '640 / 360' : '851 / 315')}
+          </div>
+          <div className="px-4 pb-3 pt-2 flex items-end justify-between gap-3 bg-white">
+            <div className="flex items-end gap-3 min-w-0">
+              <div className="-mt-9 relative z-30 rounded-full ring-4 ring-white">
+                <AvatarCircle url={avatarMedia.url} name={displayName} size="w-16 h-16" />
+              </div>
+              <div className="min-w-0 pb-0.5">
+                <p className="text-sm font-black text-slate-900 truncate">{displayName}</p>
+                <p className="text-[11px] text-slate-500 truncate">18K followers · Brand Page</p>
+              </div>
+            </div>
+            <span className="px-3 py-1.5 rounded-lg bg-[#1877f2] text-white text-[11px] font-bold shrink-0">Follow</span>
+          </div>
+        </div>
+      );
+    }
+
+    // ---- META: FACEBOOK EVENT COVER (1920x1005) ----
+    if (placement.id === 'meta_fb_event_cover') {
+      return (
+        <div data-testid="mockup-meta_fb_event_cover" className={`w-full ${device === 'mobile' ? 'max-w-[360px]' : 'max-w-[600px]'} rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-sm text-slate-900`}>
+          <div className="px-3.5 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-[11px]">
+            <span className="font-bold text-slate-800">Facebook Event Cover · 1920×1005 (1.91:1)</span>
+          </div>
+          {renderMediaViewport('1920 / 1005')}
+          <div className="p-3.5 flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-[10px] font-black uppercase tracking-wider text-red-600">UPCOMING EVENT</p>
+              <p className="text-sm font-black text-slate-900 truncate mt-0.5">{item?.title || displayName}</p>
+              <p className="text-[11px] text-slate-500 truncate">Hosted by {displayName}</p>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span className="px-3 py-1.5 rounded-lg bg-[#e7f3ff] text-[#1877f2] text-[11px] font-bold">Interested</span>
+              <span className="px-3 py-1.5 rounded-lg bg-[#1877f2] text-white text-[11px] font-bold">Going</span>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // ---- META: FACEBOOK GROUP COVER (1640x856) ----
+    if (placement.id === 'meta_fb_group_cover') {
+      return (
+        <div data-testid="mockup-meta_fb_group_cover" className={`w-full ${device === 'mobile' ? 'max-w-[360px]' : 'max-w-[600px]'} rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-sm text-slate-900`}>
+          <div className="px-3.5 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-[11px]">
+            <span className="font-bold text-slate-800">Facebook Group Cover · 1640×856</span>
+            <span className="text-[10px] font-semibold text-slate-500">Center vertical safe: 1640×662</span>
+          </div>
+          {renderMediaViewport('1640 / 856')}
+          <div className="px-4 py-3 flex items-center justify-between gap-3 bg-white border-t border-slate-100">
+            <div className="min-w-0">
+              <p className="text-sm font-black text-slate-900 truncate">{displayName} Community</p>
+              <p className="text-[11px] text-slate-500">Public group · 12.6K members</p>
+            </div>
+            <span className="px-3 py-1.5 rounded-lg bg-[#1877f2] text-white text-[11px] font-bold shrink-0">Join group</span>
+          </div>
+        </div>
+      );
+    }
+
+    // ---- X PROFILE HEADER BANNER (1500x500) ----
+    if (placement.id === 'x_header_banner') {
+      return (
+        <div data-testid="mockup-x_header_banner" className={`w-full ${device === 'mobile' ? 'max-w-[360px] rounded-[28px] border-[5px] border-slate-900' : 'max-w-[620px] rounded-2xl border border-slate-200'} bg-white overflow-hidden shadow-sm text-slate-900`}>
+          <div className="px-3.5 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-[11px]">
+            <span className="font-bold text-slate-800">X Profile Header · 1500×500 (3:1)</span>
+            <span className="text-[10px] font-semibold text-slate-500">Safe zone: 1500×360 + bottom-left avatar</span>
+          </div>
+          {renderMediaViewport('3 / 1')}
+          <div className="px-4 pb-3.5 pt-2 bg-white">
+            <div className="flex items-end justify-between gap-2">
+              <div className="-mt-11 relative z-30 rounded-full ring-4 ring-white">
+                <AvatarCircle url={avatarMedia.url} name={displayName} size="w-16 h-16" />
+              </div>
+              <span className="px-4 py-1.5 rounded-full bg-slate-900 text-white text-xs font-bold">Follow</span>
+            </div>
+            <p className="text-sm font-black text-slate-900 mt-1.5 truncate">{displayName}</p>
+            <p className="text-xs text-slate-500 truncate">{handle}</p>
+          </div>
+        </div>
+      );
+    }
 
     // ---- INSTAGRAM PROFILE GRID 3:4 ----
     if (placement.channel === 'instagram' && igGridMode) {
@@ -1156,8 +1333,18 @@ export default function StudioCreativePreview({
           </span>
         </div>
 
-        {/* In-Platform Preview vs Asset Viewer toggle */}
-        <div role="tablist" aria-label="Preview view mode" className="flex rounded-xl bg-white border border-slate-200 p-0.5 text-[11px] font-bold">
+        {/* In-Platform Preview vs Asset Viewer toggle + Full-screen */}
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <button
+            type="button"
+            data-testid="button-preview-fullscreen"
+            onClick={() => setFullscreen(true)}
+            className="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px] font-bold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1"
+            title="Open full-screen preview (Esc to close)"
+          >
+            <Maximize2 size={11} /> Full-screen
+          </button>
+          <div role="tablist" aria-label="Preview view mode" className="flex rounded-xl bg-white border border-slate-200 p-0.5 text-[11px] font-bold">
           <button
             type="button"
             role="tab"
@@ -1190,6 +1377,7 @@ export default function StudioCreativePreview({
               <Columns2 size={11} /> Compare
             </button>
           )}
+        </div>
         </div>
       </div>
 
@@ -1425,6 +1613,55 @@ export default function StudioCreativePreview({
             <Eye size={10} /> {placement.note}
           </p>
         </>
+      )}
+
+      {/* Full-screen Preview Modal (Escape & Close controls) */}
+      {fullscreen && (
+        <div
+          data-testid="modal-preview-fullscreen"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Full-screen preview: ${item?.title || placement.label}`}
+          className="fixed inset-0 z-[150] bg-slate-950/95 flex flex-col p-4 overflow-y-auto"
+          onMouseDown={(e) => { if (e.target === e.currentTarget) setFullscreen(false); }}
+        >
+          <div className="w-full max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-2 text-white mb-4">
+            <div className="min-w-0">
+              <p className="text-sm font-bold truncate">{item?.title || 'Creative preview'} · {placement.label}</p>
+              <p className="text-[11px] text-slate-300">{placement.w}×{placement.h} ({placement.ratio}) · {device === 'desktop' ? 'Desktop' : 'Mobile'}</p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {placement.safeZone && !igGridMode && (
+                <button
+                  type="button"
+                  onClick={() => setShowSafeZone(v => !v)}
+                  className={`px-3 py-1.5 rounded-full text-xs font-bold border ${showSafeZone ? 'bg-amber-400 text-slate-950 border-amber-300' : 'bg-white/10 text-white border-white/20'}`}
+                >
+                  Safe zone {showSafeZone ? 'ON' : 'OFF'}
+                </button>
+              )}
+              <span className="text-[11px] text-slate-400 hidden sm:inline">Press Esc to close</span>
+              <button
+                type="button"
+                data-testid="button-close-preview-fullscreen"
+                onClick={() => setFullscreen(false)}
+                aria-label="Close full-screen preview"
+                className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-bold"
+              >
+                <X size={15} /> Close
+              </button>
+            </div>
+          </div>
+          <div className="flex-1 flex items-center justify-center w-full max-w-6xl mx-auto py-2">
+            {viewMode === 'assets' ? (
+              <div className="w-full max-w-5xl bg-white rounded-2xl p-4 text-slate-900">
+                <StudioAssetViewer item={item} api={api} isClientView={isClientView} />
+              </div>
+            ) : (
+              renderPlatformMockup()
+            )}
+          </div>
+        </div>
       )}
     </section>
   );

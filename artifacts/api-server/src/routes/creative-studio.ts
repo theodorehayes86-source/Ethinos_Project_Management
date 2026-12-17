@@ -733,12 +733,20 @@ router.get("/clients/:clientId/deliverables/:id/assets/:assetId/content", route(
   let target: RecordData | null = null;
   if (c.external) {
     if (!item.shared || item.archived) fail(404, "Asset not found.");
-    // External clients may ONLY access uploaded assets included in a submitted approval snapshot.
+    // External clients may access uploaded assets in a submitted approval snapshot,
+    // or mapped calendar reference assets on a shared BAU calendar item before a reference snapshot exists.
     for (const approval of Object.values(item.approvals ?? {})) {
       const found = values((approval as RecordData)?.snapshot?.assets).find(a => a.id === assetId);
       if (found && found.objectPath) {
         target = found;
         break;
+      }
+    }
+    const hasRefSnapshot = Boolean(item.approvals?.reference?.snapshot?.assets && Object.keys(item.approvals.reference.snapshot.assets).length > 0);
+    if (!target && item.inCalendar === true && !hasRefSnapshot) {
+      const calRef = item.assets?.[assetId];
+      if (calRef && calRef.phase === "reference" && calRef.objectPath) {
+        target = calRef;
       }
     }
   } else {
@@ -1967,9 +1975,6 @@ router.post("/clients/:clientId/workflows/:workflowId/actions", route(async (req
     }
 
     if (b.action === "submit_deck") {
-      if (wfType === "bau" && w.approvals.calendar?.status !== "approved") {
-        fail(409, "BAU workflows require content calendar approval before submitting the deck.", "WORKFLOW_STAGE_GATE");
-      }
       const decksList = values(w.decks);
       if (!decksList.length) {
         fail(400, "Upload or link a deck before submitting for approval.");
@@ -2090,6 +2095,32 @@ router.post("/clients/:clientId/workflows/:workflowId/actions", route(async (req
             targetType: "deliverable", targetId: next.id, targetLabel: String(next.title || "Deliverable"),
             details: { workflowId, targetBauWorkflowId },
           }));
+          return next;
+        }, undefined, false);
+      } finally {
+        ref.off("value", retain);
+      }
+    }));
+  }
+
+  // Share workflow calendar deliverables with the client on share_calendar / submit_calendar
+  if ((b.action === "share_calendar" || b.action === "submit_calendar") && clientItems.length > 0) {
+    const shareNow = Date.now();
+    const toShare = clientItems.filter(d => !d.archived && d.campaignId === workflowId && (!d.shared || !d.inCalendar));
+    await Promise.all(toShare.map(async d => {
+      const ref = db().ref(`creativeStudio/items/${clientId}/${d.id}`);
+      const retain = () => {};
+      ref.on("value", retain, () => {});
+      try {
+        await ref.once("value");
+        await ref.transaction(raw => {
+          if (!raw || raw.archived) return;
+          const next = structuredClone(raw);
+          next.inCalendar = true;
+          next.shared = true;
+          next.revision = Number(raw.revision ?? 1) + 1;
+          next.updatedAt = shareNow;
+          audit(next, actor.actorId, "calendar_shared", shareNow, { workflowId });
           return next;
         }, undefined, false);
       } finally {
@@ -2347,6 +2378,27 @@ router.post("/clients/:clientId/calendar-import/commit", route(async (req, res) 
 
   for (const row of validRows) {
     const id = randomUUID();
+    const initialAssets: RecordData = {};
+    if (row.parsed!.assetLink) {
+      const aid = randomUUID();
+      initialAssets[aid] = {
+        id: aid,
+        phase: "reference",
+        kind: "creative",
+        source: "link",
+        label: "Calendar asset link",
+        url: row.parsed!.assetLink,
+        revision: 1,
+        uploadedAt: now,
+        uploadedAtIso: nowIso,
+        uploadedBy: actor.actorId,
+        uploadedByName: actor.actorName,
+        uploadedBySide: actor.actorSide,
+        updatedAt: now,
+        updatedBy: actor.actorId,
+        history: {},
+      };
+    }
     const item: RecordData = {
       ...row.parsed!,
       campaignId: workflowId,
@@ -2363,7 +2415,7 @@ router.post("/clients/:clientId/calendar-import/commit", route(async (req, res) 
       shared: false,
       archived: false,
       scheduled: null,
-      assets: {},
+      assets: initialAssets,
       approvals: {},
       tracker: {},
       createdAt: now,

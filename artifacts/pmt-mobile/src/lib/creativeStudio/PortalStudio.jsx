@@ -1,7 +1,7 @@
 // External client creative section: shared items, assigned decisions and client chat only.
 // Server projects external data. Duplicated in pmt-mobile; keep in sync.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, CalendarDays, LayoutList, ExternalLink, CheckCircle2, MessageSquare, Palette, RefreshCw, Minimize2, Maximize2, Eye, EyeOff, AlertCircle, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, CalendarDays, LayoutList, ExternalLink, CheckCircle2, MessageSquare, Palette, RefreshCw, Minimize2, Maximize2, Eye, EyeOff, AlertCircle, X, Layers } from 'lucide-react';
 import { createStudioApi, peekStudioLink, writeStudioLink, isHttps, fmtInstant, tzShort, relativeDay, ASSET_KINDS, fmtStamp, utcToLocal, monthKey, formatBytes, newKey } from './core.js';
 import StudioCalendar from './StudioCalendar.jsx';
 import StudioCreativePreview from './StudioCreativePreview.jsx';
@@ -9,6 +9,12 @@ import StudioReviewPanel from './StudioReviewPanel.jsx';
 import StudioFeedbackList from './StudioFeedbackList.jsx';
 import { CTA_LABELS } from './previewSpecs.js';
 import { isStudioLayout } from './calendar.js';
+import { StampMeta, TrackerTable } from './StudioTracker.jsx';
+import {
+  WorkflowColorDot, WorkflowTypeBadge, PendingApprovalBadge, WorkflowStepper, WorkflowDetailPanel,
+} from './WorkflowComponents.jsx';
+import { resolveWorkflowColor, countWorkflowPendingApprovals, fmtDateTime } from './workflows.js';
+import CampaignsPlaceholderPanel from './CampaignsPlaceholderPanel.jsx';
 
 const LAYOUT_KEY = 'flowpro_portal_studio_layout';
 const viewerTz = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata'; } catch { return 'Asia/Kolkata'; } };
@@ -28,6 +34,10 @@ export function pendingActionPhase(item, uid, readOnly = false) {
 export const studioPreviewApi = (api, clients) => ({
   bootstrap: async () => ({ clients }),
   list: (clientId) => api.previewList(clientId),
+  workflows: (clientId) => (api.workflows ? api.workflows(clientId, { previewClient: true }) : Promise.resolve({ workflows: [] })),
+  workflowTracker: (clientId, workflowId) => (api.workflowTracker ? api.workflowTracker(clientId, workflowId, { previewClient: true }) : Promise.resolve({ tracker: [] })),
+  deliverableTracker: (clientId, id) => (api.deliverableTracker ? api.deliverableTracker(clientId, id) : Promise.resolve({ tracker: [] })),
+  downloadWorkflowFile: (clientId, workflowId, section, fileId, fallbackName, opts) => api.downloadWorkflowFile(clientId, workflowId, section, fileId, fallbackName, opts),
   messages: (clientId, id, thread) => api.messages(clientId, id, thread),
   fetchDeliverableAssetBlob: (clientId, id, assetId, opts) => api.fetchDeliverableAssetBlob(clientId, id, assetId, opts),
 });
@@ -37,12 +47,15 @@ export default function PortalStudio({ auth, apiBase, onRevoked, api: injectedAp
   const realApi = useMemo(() => (injectedApi ? null : createStudioApi({ base: apiBase, getToken: async () => (auth.currentUser ? auth.currentUser.getIdToken() : null) })), [auth, apiBase, injectedApi]);
   const api = injectedApi || realApi;
   const [items, setItems] = useState(null);
+  const [workflows, setWorkflows] = useState([]);
+  const [selectedWorkflowId, setSelectedWorkflowId] = useState(null);
   const [clients, setClients] = useState([]);
   const [feedbackTaxonomy, setFeedbackTaxonomy] = useState(null);
   const [error, setError] = useState('');
   const [openId, setOpenIdRaw] = useState(() => peekStudioLink()?.item || null);
   const [previewMinimised, setPreviewMinimised] = useState(false);
   const [actionFilter, setActionFilter] = useState('all'); // 'all' | 'action'
+  const [portalWorkstream, setPortalWorkstream] = useState('bau'); // 'bau' | 'campaigns'
   const [bulkIds, setBulkIds] = useState(() => new Set());
   const [bulkNote, setBulkNote] = useState('');
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -67,9 +80,20 @@ export default function PortalStudio({ auth, apiBase, onRevoked, api: injectedAp
     try {
       const b = await api.bootstrap();
       const cl = b.clients || [];
-      const lists = await Promise.all(cl.map(c => api.list(c.id).then(d => d.deliverables || [])));
+      const [lists, wfResults] = await Promise.all([
+        Promise.all(cl.map(c => api.list(c.id).then(d => d.deliverables || []))),
+        Promise.allSettled(cl.map(c => (api.workflows ? api.workflows(c.id).then(d => d.workflows || []) : Promise.resolve([])))),
+      ]);
       if (s !== seq.current) return;
-      setClients(cl); setFeedbackTaxonomy(b.feedbackTaxonomy || null); setItems(lists.flat()); setError('');
+      const flatWfs = wfResults
+        .filter(r => r.status === 'fulfilled')
+        .flatMap(r => r.value)
+        .filter(w => !w.archived);
+      setClients(cl);
+      setFeedbackTaxonomy(b.feedbackTaxonomy || null);
+      setItems(lists.flat());
+      setWorkflows(flatWfs);
+      setError('');
     } catch (e) {
       if (s !== seq.current) return;
       setItems(null); setError(e.message);
@@ -85,7 +109,13 @@ export default function PortalStudio({ auth, apiBase, onRevoked, api: injectedAp
   const phaseFor = useCallback((i) => pendingActionPhase(i, uid, readOnly), [uid, readOnly]);
   const mine = useCallback((i) => Boolean(phaseFor(i)), [phaseFor]);
   const open = items?.find(i => i.id === openId);
+  const activeWorkflow = workflows.find(w => w.id === selectedWorkflowId) || null;
   const name = (id) => clients.find(c => c.id === id)?.name || '';
+  const campaignColorFor = (clientId, campaignId) => {
+    const wf = workflows.find(w => w.clientId === clientId && w.id === campaignId);
+    return wf?.color ? resolveWorkflowColor(wf.color) : null;
+  };
+  const upsertWorkflow = (wf) => setWorkflows(prev => (prev.some(w => w.id === wf.id) ? prev.map(w => (w.id === wf.id ? wf : w)) : [...prev, wf]));
 
   if (error) return <ErrorBanner message={error} onRetry={load} />;
   if (!items) return <SkeletonList rows={3} />;
@@ -213,9 +243,155 @@ export default function PortalStudio({ auth, apiBase, onRevoked, api: injectedAp
       )}
 
       {linkMissing && <ErrorBanner message="That item is not shared with you or is no longer available." onRetry={() => setOpenId(null)} />}
-      {items.length === 0 ? (
-        <EmptyState icon={<Palette size={20} />} title="Nothing shared yet" body="Your agency will share creative content here when it is ready for review." />
+
+      {/* Workstream Split: BAU | Campaigns */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5" role="tablist" aria-label="Client portal workstreams">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={portalWorkstream === 'bau'}
+          data-testid="button-portal-workstream-bau"
+          onClick={() => setPortalWorkstream('bau')}
+          className={`text-left rounded-2xl border px-3.5 py-2.5 transition-all flex items-center justify-between gap-2 ${
+            portalWorkstream === 'bau'
+              ? 'border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-200'
+              : 'border-slate-200 bg-white hover:bg-slate-50'
+          }`}
+        >
+          <div>
+            <p className="text-xs font-extrabold text-slate-900">BAU</p>
+            <p className="text-[11px] text-slate-500">Content calendar, deck preview & final approvals</p>
+          </div>
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-700 shrink-0">
+            {items.length} shared
+          </span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={portalWorkstream === 'campaigns'}
+          data-testid="button-portal-workstream-campaigns"
+          onClick={() => setPortalWorkstream('campaigns')}
+          className={`text-left rounded-2xl border px-3.5 py-2.5 transition-all flex items-center justify-between gap-2 ${
+            portalWorkstream === 'campaigns'
+              ? 'border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-200'
+              : 'border-slate-200 bg-white hover:bg-slate-50'
+          }`}
+        >
+          <div>
+            <p className="text-xs font-extrabold text-slate-900">Campaigns</p>
+            <p className="text-[11px] text-slate-500">Separate campaign workstream — coming next</p>
+          </div>
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 shrink-0">
+            Coming Next
+          </span>
+        </button>
+      </div>
+
+      {portalWorkstream === 'campaigns' ? (
+        <CampaignsPlaceholderPanel
+          clientName={clients.length === 1 ? clients[0].name : 'your brand'}
+          onSwitchToBau={() => setPortalWorkstream('bau')}
+        />
       ) : (
+      <>
+      {/* Client -> Campaign / BAU -> Assets Hierarchy Section */}
+      {workflows.length > 0 && (
+        <section data-testid="section-portal-workflow-hierarchy" aria-label="Campaign and BAU tracks" className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 flex-wrap">
+              <Layers size={14} className="text-indigo-600 shrink-0" />
+              <span>{clients.length === 1 ? clients[0].name : `Your brands (${clients.length})`}</span>
+              <span className="text-slate-300">-&gt;</span>
+              <span className={activeWorkflow ? 'text-indigo-700' : 'text-slate-500'}>
+                {activeWorkflow ? `${activeWorkflow.workflowType === 'bau' ? 'BAU' : 'Campaign'}: ${activeWorkflow.name}` : 'BAU & Campaign tracks'}
+              </span>
+              {activeWorkflow && (
+                <>
+                  <span className="text-slate-300">-&gt;</span>
+                  <span className="text-slate-600">Assets</span>
+                </>
+              )}
+            </div>
+            {activeWorkflow && (
+              <button
+                type="button"
+                data-testid="button-portal-back-tracks"
+                onClick={() => setSelectedWorkflowId(null)}
+                className={`${btnGhost} !py-1 !px-2.5 text-[11px]`}
+              >
+                All tracks
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 @xl:grid-cols-2 @4xl:grid-cols-3 gap-2">
+            {workflows.map(wf => {
+              const wfItems = (items || []).filter(i => i.clientId === wf.clientId && i.campaignId === wf.id);
+              const pending = countWorkflowPendingApprovals(wf, wfItems, { uid, external: true, readOnly });
+              const wfColor = resolveWorkflowColor(wf.color);
+              const isSelected = selectedWorkflowId === wf.id;
+              return (
+                <button
+                  key={wf.id}
+                  type="button"
+                  data-testid={`card-portal-workflow-${wf.id}`}
+                  onClick={() => setSelectedWorkflowId(isSelected ? null : wf.id)}
+                  className={`text-left rounded-xl border p-2.5 transition-all space-y-2 ${
+                    isSelected
+                      ? 'border-indigo-600 bg-indigo-50 ring-1 ring-indigo-200'
+                      : pending.total > 0
+                        ? 'border-amber-300 bg-amber-50 hover:border-amber-400'
+                        : 'border-slate-200 bg-white hover:bg-slate-50'
+                  }`}
+                  style={{ borderLeftWidth: '4px', borderLeftColor: wfColor }}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <WorkflowColorDot color={wfColor} />
+                        <WorkflowTypeBadge workflowType={wf.workflowType} />
+                        {clients.length > 1 && <span className="text-[10px] font-semibold text-slate-500 truncate">{name(wf.clientId)}</span>}
+                      </div>
+                      <p className="text-sm font-bold text-slate-900 truncate mt-1">{wf.name}</p>
+                    </div>
+                    <PendingApprovalBadge count={pending.total} label="Action" testid={`badge-portal-track-pending-${wf.id}`} />
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <WorkflowStepper workflow={wf} deliverables={wfItems} compact />
+                    <span className="text-[10px] font-semibold text-slate-500 shrink-0">{wfItems.length} asset{wfItems.length === 1 ? '' : 's'}</span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {activeWorkflow && (
+            <div className="pt-2">
+              <WorkflowDetailPanel
+                api={api}
+                boot={{ clients, approvers: [], configs: {} }}
+                workflow={activeWorkflow}
+                deliverables={(items || []).filter(i => i.clientId === activeWorkflow.clientId && i.campaignId === activeWorkflow.id)}
+                allWorkflows={workflows}
+                editable={false}
+                clientName={name(activeWorkflow.clientId)}
+                isClientView={true}
+                readOnly={readOnly}
+                uid={uid}
+                selectedDeliverableId={openId}
+                onWorkflowUpdated={upsertWorkflow}
+                onReloadDeliverables={load}
+                onOpenDeliverable={setOpenId}
+              />
+            </div>
+          )}
+        </section>
+      )}
+
+      {items.length === 0 && workflows.length === 0 ? (
+        <EmptyState icon={<Palette size={20} />} title="Nothing shared yet" body="Your agency will share creative content here when it is ready for review." />
+      ) : items.length > 0 && (
         <div className={showSplitDetail ? '@4xl:grid @4xl:grid-cols-[minmax(320px,40%)_minmax(0,60%)] gap-4 items-start' : ''}>
           <div className={showSplitDetail ? 'hidden @4xl:block space-y-5' : 'space-y-5'}>
             <section>
@@ -306,7 +482,7 @@ export default function PortalStudio({ auth, apiBase, onRevoked, api: injectedAp
                       <span data-testid="text-portal-month-count" className="text-xs text-slate-400">{items.filter(i => i.plannedAt && monthKey(i.plannedAt, i.timezone) === month).length} this month</span>
                       <button data-testid="button-portal-month-today" onClick={() => setMonth(portalTodayKey().slice(0, 7))} className="text-xs font-semibold text-indigo-600 hover:underline">Today</button>
                     </div>
-                    <StudioCalendar items={items} month={month} todayKey={portalTodayKey()} selectedId={openId} onOpen={setOpenId} clientName={name} />
+                    <StudioCalendar items={items} month={month} todayKey={portalTodayKey()} selectedId={openId} onOpen={setOpenId} clientName={name} campaignColorFor={campaignColorFor} />
                   </>
                 ) : rest.length === 0 ? <p className="text-xs text-slate-400">Everything shared is waiting on your decision above.</p> : <List list={rest} name={name} phaseFor={phaseFor} selectedId={openId} onOpen={setOpenId} compact={showSplitDetail} />}
               </section>
@@ -331,6 +507,8 @@ export default function PortalStudio({ auth, apiBase, onRevoked, api: injectedAp
             </div>
           )}
         </div>
+      )}
+      </>
       )}
     </div>
   );
@@ -387,9 +565,28 @@ function List({ list, name, phaseFor, selectedId, onOpen, accent, compact = fals
             <p className="text-sm font-bold truncate mt-0.5">{i.title}</p>
             <div className="flex items-center justify-between mt-2 gap-2 flex-wrap">
               <StageStepper item={i} compact onSelectStage={() => onOpen(i.id)} />
-              <span className="text-[11px] font-semibold text-indigo-600 inline-flex items-center gap-1">
-                <Eye size={11} /> {isSelected ? 'Previewing' : 'Preview'}
-              </span>
+              <div className="flex items-center gap-2">
+                {(() => {
+                  const extLink = (i.assetLink && isHttps(i.assetLink))
+                    ? i.assetLink
+                    : (i.assets || []).find(a => a.source === 'link' && a.url && isHttps(a.url))?.url;
+                  if (!extLink) return null;
+                  return (
+                    <a
+                      href={extLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={e => e.stopPropagation()}
+                      className="text-[11px] font-semibold text-slate-600 hover:text-indigo-700 inline-flex items-center gap-1"
+                    >
+                      <ExternalLink size={11} /> Link
+                    </a>
+                  );
+                })()}
+                <span className="text-[11px] font-semibold text-indigo-600 inline-flex items-center gap-1">
+                  <Eye size={11} /> {isSelected ? 'Previewing' : 'Preview'}
+                </span>
+              </div>
             </div>
           </div>
         );
@@ -412,7 +609,18 @@ function PortalDetail({ item, api, uid, readOnly, clientName, taxonomy = null, o
   const [draftPins, setDraftPins] = useState([]);
   const [seekRequest, setSeekRequest] = useState(null);
   const [activeSlideInfo, setActiveSlideInfo] = useState({ assetId: null, slideNumber: null, totalSlides: 1, isVideo: false });
+  const [trackerEvents, setTrackerEvents] = useState(null);
+  const [showTracker, setShowTracker] = useState(false);
   const decisionRef = useRef(null);
+
+  useEffect(() => {
+    if (!showTracker || !api?.deliverableTracker) return;
+    let alive = true;
+    api.deliverableTracker(item.clientId, item.id)
+      .then(d => { if (alive) setTrackerEvents(d?.tracker || []); })
+      .catch(() => { if (alive) setTrackerEvents([]); });
+    return () => { alive = false; };
+  }, [showTracker, api, item.clientId, item.id, item.revision]);
   const handleJumpToAnnotation = useCallback((target) => {
     setPreviewCollapsed(false);
     setSeekRequest({ ...target, seq: Date.now() });
@@ -590,26 +798,37 @@ function PortalDetail({ item, api, uid, readOnly, clientName, taxonomy = null, o
             {previewItem.assets.map((a, idx) => {
               const isActive = selectedAssetId && a.id === selectedAssetId;
               return (
-                <li key={a.id || idx} className={`flex items-center gap-2 rounded-xl border px-3 py-2 transition-colors ${isActive ? 'border-indigo-500 bg-indigo-50' : 'border-slate-200 bg-white'}`}>
-                  <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">{ASSET_KINDS.find(k => k.id === a.kind)?.label || a.kind}</span>
-                  {typeof a.slideOrder === 'number' && <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700">#{a.slideOrder}</span>}
-                  <button
-                    type="button"
-                    data-testid={`button-portal-select-asset-${a.id || idx}`}
-                    onClick={() => handleSelectAsset(a.id)}
-                    className="text-sm font-semibold flex-1 truncate text-left hover:text-indigo-700"
-                  >
-                    {a.label}
-                  </button>
-                  {a.source === 'upload' && a.sizeBytes && <span className="text-[10px] text-slate-400">{formatBytes(a.sizeBytes)}</span>}
-                  <button
-                    type="button"
-                    onClick={() => handleSelectAsset(a.id)}
-                    className={`text-[11px] font-bold inline-flex items-center gap-1 px-2 py-0.5 rounded-lg ${isActive ? 'bg-indigo-600 text-white' : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100'}`}
-                  >
-                    <Eye size={11} /> {isActive ? 'Viewing' : 'Preview'}
-                  </button>
-                  {isHttps(a.url) && <a data-testid={`link-portal-asset-${a.id || idx}`} href={a.url} target="_blank" rel="noopener noreferrer" className="text-xs font-bold inline-flex items-center gap-1 underline">Open <ExternalLink size={11} /></a>}
+                <li key={a.id || idx} className={`rounded-xl border px-3 py-2 transition-colors space-y-1 ${isActive ? 'border-indigo-500 bg-indigo-50' : 'border-slate-200 bg-white'}`}>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">{ASSET_KINDS.find(k => k.id === a.kind)?.label || a.kind}</span>
+                    {typeof a.slideOrder === 'number' && <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700">#{a.slideOrder}</span>}
+                    <button
+                      type="button"
+                      data-testid={`button-portal-select-asset-${a.id || idx}`}
+                      onClick={() => handleSelectAsset(a.id)}
+                      className="text-sm font-semibold flex-1 truncate text-left hover:text-indigo-700"
+                    >
+                      {a.label}
+                    </button>
+                    {a.source === 'upload' && a.sizeBytes && <span className="text-[10px] text-slate-400">{formatBytes(a.sizeBytes)}</span>}
+                    <button
+                      type="button"
+                      onClick={() => handleSelectAsset(a.id)}
+                      className={`text-[11px] font-bold inline-flex items-center gap-1 px-2 py-0.5 rounded-lg ${isActive ? 'bg-indigo-600 text-white' : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100'}`}
+                    >
+                      <Eye size={11} /> {isActive ? 'Viewing' : 'Preview'}
+                    </button>
+                    {isHttps(a.url) && <a data-testid={`link-portal-asset-${a.id || idx}`} href={a.url} target="_blank" rel="noopener noreferrer" className="text-xs font-bold inline-flex items-center gap-1 underline">Open <ExternalLink size={11} /></a>}
+                  </div>
+                  {(a.uploadedAt || a.updatedAt || a.uploadedByName) && (
+                    <StampMeta
+                      prefix={a.source === 'upload' ? 'Uploaded' : 'Added'}
+                      at={a.uploadedAt || a.updatedAt}
+                      actorName={a.uploadedByName}
+                      actorSide={a.uploadedBySide || 'agency'}
+                      tz={item.timezone}
+                    />
+                  )}
                 </li>
               );
             })}
@@ -620,9 +839,16 @@ function PortalDetail({ item, api, uid, readOnly, clientName, taxonomy = null, o
 
         <div ref={decisionRef}>
         {phase && readOnly ? (
-          <div data-testid="panel-portal-decision-preview" className="rounded-2xl bg-slate-50 border border-slate-200 p-4 space-y-1">
+          <div data-testid="panel-portal-decision-preview" className="rounded-2xl bg-amber-50 border border-amber-300 p-4 space-y-1.5">
             <p className="cs-display text-xl">{phase === 'reference' ? 'Reference approval' : 'Final post approval'}</p>
-            <p className="text-xs text-slate-500">Requested {fmtStamp(item.approvals[phase].requestedAt)}. Awaiting the assigned client approver; structured review and approval controls are shown only to them.</p>
+            <StampMeta
+              prefix="Requested"
+              at={item.approvals[phase].requestedAt}
+              actorName={item.approvals[phase].requestedByName}
+              actorSide={item.approvals[phase].requestedBySide || 'agency'}
+              tz={item.timezone}
+            />
+            <p className="text-xs text-slate-600">Awaiting the assigned client approver; structured review and approval controls are shown only to them.</p>
           </div>
         ) : phase ? (
           <StudioReviewPanel
@@ -650,6 +876,31 @@ function PortalDetail({ item, api, uid, readOnly, clientName, taxonomy = null, o
 
         {/* Previous structured feedback & agency resolution notes */}
         <StudioFeedbackList item={item} api={api} canEdit={false} onJumpToAnnotation={handleJumpToAnnotation} />
+
+        {/* Upload & approval timestamp tracker */}
+        {api?.deliverableTracker && (
+          <div className="pt-1">
+            <button
+              type="button"
+              data-testid="button-portal-toggle-tracker"
+              onClick={() => setShowTracker(v => !v)}
+              className="text-xs font-bold text-indigo-700 hover:underline"
+            >
+              {showTracker ? 'Hide upload & approval tracker' : 'View upload & approval timestamp tracker'}
+            </button>
+            {showTracker && (
+              <div className="mt-2">
+                <TrackerTable
+                  events={trackerEvents}
+                  loading={trackerEvents === null}
+                  title="Upload & approval tracker"
+                  tz={item.timezone}
+                  testid="table-portal-deliverable-tracker"
+                />
+              </div>
+            )}
+          </div>
+        )}
       </div>
       <div>
         <p className="cs-display text-xl mb-2 flex items-center gap-2"><MessageSquare size={16} /> Conversation</p>
