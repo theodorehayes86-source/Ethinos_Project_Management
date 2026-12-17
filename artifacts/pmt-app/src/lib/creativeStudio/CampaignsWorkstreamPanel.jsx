@@ -570,7 +570,7 @@ export default function CampaignsWorkstreamPanel({
           )}
 
           {campaigns.length > 0 && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3" data-testid="list-campaigns">
+            <ul className="divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white overflow-hidden" data-testid="list-campaigns">
               {campaigns.map(cp => {
                 const color = resolveWorkflowColor(cp.color);
                 const range = formatFlightRange(cp.startDate, cp.endDate);
@@ -579,56 +579,53 @@ export default function CampaignsWorkstreamPanel({
                 const cSt = cp.approvals?.calendar?.status || 'draft';
                 const infCount = (cp.influencerPlans || []).length;
                 return (
-                  <button
-                    key={cp.id}
-                    type="button"
-                    data-testid={`button-campaign-${cp.id}`}
-                    onClick={() => {
-                      onSelectCampaign?.(cp.id);
-                      if (cp.startDate) onChangeMonth?.(cp.startDate.slice(0, 7));
-                    }}
-                    className="text-left rounded-2xl border border-slate-200 bg-white hover:border-slate-400 hover:bg-slate-50/70 p-4 transition-all space-y-3"
-                    style={{ borderLeftWidth: '5px', borderLeftColor: color }}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="h-3 w-3 rounded-full shrink-0" style={{ backgroundColor: color }} />
+                  <li key={cp.id} style={{ borderLeftWidth: '4px', borderLeftColor: color }}>
+                    <button
+                      type="button"
+                      data-testid={`button-campaign-${cp.id}`}
+                      onClick={() => {
+                        onSelectCampaign?.(cp.id);
+                        if (cp.startDate) onChangeMonth?.(cp.startDate.slice(0, 7));
+                      }}
+                      className="w-full text-left px-4 py-3 hover:bg-slate-50 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ backgroundColor: color }} />
                           <p className="text-sm font-extrabold text-slate-900 truncate">{cp.name}</p>
+                          <span className="text-xs font-semibold text-slate-500">
+                            {range || 'No campaign dates set'}
+                          </span>
                         </div>
-                        <p className="text-xs font-semibold text-slate-500 mt-1 pl-5">
-                          {range || 'No campaign dates set'}
-                        </p>
+                        <div className="flex items-center gap-1.5 flex-wrap pl-4 text-[11px]">
+                          <span className={`px-2 py-0.5 rounded-full font-bold ${
+                            dSt === 'approved' ? 'bg-emerald-50 text-emerald-700' : dSt === 'pending' ? 'bg-amber-50 text-amber-700' : dSt === 'changes_requested' ? 'bg-red-50 text-red-700' : 'bg-slate-100 text-slate-600'
+                          }`}>
+                            1. Deck: {dSt === 'approved' ? 'Approved' : dSt === 'pending' ? 'In Review' : dSt === 'changes_requested' ? 'Changes' : 'Draft'}
+                          </span>
+                          <span className={`px-2 py-0.5 rounded-full font-bold ${
+                            cSt === 'approved' ? 'bg-emerald-50 text-emerald-700' : cSt === 'changes_requested' ? 'bg-red-50 text-red-700' : cp.mergedIntoCalendar ? 'bg-indigo-50 text-indigo-700' : 'bg-slate-100 text-slate-500'
+                          }`}>
+                            2. Calendar: {cSt === 'approved' ? 'Approved' : cSt === 'changes_requested' ? 'Changes' : cp.mergedIntoCalendar ? 'Merged' : 'Pending'}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-bold">
+                            {cpItems.length} post{cpItems.length === 1 ? '' : 's'}
+                          </span>
+                          {infCount > 0 && (
+                            <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-bold">
+                              {infCount} influencer plan{infCount === 1 ? '' : 's'}
+                            </span>
+                          )}
+                        </div>
                       </div>
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-[11px] font-bold text-slate-700 shrink-0">
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-[11px] font-bold text-slate-700 shrink-0 self-start sm:self-center">
                         Open <ChevronRight size={13} />
                       </span>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 flex-wrap pl-5 text-[11px]">
-                      <span className={`px-2 py-0.5 rounded-full font-bold ${
-                        dSt === 'approved' ? 'bg-emerald-50 text-emerald-700' : dSt === 'pending' ? 'bg-amber-50 text-amber-700' : 'bg-slate-100 text-slate-600'
-                      }`}>
-                        1. Deck: {dSt === 'approved' ? 'Approved' : dSt === 'pending' ? 'In Review' : 'Draft'}
-                      </span>
-                      <span className={`px-2 py-0.5 rounded-full font-bold ${
-                        cSt === 'approved' ? 'bg-emerald-50 text-emerald-700' : cp.mergedIntoCalendar ? 'bg-indigo-50 text-indigo-700' : 'bg-slate-100 text-slate-500'
-                      }`}>
-                        2. Calendar: {cSt === 'approved' ? 'Approved' : cp.mergedIntoCalendar ? 'Merged' : 'Pending'}
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-bold">
-                        {cpItems.length} post{cpItems.length === 1 ? '' : 's'}
-                      </span>
-                      {infCount > 0 && (
-                        <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-bold">
-                          {infCount} influencer plan{infCount === 1 ? '' : 's'}
-                        </span>
-                      )}
-                    </div>
-                  </button>
+                    </button>
+                  </li>
                 );
               })}
-            </div>
+            </ul>
           )}
         </section>
       ) : (

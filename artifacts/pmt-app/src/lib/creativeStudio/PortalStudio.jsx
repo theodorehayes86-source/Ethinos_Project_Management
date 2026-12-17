@@ -316,7 +316,7 @@ export default function PortalStudio({ auth, apiBase, onRevoked, api: injectedAp
                 )}
               </div>
 
-              <div className="grid grid-cols-1 @xl:grid-cols-2 @4xl:grid-cols-3 gap-2">
+              <ul className="divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white overflow-hidden" data-testid="list-portal-campaigns">
                 {workflows.filter(w => w.workflowType !== 'bau').map(wf => {
                   const wfItems = (items || []).filter(i => i.clientId === wf.clientId && i.campaignId === wf.id);
                   const pending = countWorkflowPendingApprovals(wf, wfItems, { uid, external: true, readOnly });
@@ -324,44 +324,45 @@ export default function PortalStudio({ auth, apiBase, onRevoked, api: injectedAp
                   const isSelected = selectedWorkflowId === wf.id;
                   const infCount = (wf.influencerPlans || []).length;
                   return (
-                    <button
-                      key={wf.id}
-                      type="button"
-                      data-testid={`card-portal-campaign-${wf.id}`}
-                      onClick={() => setSelectedWorkflowId(isSelected ? null : wf.id)}
-                      className={`text-left rounded-xl border p-2.5 transition-all space-y-2 ${
-                        isSelected
-                          ? 'border-indigo-600 bg-indigo-50 ring-1 ring-indigo-200'
-                          : pending.total > 0
-                            ? 'border-amber-300 bg-amber-50 hover:border-amber-400'
-                            : 'border-slate-200 bg-white hover:bg-slate-50'
-                      }`}
-                      style={{ borderLeftWidth: '4px', borderLeftColor: wfColor }}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5 flex-wrap">
+                    <li key={wf.id} style={{ borderLeftWidth: '4px', borderLeftColor: wfColor }}>
+                      <button
+                        type="button"
+                        data-testid={`card-portal-campaign-${wf.id}`}
+                        onClick={() => setSelectedWorkflowId(isSelected ? null : wf.id)}
+                        className={`w-full text-left px-3.5 py-3 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
+                          isSelected
+                            ? 'bg-indigo-50'
+                            : pending.total > 0
+                              ? 'bg-amber-50 hover:bg-amber-100/60'
+                              : 'bg-white hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex items-center gap-2 flex-wrap">
                             <WorkflowColorDot color={wfColor} />
                             <WorkflowTypeBadge workflowType="campaign" />
+                            <p className="text-sm font-bold text-slate-900 truncate">{wf.name}</p>
+                            {(wf.startDate || wf.endDate) && (
+                              <span className="text-[11px] font-semibold text-slate-500">{formatFlightRange(wf.startDate, wf.endDate)}</span>
+                            )}
                           </div>
-                          <p className="text-sm font-bold text-slate-900 truncate mt-1">{wf.name}</p>
-                          {(wf.startDate || wf.endDate) && (
-                            <p className="text-[10px] font-semibold text-slate-500 mt-0.5">{formatFlightRange(wf.startDate, wf.endDate)}</p>
-                          )}
+                          <div className="flex items-center gap-2 flex-wrap pl-4 text-[10px] font-semibold text-slate-500">
+                            <WorkflowStepper workflow={wf} deliverables={wfItems} compact />
+                            <span>
+                              {wfItems.length} post{wfItems.length === 1 ? '' : 's'}
+                              {infCount > 0 ? ` · ${infCount} influencer plan${infCount === 1 ? '' : 's'}` : ''}
+                            </span>
+                          </div>
                         </div>
-                        <PendingApprovalBadge count={pending.total} label="Action" />
-                      </div>
-                      <div className="flex items-center justify-between gap-2 text-[10px] font-semibold text-slate-500">
-                        <WorkflowStepper workflow={wf} deliverables={wfItems} compact />
-                        <span className="shrink-0">
-                          {wfItems.length} post{wfItems.length === 1 ? '' : 's'}
-                          {infCount > 0 ? ` · ${infCount} influencer plan${infCount === 1 ? '' : 's'}` : ''}
-                        </span>
-                      </div>
-                    </button>
+                        <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
+                          <PendingApprovalBadge count={pending.total} label="Action" />
+                          <ChevronRight size={14} className="text-slate-400" />
+                        </div>
+                      </button>
+                    </li>
                   );
                 })}
-              </div>
+              </ul>
 
               {activeWorkflow && activeWorkflow.workflowType !== 'bau' && (
                 <div className="pt-2 space-y-3">
