@@ -47,7 +47,7 @@ function useLatestRelease() {
   return data;
 }
 
-const Sidebar = ({ activeTab, setActiveTab, setSelectedClient, isMinimized, setIsMinimized, canSeeControlCenter = false, canSeeEmployeeView = true, canSeeMetrics = true, canSeeReports = true, canSeeApprovals = false, canSeeTeam = false, canSeeChecklist = false, canSeeStudio = false, pendingApprovalsCount = 0 }) => {
+const Sidebar = ({ activeTab, setActiveTab, setSelectedClient, isMinimized, setIsMinimized, isDark = false, canSeeControlCenter = false, canSeeEmployeeView = true, canSeeMetrics = true, canSeeReports = true, canSeeApprovals = false, canSeeTeam = false, canSeeChecklist = false, canSeeStudio = false, pendingApprovalsCount = 0 }) => {
   const [logoError, setLogoError] = useState(false);
   const [showMacInfo, setShowMacInfo] = useState(false);
   const { winUrl, macUrl, linuxUrl, winVersion, macVersion, version, loading } = useLatestRelease();
@@ -114,13 +114,17 @@ const Sidebar = ({ activeTab, setActiveTab, setSelectedClient, isMinimized, setI
             isMinimized
               ? 'w-12 h-12 rounded-2xl'
               : 'w-40 h-10 rounded-xl'
-          } border border-white/80 bg-white/75 backdrop-blur-sm flex items-center justify-center font-black text-slate-900 tracking-tighter shadow-sm overflow-hidden cursor-pointer hover:bg-white hover:border-indigo-200 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 transition-all`}
+          } ${
+            isDark
+              ? 'bg-transparent border-transparent hover:bg-[#262626]'
+              : 'border border-white/80 bg-white/75 backdrop-blur-sm shadow-sm hover:bg-white hover:border-indigo-200 hover:shadow-md'
+          } flex items-center justify-center font-black text-slate-900 tracking-tighter overflow-hidden cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 transition-all`}
         >
           {!logoError ? (
             <img
-              src={isMinimized ? '/ethinos-icon.png' : '/ethinos-logo.png'}
+              src={isDark ? (isMinimized ? '/ethinos-logo-yellow.png' : '/ethinos-logo-yellow.png') : (isMinimized ? '/ethinos-icon.png' : '/ethinos-logo.png')}
               alt="Ethinos"
-              className={`${isMinimized ? 'h-8 w-8' : 'h-8 w-auto'} object-contain`}
+              className={`${isMinimized ? (isDark ? 'h-4 w-auto px-1' : 'h-8 w-8') : (isDark ? 'h-7 w-auto' : 'h-8 w-auto')} object-contain`}
               onError={() => setLogoError(true)}
             />
           ) : (
@@ -142,11 +146,11 @@ const Sidebar = ({ activeTab, setActiveTab, setSelectedClient, isMinimized, setI
               }}
               className={`w-full flex items-center ${isMinimized ? 'justify-center' : 'gap-4'} py-3.5 px-4 rounded-xl font-bold text-[11px] uppercase tracking-widest transition-all duration-200 ${
                 isActive
-                  ? 'border border-indigo-200/70 text-slate-900 bg-white/80 backdrop-blur-sm shadow-sm'
+                  ? 'sunrise-nav-active border border-indigo-200/70 text-slate-900 bg-white/80 backdrop-blur-sm shadow-sm'
                   : 'text-slate-600 border border-transparent hover:text-slate-900 hover:bg-white/65 hover:border-white/80 bg-transparent'
               }`}
             >
-              <div className={`relative ${isActive ? 'text-indigo-600' : 'text-slate-500'}`}>
+              <div className={`relative sunrise-nav-icon ${isActive ? 'text-indigo-600' : 'text-slate-500'}`}>
                 {item.icon}
                 {item.badge && isMinimized && (
                   <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-amber-500 text-white text-[9px] font-black flex items-center justify-center">

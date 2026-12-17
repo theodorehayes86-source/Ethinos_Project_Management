@@ -25,6 +25,7 @@ import Notifications from './PMT/Notifications';
 import ProfileDropdown from './PMT/ProfileDropdown';
 import LoginView from './PMT/LoginView';
 import TestModePanel, { TEST_USERS } from './PMT/TestModePanel';
+import { useAppTheme, ThemeToggleButton } from './utils/theme.jsx';
 
 const DEFAULT_USERS = [
   { id: 1, name: "Theo", email: "theo.hayes@ethinos.com", role: 'Super Admin', assignedProjects: [], department: 'Growth', region: 'North' },
@@ -1016,6 +1017,7 @@ async function generatePkce() {
 }
 
 const App = () => {
+  const { isDark, toggleTheme } = useAppTheme();
   const [activeTab, setActiveTab] = useState(() => (peekStudioLink() ? 'studio' : 'home'));
   const [collapsedClients, setCollapsedClients] = useState(new Set());
   const [currentUserId, setCurrentUserId] = useState(null);
@@ -2151,8 +2153,9 @@ const App = () => {
     <div
       className="flex w-screen h-screen text-black text-sm overflow-hidden font-sans"
       style={{
-        background:
-          'radial-gradient(58% 64% at 8% 10%, rgba(241, 94, 88, 0.14) 0%, rgba(241, 94, 88, 0) 62%), radial-gradient(48% 56% at 52% 92%, rgba(82, 110, 255, 0.13) 0%, rgba(82, 110, 255, 0) 64%), radial-gradient(36% 48% at 96% 12%, rgba(236, 232, 123, 0.15) 0%, rgba(236, 232, 123, 0) 62%), linear-gradient(140deg, #fff7f8 0%, #f7f8ff 58%, #fffde9 100%)'
+        background: isDark
+          ? '#101010'
+          : 'radial-gradient(58% 64% at 8% 10%, rgba(241, 94, 88, 0.14) 0%, rgba(241, 94, 88, 0) 62%), radial-gradient(48% 56% at 52% 92%, rgba(82, 110, 255, 0.13) 0%, rgba(82, 110, 255, 0) 64%), radial-gradient(36% 48% at 96% 12%, rgba(236, 232, 123, 0.15) 0%, rgba(236, 232, 123, 0) 62%), linear-gradient(140deg, #fff7f8 0%, #f7f8ff 58%, #fffde9 100%)'
       }}
     >
       <Sidebar
@@ -2161,6 +2164,7 @@ const App = () => {
         setSelectedClient={setSelectedClient}
         isMinimized={isMinimized}
         setIsMinimized={setSidebarMinimized}
+        isDark={isDark}
         canSeeControlCenter={canSeeControlCenter}
         canSeeEmployeeView={canSeeEmployeeView}
         canSeeMetrics={canSeeMetrics}
@@ -2174,10 +2178,18 @@ const App = () => {
 
       <div className="flex-1 flex flex-col bg-transparent overflow-hidden relative border-l border-white/40">
         <header className="h-16 px-8 flex items-center justify-between border-b border-white/50 font-black bg-white/45 backdrop-blur-sm uppercase sticky top-0 z-20">
-          <h2 className="tracking-tight text-black">
-            {selectedClient ? selectedClient.name : (tabTitles[activeTab] || activeTab)}
-          </h2>
-          <div className="flex items-center gap-4">
+          <div className="flex flex-col justify-center">
+            {isDark && (
+              <span className="sunrise-eyebrow text-[9px] font-extrabold uppercase tracking-[0.2em] text-[#F1DD55] leading-none mb-0.5">
+                Ethinos Flow Pro
+              </span>
+            )}
+            <h2 className="tracking-tight text-black">
+              {selectedClient ? selectedClient.name : (tabTitles[activeTab] || activeTab)}
+            </h2>
+          </div>
+          <div className="flex items-center gap-3">
+            <ThemeToggleButton isDark={isDark} onToggle={toggleTheme} />
             <Notifications
               isNotifOpen={isNotifOpen}
               setIsNotifOpen={setIsNotifOpen}
