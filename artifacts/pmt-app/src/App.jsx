@@ -1017,10 +1017,10 @@ async function generatePkce() {
 }
 
 const App = () => {
-  const { isDark, toggleTheme } = useAppTheme();
   const [activeTab, setActiveTab] = useState(() => (peekStudioLink() ? 'studio' : 'home'));
   const [collapsedClients, setCollapsedClients] = useState(new Set());
   const [currentUserId, setCurrentUserId] = useState(null);
+  const { isDark, toggleTheme } = useAppTheme({ forceLight: !currentUserId });
   const [loginError, setLoginError] = useState('');
   const [firebaseUser, setFirebaseUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);

@@ -26,14 +26,13 @@ function Shell({ children }) {
 }
 
 export function AuthCard({ title, subtitle, children }) {
-  const { isDark } = useAppTheme();
   return (
     <Shell>
       <div className="min-h-[100dvh] flex items-center justify-center p-5">
         <div className="w-full max-w-sm">
           <div className="flex items-center justify-between gap-3 mb-6">
             <img
-              src={isDark ? '/ethinos-logo-yellow.png' : '/ethinos-logo.png'}
+              src="/ethinos-logo.png"
               alt="Ethinos"
               className="h-7 w-auto object-contain"
             />
@@ -168,7 +167,7 @@ export default function ClientPortal({ auth, user, apiBase, onExitToStaff, porta
   const [studioClientIds, setStudioClientIds] = useState(() => new Set());
   const [studioOnlyClientIds, setStudioOnlyClientIds] = useState(() => new Set());
   const studioSeq = useRef(0);
-  const { isDark, toggleTheme } = useAppTheme();
+  const { isDark, toggleTheme } = useAppTheme({ forceLight: !user || !verified });
   const studioApi = React.useMemo(() => injectedStudioApi || createStudioApi({
     base: apiBase,
     getToken: async () => (auth.currentUser ? auth.currentUser.getIdToken() : null),

@@ -24,12 +24,16 @@ export function applyTheme(theme) {
   }
 }
 
-export function useAppTheme() {
+export function useAppTheme({ forceLight = false } = {}) {
   const [theme, setThemeState] = useState(readStoredTheme);
 
   useEffect(() => {
-    applyTheme(theme);
-  }, [theme]);
+    const effective = forceLight ? 'light' : theme;
+    if (typeof document !== 'undefined') {
+      document.documentElement.dataset.theme = effective;
+      document.documentElement.classList.toggle('dark', effective === 'dark');
+    }
+  }, [theme, forceLight]);
 
   useEffect(() => {
     const onStorage = (e) => {
