@@ -467,6 +467,13 @@ export function inviteStatus(u, now = Date.now()) {
 export const portalStudioClients = (bootstrap) =>
   (bootstrap?.clients || []).filter(c => c && bootstrap?.configs?.[c.id]?.enabled === true);
 
+export const portalTaskTrackerDisabledClientIds = (bootstrap) =>
+  new Set(
+    portalStudioClients(bootstrap)
+      .filter(c => bootstrap?.configs?.[c.id]?.portalTaskTrackerEnabled === false)
+      .map(c => String(c.id))
+  );
+
 // ---- Staff bulk "Share with client" (Clients view). Only the selected rows
 // change; repeat series / future occurrences are untouched.
 export const SHARE_SKIP_REASONS = {

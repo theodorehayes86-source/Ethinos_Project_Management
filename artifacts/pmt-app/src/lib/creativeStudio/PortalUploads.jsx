@@ -91,7 +91,7 @@ export default function PortalUploads({ auth, apiBase, onRevoked, api: injectedA
           <div>
             <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
               <FolderUp size={16} className="text-indigo-600" />
-              Client Uploads
+              Upload / Repository
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
               Share brand assets, Word briefing documents, PowerPoint timelines &amp; range boards, or external links directly with your Ethinos team.

@@ -148,11 +148,13 @@ export default function StudioControlPanel({ auth, apiBase }) {
           <ul className="space-y-1 max-h-[480px] overflow-y-auto">
             {manageable.map(c => {
               const on = boot.configs?.[c.id]?.enabled === true;
+              const studioOnly = on && boot.configs?.[c.id]?.portalTaskTrackerEnabled === false;
               return (
                 <li key={c.id}>
                   <button data-testid={`button-studio-client-${c.id}`} onClick={() => setSelected(c.id)} className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-left text-sm transition-colors ${selected === c.id ? 'bg-indigo-50 text-indigo-700' : 'hover:bg-indigo-50'}`}>
                     <span className={`w-2 h-2 rounded-full ${on ? 'bg-emerald-500' : 'bg-slate-300'}`} aria-hidden />
                     <span className="flex-1 truncate font-semibold">{c.name}</span>
+                    {studioOnly && <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700">Studio only</span>}
                     <span className="text-[10px] font-bold uppercase opacity-70">{on ? 'On' : 'Off'}</span>
                   </button>
                 </li>
@@ -255,7 +257,9 @@ function Defaults({ api, initial }) {
 
 function ClientConfig({ api, client, config, campaigns, candidates, people, defaults, onSaved, onCampaignsChanged }) {
   const [v, setV] = useState({
-    enabled: config?.enabled === true, ownerIds: config?.ownerIds || [], editorIds: config?.editorIds || [],
+    enabled: config?.enabled === true,
+    portalTaskTrackerEnabled: config?.portalTaskTrackerEnabled !== false,
+    ownerIds: config?.ownerIds || [], editorIds: config?.editorIds || [],
     timezone: config?.timezone || 'Asia/Kolkata', automation: mergeAutomation(defaults, config?.automation),
   });
   const [busy, setBusy] = useState(false);
@@ -272,7 +276,9 @@ function ClientConfig({ api, client, config, campaigns, candidates, people, defa
     setBusy(true); setError(''); setMsg('');
     try {
       const d = await api.saveConfig(client.id, {
-        enabled: v.enabled, ownerIds: v.ownerIds, editorIds: v.editorIds, timezone: v.timezone,
+        enabled: v.enabled,
+        portalTaskTrackerEnabled: v.enabled ? v.portalTaskTrackerEnabled : true,
+        ownerIds: v.ownerIds, editorIds: v.editorIds, timezone: v.timezone,
         automation: automationPayload(v.automation),
       });
       onSaved(d.config); setDirty(false); setMsg('Settings saved.');
@@ -305,6 +311,34 @@ function ClientConfig({ api, client, config, campaigns, candidates, people, defa
           <span className="text-xs font-bold">{v.enabled ? 'Studio enabled' : 'Studio disabled'}</span>
         </div>
         {!v.enabled && config?.enabled && <p className="text-[11px] text-amber-700">Disabling preserves deliverables, ordinary tasks and portal access, but stops studio access and reminders.</p>}
+        <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 flex items-center justify-between gap-3 flex-wrap">
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-bold text-slate-900">Client portal task tracker</p>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              {!v.enabled
+                ? 'Enable Creative Studio first to turn off the task tracker in the client portal.'
+                : v.portalTaskTrackerEnabled
+                  ? 'Clients see Tasks alongside Creative approvals and Upload / Repository.'
+                  : 'Creative Studio only — the Tasks tab is hidden in the Client Portal for this client.'}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              data-testid="button-toggle-portal-task-tracker"
+              role="switch"
+              aria-checked={v.enabled ? v.portalTaskTrackerEnabled : true}
+              disabled={!v.enabled}
+              onClick={() => edit(p => ({ ...p, portalTaskTrackerEnabled: !p.portalTaskTrackerEnabled }))}
+              className={`relative w-12 h-7 rounded-full transition-colors disabled:opacity-40 ${(v.enabled ? v.portalTaskTrackerEnabled : true) ? 'bg-emerald-500' : 'bg-slate-300'}`}
+            >
+              <span className={`absolute top-1 left-1 w-5 h-5 rounded-full bg-white shadow transition-transform ${(v.enabled ? v.portalTaskTrackerEnabled : true) ? 'translate-x-5' : ''}`} />
+            </button>
+            <span className="text-xs font-bold text-slate-700 min-w-[78px]">
+              {!v.enabled || v.portalTaskTrackerEnabled ? 'Tasks on' : 'Studio only'}
+            </span>
+          </div>
+        </div>
         <Field label="Creative owners" hint="Grants creative editing to existing project members only. Does not grant Control Center access."><Picker k="ownerIds" list={candidates} testid="button-owner" /></Field>
         <Field label="Creative editors" hint="Only existing project members of this client are eligible."><Picker k="editorIds" list={candidates} testid="button-editor" /></Field>
         <Field label="Default posting timezone">

@@ -217,7 +217,8 @@ router.get("/bootstrap", route(async (req, res) => {
   const defaults = c.external ? null : automationSettings(await read("creativeStudio/defaults"));
   const configs = Object.fromEntries(clients.map(client => {
     const config = c.configs[client.id] ?? {};
-    return [client.id, c.external ? { enabled: true, timezone: config.timezone ?? "Asia/Kolkata" } : { ...config, enabled: config.enabled === true, ownerIds: ids(config.ownerIds), editorIds: ids(config.editorIds), timezone: config.timezone ?? "Asia/Kolkata", automation: automationSettings(defaults, config.automation) }];
+    const portalTaskTrackerEnabled = config.portalTaskTrackerEnabled !== false;
+    return [client.id, c.external ? { enabled: true, portalTaskTrackerEnabled, timezone: config.timezone ?? "Asia/Kolkata" } : { ...config, enabled: config.enabled === true, portalTaskTrackerEnabled, ownerIds: ids(config.ownerIds), editorIds: ids(config.editorIds), timezone: config.timezone ?? "Asia/Kolkata", automation: automationSettings(defaults, config.automation) }];
   }));
   const owners = c.external ? [] : c.users.filter(u => u.disabled !== true && u.active !== false && !u.archived).map(u => ({ id: String(u.id), name: u.name ?? "Staff", clientIds: c.clients.filter(cl => authorized.has(cl.id) && permissions(u, cl, c.configs[cl.id] ?? {}).editor).map(cl => cl.id) })).filter(u => u.clientIds.length);
   const staffCandidates = c.external ? [] : c.users.filter(u => u.disabled !== true && u.active !== false && !u.archived).map(u => ({ id: String(u.id), name: u.name ?? "Staff", clientIds: c.clients.filter(cl => manageableClientIds.includes(cl.id) && (ids(u.assignedProjects).includes(cl.name) || permissions(u, cl, c.configs[cl.id] ?? {}).manager)).map(cl => cl.id) })).filter(u => u.clientIds.length);
@@ -266,8 +267,9 @@ router.put("/taxonomy", route(async (req, res) => {
 }));
 router.put("/clients/:clientId/config", route(async (req, res) => {
   const { clientId, client, config: previous } = await scope(req, true);
-  strict(req.body, ["enabled", "ownerIds", "editorIds", "timezone", "automation"]);
+  strict(req.body, ["enabled", "portalTaskTrackerEnabled", "ownerIds", "editorIds", "timezone", "automation"]);
   if (typeof req.body.enabled !== "boolean") fail(400, "Enabled must be a boolean.");
+  if (req.body.portalTaskTrackerEnabled !== undefined && typeof req.body.portalTaskTrackerEnabled !== "boolean") fail(400, "portalTaskTrackerEnabled must be a boolean.");
   for (const key of ["ownerIds", "editorIds"]) {
     if (!Array.isArray(req.body[key]) || req.body[key].length > 100 || req.body[key].some((id: any) => !safeKey(id) || !ctx(req).users.some(u => String(u.id) === id && u.disabled !== true && u.active !== false && !u.archived))) fail(400, "Select active staff only.");
   }
@@ -275,7 +277,8 @@ router.put("/clients/:clientId/config", route(async (req, res) => {
     const u = ctx(req).users.find(u => String(u.id) === id)!;
     return !ids(u.assignedProjects).includes(client.name) && !permissions(u, client, {}).manager;
   })) fail(400, "Creative owners/editors need existing project membership or master-client ownership.");
-  const config = { enabled: req.body.enabled, ownerIds: [...new Set(req.body.ownerIds)], editorIds: [...new Set(req.body.editorIds)], timezone: timezone(req.body.timezone), automation: automation(req.body.automation), enabledAt: req.body.enabled && !previous.enabled ? Date.now() : previous.enabledAt ?? 0, updatedAt: Date.now(), updatedBy: ctx(req).uid };
+  const portalTaskTrackerEnabled = req.body.enabled ? (req.body.portalTaskTrackerEnabled !== false) : true;
+  const config = { enabled: req.body.enabled, portalTaskTrackerEnabled, ownerIds: [...new Set(req.body.ownerIds)], editorIds: [...new Set(req.body.editorIds)], timezone: timezone(req.body.timezone), automation: automation(req.body.automation), enabledAt: req.body.enabled && !previous.enabled ? Date.now() : previous.enabledAt ?? 0, updatedAt: Date.now(), updatedBy: ctx(req).uid };
   await db().ref(`creativeStudio/configs/${clientId}`).set(config);
   res.json({ config: { ...config, automation: automationSettings(await read("creativeStudio/defaults"), config.automation) } });
 }));

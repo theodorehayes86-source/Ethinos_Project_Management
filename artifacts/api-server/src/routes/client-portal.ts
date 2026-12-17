@@ -94,6 +94,11 @@ async function validClients(ids: string[]) {
   const available = new Set((await directory()).map(c => c.id));
   return ids.every(id => available.has(id));
 }
+async function taskTrackerEnabledForClient(clientId: string): Promise<boolean> {
+  const config = (await database().ref(`creativeStudio/configs/${clientId}`).once("value")).val();
+  if (!config || typeof config !== "object") return true;
+  return !(config.enabled === true && config.portalTaskTrackerEnabled === false);
+}
 
 async function rateLimit(key: string, max: number, windowMs: number): Promise<boolean> {
   const now = Date.now();
@@ -119,6 +124,7 @@ router.get("/clients/:clientId/tasks", async (req, res): Promise<void> => {
   const allowed = () => preview ? allowStaffPreview(req, res, clientId) : getMembership(req, res, clientId);
   if (!await allowed()) return;
   if (!await validClients([clientId])) { res.status(403).json({ error: "Client access is not available." }); return; }
+  if (!preview && !await taskTrackerEnabledForClient(clientId)) { res.status(403).json({ error: "Task tracker is disabled for this workspace." }); return; }
   const raw = (await database().ref(`clientLogs/${clientId}`).once("value")).val();
   const tasks = Object.entries(raw ?? {}).flatMap(([key, value]) => {
     if (!value || typeof value !== "object") return [];
@@ -157,6 +163,7 @@ router.post("/clients/:clientId/tasks", async (req, res): Promise<void> => {
   const { clientId } = params.data;
   if (!await getMembership(req, res, clientId)) return;
   if (!await validClients([clientId])) { res.status(403).json({ error: "Client access is not available." }); return; }
+  if (!await taskTrackerEnabledForClient(clientId)) { res.status(403).json({ error: "Task tracker is disabled for this workspace." }); return; }
   if (!await rateLimit(`task_${identity(req).uid}`, 30, 60_000)) {
     res.status(429).json({ error: "Too many tasks submitted. Try again in a minute." }); return;
   }
@@ -204,6 +211,7 @@ router.patch("/clients/:clientId/tasks/:taskId", async (req, res): Promise<void>
   const { clientId, taskId } = params.data;
   if (!await getMembership(req, res, clientId)) return;
   if (!await validClients([clientId])) { res.status(403).json({ error: "Client access is not available." }); return; }
+  if (!await taskTrackerEnabledForClient(clientId)) { res.status(403).json({ error: "Task tracker is disabled for this workspace." }); return; }
   // Use the stable storage key, never a task's mutable id or an entire client collection.
   const ref = database().ref(`clientLogs/${clientId}/${taskId}`);
   const retainValue = () => {};

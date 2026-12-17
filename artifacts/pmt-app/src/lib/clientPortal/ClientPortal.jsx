@@ -11,7 +11,7 @@ import {
 import PortalStudio from '../creativeStudio/PortalStudio.jsx';
 import PortalUploads from '../creativeStudio/PortalUploads.jsx';
 import { peekStudioLink, createStudioApi } from '../creativeStudio/core.js';
-import { createPortalApi, isRevocationError, portalStudioClients } from './core.js';
+import { createPortalApi, isRevocationError, portalStudioClients, portalTaskTrackerDisabledClientIds } from './core.js';
 import ClientTasks from './ClientTasks.jsx';
 
 const POLL_MS = 30000;
@@ -165,6 +165,7 @@ export default function ClientPortal({ auth, user, apiBase, onExitToStaff, porta
   // returns at least one enabled client for this member.
   const [studioAvailable, setStudioAvailable] = useState(null); // null = not yet known
   const [studioClientIds, setStudioClientIds] = useState(() => new Set());
+  const [studioOnlyClientIds, setStudioOnlyClientIds] = useState(() => new Set());
   const studioSeq = useRef(0);
   const studioApi = React.useMemo(() => injectedStudioApi || createStudioApi({
     base: apiBase,
@@ -219,15 +220,17 @@ export default function ClientPortal({ auth, user, apiBase, onExitToStaff, porta
       if (stale()) return;
       const enabled = portalStudioClients(b);
       setStudioClientIds(new Set(enabled.map(c => String(c.id))));
+      setStudioOnlyClientIds(portalTaskTrackerDisabledClientIds(b));
       setStudioAvailable(enabled.length > 0);
     } catch (err) {
       if (stale()) return;
       // Revoked or disabled: hide and unmount creative content. Transient errors keep the current state.
-      if (err?.status !== 0) { setStudioClientIds(new Set()); setStudioAvailable(false); }
+      if (err?.status !== 0) { setStudioClientIds(new Set()); setStudioOnlyClientIds(new Set()); setStudioAvailable(false); }
     }
   }, [auth, studioApi]);
 
   const selectedHasStudio = Boolean(selected && studioClientIds.has(String(selected.id)));
+  const selectedTasksDisabled = Boolean(selectedHasStudio && studioAvailable === true && studioOnlyClientIds.has(String(selected.id)));
 
   useEffect(() => {
     if (studioAvailable === false && section === 'creative') setSection('tasks');
@@ -235,7 +238,10 @@ export default function ClientPortal({ auth, user, apiBase, onExitToStaff, porta
     if (selected && studioAvailable === true && !studioClientIds.has(String(selected.id)) && section !== 'tasks') {
       setSection('tasks');
     }
-  }, [studioAvailable, section, selected, studioClientIds]);
+    if (selectedTasksDisabled && section === 'tasks') {
+      setSection('creative');
+    }
+  }, [studioAvailable, section, selected, studioClientIds, selectedTasksDisabled]);
 
   useEffect(() => {
     setStudioAvailable(null);
@@ -309,7 +315,10 @@ export default function ClientPortal({ auth, user, apiBase, onExitToStaff, porta
 
               {selectedHasStudio && studioAvailable === true && (
                 <div className="flex flex-wrap gap-1 p-1 rounded-full bg-white border border-slate-200 w-fit" role="tablist" aria-label="Portal section">
-                  {[['tasks', 'Tasks'], ['creative', 'Creative approvals'], ['uploads', 'Client uploads']].map(([id, label]) => (
+                  {(selectedTasksDisabled
+                    ? [['creative', 'Creative approvals'], ['uploads', 'Upload / Repository']]
+                    : [['tasks', 'Tasks'], ['creative', 'Creative approvals'], ['uploads', 'Upload / Repository']]
+                  ).map(([id, label]) => (
                     <button key={id} role="tab" aria-selected={section === id} data-testid={`tab-portal-${id}`} onClick={() => setSection(id)}
                       className={`px-4 py-1.5 rounded-full text-xs font-bold transition-colors ${section === id ? 'bg-indigo-50 text-indigo-700' : 'text-slate-500 hover:text-slate-700'}`}>{label}</button>
                   ))}
@@ -317,7 +326,7 @@ export default function ClientPortal({ auth, user, apiBase, onExitToStaff, porta
               )}
             </div>
 
-            {section === 'creative' && selectedHasStudio && studioAvailable === true ? (
+            {(section === 'creative' || selectedTasksDisabled) && section !== 'uploads' && selectedHasStudio && studioAvailable === true ? (
               <PortalStudio key={`${user.uid}-${selected.id}`} auth={auth} apiBase={apiBase} onRevoked={handleStudioRevoked} api={injectedStudioApi} scopedClientId={selected.id} />
             ) : section === 'uploads' && selectedHasStudio && studioAvailable === true ? (
               <PortalUploads key={`uploads-${user.uid}-${selected.id}`} auth={auth} apiBase={apiBase} onRevoked={handleStudioRevoked} api={injectedStudioApi} scopedClientId={selected.id} />
@@ -347,7 +356,7 @@ export default function ClientPortal({ auth, user, apiBase, onExitToStaff, porta
             <h2 className="text-xl font-bold text-slate-900 tracking-tight mb-3">Your workspaces</h2>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {clients.map(c => (
-                <button key={c.id} data-testid={`card-portal-client-${c.id}`} onClick={() => { setSelected(c); setSection('tasks'); }} className="group bg-white border border-slate-100 rounded-xl p-4 shadow-sm text-left hover:border-indigo-200 transition-colors flex items-center gap-3">
+                <button key={c.id} data-testid={`card-portal-client-${c.id}`} onClick={() => { setSelected(c); setSection(studioOnlyClientIds.has(String(c.id)) ? 'creative' : 'tasks'); }} className="group bg-white border border-slate-100 rounded-xl p-4 shadow-sm text-left hover:border-indigo-200 transition-colors flex items-center gap-3">
                   <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 font-black text-sm flex items-center justify-center">{(c.name || '?').slice(0, 2).toUpperCase()}</div>
                   <span className="flex-1 text-sm font-bold text-slate-900 truncate">{c.name}</span>
                   <ArrowRight size={15} className="text-slate-300 group-hover:text-indigo-500 transition-colors" />

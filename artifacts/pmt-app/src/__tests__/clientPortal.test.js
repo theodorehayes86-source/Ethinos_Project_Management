@@ -158,7 +158,7 @@ describe('stats', () => {
   });
 });
 
-import { filterPortalTasks } from '../lib/clientPortal/core.js';
+import { filterPortalTasks, portalTaskTrackerDisabledClientIds } from '../lib/clientPortal/core.js';
 describe('portal filters', () => {
   const tasks = [
     { id: 1, title: 'Brief', description: 'Spring promo', status: 'In Progress', dueDate: '2026-08-01' },
@@ -172,5 +172,20 @@ describe('portal filters', () => {
   it('filters by status bucket and overdue', () => {
     expect(filterPortalTasks(tasks, { status: 'done' }, now).map(t => t.id)).toEqual([2]);
     expect(filterPortalTasks(tasks, { status: 'overdue' }, now).map(t => t.id)).toEqual([1, 3]);
+  });
+});
+
+describe('portalTaskTrackerDisabledClientIds', () => {
+  it('marks only studio-enabled clients with portalTaskTrackerEnabled === false as studio-only', () => {
+    const disabled = portalTaskTrackerDisabledClientIds({
+      clients: [{ id: 'c1' }, { id: 'c2' }, { id: 'c3' }, { id: 'c4' }],
+      configs: {
+        c1: { enabled: true, portalTaskTrackerEnabled: false },
+        c2: { enabled: true, portalTaskTrackerEnabled: true },
+        c3: { enabled: true },
+        c4: { enabled: false, portalTaskTrackerEnabled: false },
+      },
+    });
+    expect([...disabled]).toEqual(['c1']);
   });
 });
