@@ -82,6 +82,30 @@ export function WorkflowColorPicker({ value, onChange, testid = 'picker-workflow
 
 export function WorkflowStepper({ workflow, deliverables = [], compact = false }) {
   const steps = computeWorkflowSteps(workflow, deliverables);
+  const currentStep = steps.find(s => s.status === 'waiting' || s.status === 'changes' || s.status === 'active')
+    || steps[steps.length - 1];
+  const doneCount = steps.filter(s => s.status === 'done').length;
+
+  if (compact) {
+    const tone = currentStep?.status === 'changes'
+      ? 'bg-red-50 text-red-700 border-red-200'
+      : currentStep?.status === 'waiting'
+        ? 'bg-amber-50 text-amber-800 border-amber-200'
+        : doneCount === steps.length
+          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+          : 'bg-slate-100 text-slate-700 border-slate-200';
+    return (
+      <span
+        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[10px] font-bold ${tone}`}
+        role="status"
+        title={currentStep?.label}
+      >
+        <span>{doneCount === steps.length ? 'Completed' : `Stage: ${currentStep?.shortLabel || currentStep?.label || 'In progress'}`}</span>
+        <span className="opacity-70">({doneCount}/{steps.length})</span>
+      </span>
+    );
+  }
+
   const nodeCls = (status) => {
     if (status === 'done') return 'bg-emerald-600 text-white border-emerald-600';
     if (status === 'changes') return 'bg-red-600 text-white border-red-600 ring-2 ring-red-200';

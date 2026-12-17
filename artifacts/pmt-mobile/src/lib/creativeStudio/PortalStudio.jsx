@@ -188,8 +188,8 @@ export default function PortalStudio({ auth, apiBase, onRevoked, api: injectedAp
       {readOnly && <PreviewNotice />}
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
-          <p className="text-[10px] font-black uppercase tracking-[0.2em] text-indigo-600">Creative</p>
-          <h2 className="cs-display text-3xl leading-none mt-1">Shared content</h2>
+          <p className="text-[10px] font-black uppercase tracking-[0.2em] text-indigo-600">Creative Approvals</p>
+          <h2 className="cs-display text-2xl leading-none mt-1">Review &amp; Approve</h2>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           {items.length > 0 && (
@@ -246,7 +246,76 @@ export default function PortalStudio({ auth, apiBase, onRevoked, api: injectedAp
 
       {linkMissing && <ErrorBanner message="That item is not shared with you or is no longer available." onRetry={() => setOpenId(null)} />}
 
-      {/* Workstream Split: BAU | Campaigns */}
+      {/* 1. Waiting on Your Decision — Always First & Clear */}
+      {waiting.length > 0 && (
+        <section data-testid="section-portal-waiting" className="rounded-2xl border border-amber-200 bg-amber-50 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <h3 className="text-base font-extrabold text-slate-900">
+                {readOnly ? 'Waiting on a client decision' : 'Waiting on your decision'} ({waiting.length})
+              </h3>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 border border-amber-200 text-[10px] font-bold uppercase tracking-wide text-amber-800">
+                <AlertCircle size={10} /> Action needed
+              </span>
+            </div>
+            {!readOnly && waiting.length > 1 && (
+              <div className="flex items-center gap-2 text-xs">
+                <button
+                  type="button"
+                  data-testid="button-portal-select-all-pending"
+                  onClick={() => setBulkIds(selectedPending.length === waiting.length ? new Set() : new Set(waiting.map(w => w.id)))}
+                  className="font-bold text-indigo-700 hover:underline"
+                >
+                  {selectedPending.length === waiting.length ? 'Clear selection' : `Select all (${waiting.length})`}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {bulkStatus && (
+            <p data-testid="status-portal-bulk-approve" className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700">
+              {bulkStatus}
+            </p>
+          )}
+
+          {!readOnly && selectedPending.length > 0 && (
+            <div data-testid="bar-portal-bulk-approve" className="rounded-xl border border-emerald-200 bg-white p-3 flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold text-emerald-900">{selectedPending.length} selected for approval</span>
+              <input
+                type="text"
+                data-testid="input-portal-bulk-note"
+                value={bulkNote}
+                onChange={e => setBulkNote(e.target.value)}
+                placeholder="Optional note for all selected..."
+                className="flex-1 min-w-[160px] rounded-lg border border-emerald-200 bg-white px-2.5 py-1 text-xs text-slate-800 outline-none focus:border-emerald-500"
+              />
+              <button
+                type="button"
+                data-testid="button-portal-bulk-approve"
+                disabled={bulkBusy}
+                onClick={handleBulkApprove}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 disabled:opacity-50"
+              >
+                <CheckCircle2 size={13} /> {bulkBusy ? 'Approving...' : `Approve ${selectedPending.length}`}
+              </button>
+            </div>
+          )}
+
+          <List
+            list={waiting}
+            name={name}
+            phaseFor={phaseFor}
+            selectedId={openId}
+            onOpen={setOpenId}
+            accent
+            compact={true}
+            bulkIds={!readOnly && waiting.length > 1 ? bulkIds : null}
+            onToggleBulk={!readOnly && waiting.length > 1 ? toggleBulkId : null}
+          />
+        </section>
+      )}
+
+      {/* 2. Workstream Split: BAU | Campaigns */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5" role="tablist" aria-label="Client portal workstreams">
         <button
           type="button"
@@ -400,81 +469,70 @@ export default function PortalStudio({ auth, apiBase, onRevoked, api: injectedAp
         </div>
       ) : (
       <>
-      {/* Client -> Campaign / BAU -> Assets Hierarchy Section */}
-      {workflows.length > 0 && (
-        <section data-testid="section-portal-workflow-hierarchy" aria-label="Campaign and BAU tracks" className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-3">
+      {/* BAU Flights List (BAU tracks only — Campaigns stay in the Campaigns tab) */}
+      {workflows.filter(w => w.workflowType === 'bau').length > 0 && (
+        <section data-testid="section-portal-workflow-hierarchy" aria-label="BAU flights" className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 flex-wrap">
               <Layers size={14} className="text-indigo-600 shrink-0" />
-              <span>{clients.length === 1 ? clients[0].name : `Your brands (${clients.length})`}</span>
-              <span className="text-slate-300">-&gt;</span>
-              <span className={activeWorkflow ? 'text-indigo-700' : 'text-slate-500'}>
-                {activeWorkflow ? `${activeWorkflow.workflowType === 'bau' ? 'BAU' : 'Campaign'}: ${activeWorkflow.name}` : 'BAU & Campaign tracks'}
-              </span>
-              {activeWorkflow && (
-                <>
-                  <span className="text-slate-300">-&gt;</span>
-                  <span className="text-slate-600">Assets</span>
-                </>
-              )}
+              <span>BAU Flights ({workflows.filter(w => w.workflowType === 'bau').length})</span>
             </div>
-            {activeWorkflow && (
+            {activeWorkflow && activeWorkflow.workflowType === 'bau' && (
               <button
                 type="button"
                 data-testid="button-portal-back-tracks"
                 onClick={() => setSelectedWorkflowId(null)}
                 className={`${btnGhost} !py-1 !px-2.5 text-[11px]`}
               >
-                All tracks
+                All BAU flights
               </button>
             )}
           </div>
 
-          <div className="grid grid-cols-1 @xl:grid-cols-2 @4xl:grid-cols-3 gap-2">
-            {workflows.map(wf => {
+          <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white overflow-hidden">
+            {workflows.filter(w => w.workflowType === 'bau').map(wf => {
               const wfItems = (items || []).filter(i => i.clientId === wf.clientId && i.campaignId === wf.id);
               const pending = countWorkflowPendingApprovals(wf, wfItems, { uid, external: true, readOnly });
               const wfColor = resolveWorkflowColor(wf.color);
               const isSelected = selectedWorkflowId === wf.id;
               return (
-                <button
-                  key={wf.id}
-                  type="button"
-                  data-testid={`card-portal-workflow-${wf.id}`}
-                  onClick={() => setSelectedWorkflowId(isSelected ? null : wf.id)}
-                  className={`text-left rounded-xl border p-2.5 transition-all space-y-2 ${
-                    isSelected
-                      ? 'border-indigo-600 bg-indigo-50 ring-1 ring-indigo-200'
-                      : pending.total > 0
-                        ? 'border-amber-300 bg-amber-50 hover:border-amber-400'
-                        : 'border-slate-200 bg-white hover:bg-slate-50'
-                  }`}
-                  style={{ borderLeftWidth: '4px', borderLeftColor: wfColor }}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 flex-wrap">
+                <li key={wf.id} style={{ borderLeftWidth: '4px', borderLeftColor: wfColor }}>
+                  <button
+                    type="button"
+                    data-testid={`card-portal-workflow-${wf.id}`}
+                    onClick={() => setSelectedWorkflowId(isSelected ? null : wf.id)}
+                    className={`w-full text-left px-3.5 py-2.5 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                      isSelected
+                        ? 'bg-indigo-50'
+                        : pending.total > 0
+                          ? 'bg-amber-50 hover:bg-amber-100'
+                          : 'bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <WorkflowColorDot color={wfColor} />
-                        <WorkflowTypeBadge workflowType={wf.workflowType} />
-                        {clients.length > 1 && <span className="text-[10px] font-semibold text-slate-500 truncate">{name(wf.clientId)}</span>}
+                        <p className="text-sm font-bold text-slate-900 truncate">{wf.name}</p>
+                        {(wf.startDate || wf.endDate) && (
+                          <span className="text-[11px] font-semibold text-slate-500">{formatFlightRange(wf.startDate, wf.endDate)}</span>
+                        )}
                       </div>
-                      <p className="text-sm font-bold text-slate-900 truncate mt-1">{wf.name}</p>
-                      {(wf.startDate || wf.endDate) && (
-                        <p className="text-[10px] font-semibold text-slate-500 mt-0.5">{formatFlightRange(wf.startDate, wf.endDate)}</p>
-                      )}
+                      <div className="flex items-center gap-2 flex-wrap pl-4">
+                        <WorkflowStepper workflow={wf} deliverables={wfItems} compact />
+                        <span className="text-[11px] font-semibold text-slate-500">{wfItems.length} post{wfItems.length === 1 ? '' : 's'}</span>
+                      </div>
                     </div>
-                    <PendingApprovalBadge count={pending.total} label="Action" testid={`badge-portal-track-pending-${wf.id}`} />
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <WorkflowStepper workflow={wf} deliverables={wfItems} compact />
-                    <span className="text-[10px] font-semibold text-slate-500 shrink-0">{wfItems.length} asset{wfItems.length === 1 ? '' : 's'}</span>
-                  </div>
-                </button>
+                    <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
+                      <PendingApprovalBadge count={pending.total} label="Action" testid={`badge-portal-track-pending-${wf.id}`} />
+                      <ChevronRight size={14} className="text-slate-400" />
+                    </div>
+                  </button>
+                </li>
               );
             })}
-          </div>
+          </ul>
 
-          {activeWorkflow && (
+          {activeWorkflow && activeWorkflow.workflowType === 'bau' && (
             <div className="pt-2">
               <WorkflowDetailPanel
                 api={api}
@@ -499,104 +557,38 @@ export default function PortalStudio({ auth, apiBase, onRevoked, api: injectedAp
 
       {items.length === 0 && workflows.length === 0 ? (
         <EmptyState icon={<Palette size={20} />} title="Nothing shared yet" body="Your agency will share creative content here when it is ready for review." />
-      ) : items.length > 0 && (
-        <div className={showSplitDetail ? '@4xl:grid @4xl:grid-cols-[minmax(320px,40%)_minmax(0,60%)] gap-4 items-start' : ''}>
-          <div className={showSplitDetail ? 'hidden @4xl:block space-y-5' : 'space-y-5'}>
-            <section>
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                <div className="flex items-center gap-2">
-                  <h3 className="cs-display text-xl">{readOnly ? 'Waiting on a client decision' : 'Waiting on your decision'} <span className="text-sm text-slate-400">({waiting.length})</span></h3>
-                  {waiting.length > 0 && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 border border-amber-200 text-[10px] font-bold uppercase tracking-wide text-amber-800">
-                      <AlertCircle size={10} /> Action needed
-                    </span>
-                  )}
-                </div>
-                {!readOnly && waiting.length > 1 && (
-                  <div className="flex items-center gap-2 text-xs">
-                    <button
-                      type="button"
-                      data-testid="button-portal-select-all-pending"
-                      onClick={() => setBulkIds(selectedPending.length === waiting.length ? new Set() : new Set(waiting.map(w => w.id)))}
-                      className="text-indigo-600 font-semibold hover:underline"
-                    >
-                      {selectedPending.length === waiting.length ? 'Clear selection' : `Select all (${waiting.length})`}
-                    </button>
-                  </div>
-                )}
-              </div>
-              {bulkStatus && (
-                <p data-testid="status-portal-bulk-approve" className="mb-2 text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
-                  {bulkStatus}
-                </p>
-              )}
-              {!readOnly && selectedPending.length > 0 && (
-                <div data-testid="bar-portal-bulk-approve" className="mb-2.5 rounded-2xl border border-emerald-200 bg-emerald-50 p-3 flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-bold text-emerald-900">{selectedPending.length} selected for approval</span>
-                  <input
-                    type="text"
-                    data-testid="input-portal-bulk-note"
-                    value={bulkNote}
-                    onChange={e => setBulkNote(e.target.value)}
-                    placeholder="Optional note for all selected..."
-                    className="flex-1 min-w-[160px] rounded-lg border border-emerald-200 bg-white px-2.5 py-1 text-xs text-slate-800 outline-none focus:border-emerald-500"
-                  />
-                  <button
-                    type="button"
-                    data-testid="button-portal-bulk-approve"
-                    disabled={bulkBusy}
-                    onClick={handleBulkApprove}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 disabled:opacity-50"
-                  >
-                    <CheckCircle2 size={13} /> {bulkBusy ? 'Approving...' : `Approve ${selectedPending.length}`}
-                  </button>
-                </div>
-              )}
-              {waiting.length === 0 ? (
-                <p className="text-xs text-slate-400">{readOnly ? 'No client approvals pending.' : 'No approvals assigned to you right now.'}</p>
-              ) : (
-                <List
-                  list={waiting}
-                  name={name}
-                  phaseFor={phaseFor}
-                  selectedId={openId}
-                  onOpen={setOpenId}
-                  accent
-                  compact={showSplitDetail}
-                  bulkIds={!readOnly && waiting.length > 1 ? bulkIds : null}
-                  onToggleBulk={!readOnly && waiting.length > 1 ? toggleBulkId : null}
-                />
-              )}
-            </section>
-            {actionFilter === 'all' && (
-              <section aria-label="All shared content">
-                <div className="flex flex-wrap items-center gap-2 mb-3">
-                  <h3 className="cs-display text-xl mr-auto">All shared</h3>
-                  <div className="flex p-0.5 rounded-lg bg-slate-100" role="tablist" aria-label="Shared content layout">
-                    {[['list', 'List', LayoutList], ['calendar', 'Calendar', CalendarDays]].map(([id, label, Icon]) => (
-                      <button key={id} type="button" role="tab" aria-selected={layout === id} data-testid={`button-portal-layout-${id}`} onClick={() => setLayout(id)}
-                        className={`px-2.5 py-1 rounded-md text-xs font-bold flex items-center gap-1 ${layout === id ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>
-                        <Icon size={12} /> {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                {layout === 'calendar' ? (
-                  <>
-                    <div className="flex flex-wrap items-center gap-2 mb-3">
-                      <button data-testid="button-portal-month-prev" onClick={() => setMonth(m => shiftMonth(m, -1))} className="p-1.5 rounded-lg hover:bg-slate-100" aria-label="Previous month"><ChevronLeft size={16} /></button>
-                      <h4 data-testid="text-portal-month" className="text-lg font-bold">{monthTitle(month)}</h4>
-                      <button data-testid="button-portal-month-next" onClick={() => setMonth(m => shiftMonth(m, 1))} className="p-1.5 rounded-lg hover:bg-slate-100" aria-label="Next month"><ChevronRight size={16} /></button>
-                      <span data-testid="text-portal-month-count" className="text-xs text-slate-400">{items.filter(i => i.plannedAt && monthKey(i.plannedAt, i.timezone) === month).length} this month</span>
-                      <button data-testid="button-portal-month-today" onClick={() => setMonth(portalTodayKey().slice(0, 7))} className="text-xs font-semibold text-indigo-600 hover:underline">Today</button>
-                    </div>
-                    <StudioCalendar items={items} month={month} todayKey={portalTodayKey()} selectedId={openId} onOpen={setOpenId} clientName={name} campaignColorFor={campaignColorFor} />
-                  </>
-                ) : rest.length === 0 ? <p className="text-xs text-slate-400">Everything shared is waiting on your decision above.</p> : <List list={rest} name={name} phaseFor={phaseFor} selectedId={openId} onOpen={setOpenId} compact={showSplitDetail} />}
-              </section>
-            )}
+      ) : items.length > 0 && actionFilter === 'all' && (
+        <section aria-label="All shared content" className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-base font-extrabold text-slate-900 mr-auto">
+              All shared posts <span className="text-xs font-semibold text-slate-400">({layout === 'calendar' ? items.length : rest.length})</span>
+            </h3>
+            <div className="flex p-0.5 rounded-lg bg-slate-100" role="tablist" aria-label="Shared content layout">
+              {[['list', 'List', LayoutList], ['calendar', 'Calendar', CalendarDays]].map(([id, label, Icon]) => (
+                <button key={id} type="button" role="tab" aria-selected={layout === id} data-testid={`button-portal-layout-${id}`} onClick={() => setLayout(id)}
+                  className={`px-2.5 py-1 rounded-md text-xs font-bold flex items-center gap-1 ${layout === id ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>
+                  <Icon size={12} /> {label}
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
+          {layout === 'calendar' ? (
+            <>
+              <div className="flex flex-wrap items-center gap-2 mb-3">
+                <button data-testid="button-portal-month-prev" onClick={() => setMonth(m => shiftMonth(m, -1))} className="p-1.5 rounded-lg hover:bg-slate-100" aria-label="Previous month"><ChevronLeft size={16} /></button>
+                <h4 data-testid="text-portal-month" className="text-lg font-bold">{monthTitle(month)}</h4>
+                <button data-testid="button-portal-month-next" onClick={() => setMonth(m => shiftMonth(m, 1))} className="p-1.5 rounded-lg hover:bg-slate-100" aria-label="Next month"><ChevronRight size={16} /></button>
+                <span data-testid="text-portal-month-count" className="text-xs text-slate-400">{items.filter(i => i.plannedAt && monthKey(i.plannedAt, i.timezone) === month).length} this month</span>
+                <button data-testid="button-portal-month-today" onClick={() => setMonth(portalTodayKey().slice(0, 7))} className="text-xs font-semibold text-indigo-600 hover:underline">Today</button>
+              </div>
+              <StudioCalendar items={items} month={month} todayKey={portalTodayKey()} selectedId={openId} onOpen={setOpenId} clientName={name} campaignColorFor={campaignColorFor} />
+            </>
+          ) : rest.length === 0 ? (
+            <p className="text-xs text-slate-500">Everything shared is listed in Waiting on your decision above.</p>
+          ) : (
+            <List list={rest} name={name} phaseFor={phaseFor} selectedId={openId} onOpen={setOpenId} compact={true} />
+          )}
+        </section>
       )}
       </>
       )}
@@ -675,8 +667,18 @@ function List({ list, name, phaseFor, selectedId, onOpen, accent, compact = fals
             </div>
             <p className="text-sm font-bold truncate mt-0.5">{i.title}</p>
             <div className="flex items-center justify-between mt-2 gap-2 flex-wrap">
-              <StageStepper item={i} compact onSelectStage={() => onOpen(i.id)} />
+              <div className="flex items-center gap-2 flex-wrap">
+                <StageBadge stage={i.stage} />
+                {pending && (
+                  <span className="text-[11px] font-semibold text-slate-500">
+                    {i.plannedAt ? `Planned ${relativeDay(i.plannedAt, i.timezone)}` : 'Posting date TBC'}
+                  </span>
+                )}
+              </div>
               <div className="flex items-center gap-2">
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-700">
+                  {pending ? 'Review & decide' : 'Open'} <ChevronRight size={12} />
+                </span>
                 {(() => {
                   const extLink = (i.assetLink && isHttps(i.assetLink))
                     ? i.assetLink
