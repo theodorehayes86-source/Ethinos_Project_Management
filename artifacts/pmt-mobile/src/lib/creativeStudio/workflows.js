@@ -26,6 +26,30 @@ export function resolveWorkflowColor(raw) {
   return WORKFLOW_COLOR_HEXES[0];
 }
 
+export function suggestNextFlightColor(existingFlights = []) {
+  const used = new Set((existingFlights || []).map(f => String(f?.color || '').trim().toUpperCase()));
+  return WORKFLOW_COLOR_HEXES.find(hex => !used.has(hex)) || WORKFLOW_COLOR_HEXES[(existingFlights?.length || 0) % WORKFLOW_COLOR_HEXES.length];
+}
+
+export function formatFlightRange(startDate, endDate) {
+  if (!startDate && !endDate) return '';
+  const fmt = (iso, withYear = false) => {
+    if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return '';
+    const [y, m, d] = iso.split('-').map(Number);
+    return new Intl.DateTimeFormat('en-IN', {
+      day: 'numeric',
+      month: 'short',
+      ...(withYear ? { year: 'numeric' } : {}),
+      timeZone: 'UTC',
+    }).format(new Date(Date.UTC(y, m - 1, d)));
+  };
+  if (startDate && endDate) {
+    const sameYear = startDate.slice(0, 4) === endDate.slice(0, 4);
+    return `${fmt(startDate, !sameYear)} – ${fmt(endDate, true)}`;
+  }
+  return startDate ? `From ${fmt(startDate, true)}` : `Until ${fmt(endDate, true)}`;
+}
+
 export const WORKFLOW_INPUT_CATEGORIES = [
   { id: 'assets', label: 'Assets (Images / Videos / Brand Kit)' },
   { id: 'brief', label: 'Brief (Word / PDF)' },

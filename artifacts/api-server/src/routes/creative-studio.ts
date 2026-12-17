@@ -7,7 +7,7 @@ import {
   ALWAYS_ON_CAMPAIGN_ID, appendTrackerEvent, assertWorkflowReadyForFinalContent, audit, automation, automationSettings,
   BANNER_PLACEMENT_SPECS, computeWorkflowStage, detectCreativeUploadFormat, editable, fail, hasStudioDepartmentAccess, https, ids,
   INFLUENCER_PLAN_KINDS, invalidate, isStoredRepoFile, makeTrackerEvent, MAX_CAROUSEL_SLIDES, MAX_CREATIVE_UPLOAD_BYTES,
-  normalizeCampaignName, parseCampaignDefaults, permissions, project, projectAsset, projectCampaign, projectRepoEntry,
+  normalizeCampaignName, parseCampaignDefaults, parseFlightDate, permissions, project, projectAsset, projectCampaign, projectRepoEntry,
   projectWorkflow, projectWorkflowEntry, resolveWorkflowColor, resolveWorkflowType, sanitizeCreativeFileName, strict, StudioError,
   SUPPORTED_ASSET_KINDS, text, timezone, validateCreativeMagic, values, WORKFLOW_COLOR_PALETTE, WORKFLOW_INPUT_CATEGORIES,
   type ActorInfo, type CreativeFormatSpec, type RecordData, type TrackerEvent,
@@ -1141,10 +1141,15 @@ router.get("/clients/:clientId/campaigns", route(async (req, res) => {
 
 router.post("/clients/:clientId/campaigns", route(async (req, res) => {
   const { clientId } = await staffScope(req, false, true);
-  strict(req.body, ["name", "defaults", "workflowType", "color"]);
+  strict(req.body, ["name", "defaults", "workflowType", "color", "startDate", "endDate"]);
   const name = text(req.body.name, 120, true);
   const defaults = parseCampaignDefaults(req.body.defaults);
   const workflowType = resolveWorkflowType(req.body.workflowType, "campaign");
+  const startDate = parseFlightDate(req.body.startDate, "Start date");
+  const endDate = parseFlightDate(req.body.endDate, "End date");
+  if (startDate && endDate && startDate > endDate) {
+    fail(400, "Flight end date must be on or after the start date.");
+  }
   const normalizedName = normalizeCampaignName(name);
   const existing = values(await read(`creativeStudio/campaigns/${clientId}`));
   const dup = existing.find(c => normalizeCampaignName(String(c.name ?? "")) === normalizedName);
@@ -1161,6 +1166,7 @@ router.post("/clients/:clientId/campaigns", route(async (req, res) => {
   const now = Date.now(), id = randomUUID(), uid = ctx(req).uid;
   const record: RecordData = {
     id, clientId, name, normalizedName, workflowType, color,
+    startDate, endDate,
     stage: computeWorkflowStage({ workflowType }),
     calendarShared: false,
     archived: false, archivedAt: null, defaults,
@@ -1176,15 +1182,20 @@ router.patch("/clients/:clientId/campaigns/:campaignId", route(async (req, res) 
   const { clientId } = await staffScope(req, true, true);
   const campaignId = String(req.params.campaignId);
   if (!safeKey(campaignId)) fail(400, "Invalid campaign.");
-  strict(req.body, ["revision", "name", "archived", "defaults", "workflowType", "color"]);
+  strict(req.body, ["revision", "name", "archived", "defaults", "workflowType", "color", "startDate", "endDate"]);
   if (!Number.isInteger(req.body.revision) || req.body.revision < 1) fail(400, "Current revision required.");
   const nextName = req.body.name !== undefined ? text(req.body.name, 120, true) : undefined;
   if (req.body.archived !== undefined && typeof req.body.archived !== "boolean") fail(400, "archived must be a boolean.");
   const nextDefaults = req.body.defaults !== undefined ? parseCampaignDefaults(req.body.defaults) : undefined;
   const nextWorkflowType = req.body.workflowType !== undefined ? resolveWorkflowType(req.body.workflowType) : undefined;
   const nextColor = req.body.color !== undefined ? resolveWorkflowColor(req.body.color) : undefined;
-  if (nextName === undefined && req.body.archived === undefined && nextDefaults === undefined && nextWorkflowType === undefined && nextColor === undefined) {
-    fail(400, "Provide a name, archived state, workflow type, colour, or defaults to update.");
+  const nextStartDate = req.body.startDate !== undefined ? parseFlightDate(req.body.startDate, "Start date") : undefined;
+  const nextEndDate = req.body.endDate !== undefined ? parseFlightDate(req.body.endDate, "End date") : undefined;
+  if (
+    nextName === undefined && req.body.archived === undefined && nextDefaults === undefined &&
+    nextWorkflowType === undefined && nextColor === undefined && nextStartDate === undefined && nextEndDate === undefined
+  ) {
+    fail(400, "Provide a name, archived state, workflow type, colour, flight dates, or defaults to update.");
   }
 
   if (nextName !== undefined) {
@@ -1224,6 +1235,15 @@ router.patch("/clients/:clientId/campaigns/:campaignId", route(async (req, res) 
       }
       if (nextColor !== undefined) {
         updated.color = nextColor;
+      }
+      if (nextStartDate !== undefined) {
+        updated.startDate = nextStartDate;
+      }
+      if (nextEndDate !== undefined) {
+        updated.endDate = nextEndDate;
+      }
+      if (updated.startDate && updated.endDate && updated.startDate > updated.endDate) {
+        fail(400, "Flight end date must be on or after the start date.");
       }
       updated.stage = computeWorkflowStage(updated);
       return updated;

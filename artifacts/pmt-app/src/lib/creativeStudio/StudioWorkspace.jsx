@@ -85,6 +85,7 @@ export default function StudioWorkspace({ auth, apiBase, currentUser, api: injec
   const [editing, setEditing] = useState(null); // {} for create, item for edit
   const [workflowsByClient, setWorkflowsByClient] = useState({});
   const [selectedWorkflowId, setSelectedWorkflowId] = useState(null);
+  const [selectedBauFlightId, setSelectedBauFlightId] = useState(null);
   const [creatingWorkflowClientId, setCreatingWorkflowClientId] = useState(null);
   const [editingWorkflow, setEditingWorkflow] = useState(null);
   const [importingCalendar, setImportingCalendar] = useState(null); // { clientId, workflowId } | null
@@ -348,10 +349,30 @@ export default function StudioWorkspace({ auth, apiBase, currentUser, api: injec
     : enabledClients.length === 1
       ? enabledClients[0]
       : null;
-  const activeClientBauWorkflow = activeClientPageClient
+  const activeClientBauFlights = activeClientPageClient
     ? (workflowsByClient[activeClientPageClient.id] || boot?.campaigns?.[activeClientPageClient.id] || [])
-        .find(w => !w.archived && w.workflowType === 'bau') || null
-    : null;
+        .filter(w => !w.archived && w.workflowType === 'bau')
+    : [];
+  const activeClientBauWorkflow = (selectedBauFlightId && selectedBauFlightId !== 'all'
+    ? activeClientBauFlights.find(w => w.id === selectedBauFlightId)
+    : null) || activeClientBauFlights[0] || null;
+
+  const createBauFlight = useCallback(async (client, { name, startDate, endDate, color }) => {
+    const res = await api.createCampaign(client.id, {
+      name,
+      workflowType: 'bau',
+      color,
+      startDate: startDate || null,
+      endDate: endDate || null,
+    });
+    const created = res?.campaign || res?.workflow;
+    if (created) {
+      upsertWorkflow(created);
+      setSelectedBauFlightId(created.id);
+      await loadWorkflows();
+    }
+    return created;
+  }, [api, upsertWorkflow, loadWorkflows]);
   const seg = (on) => `flex-1 @3xl:flex-none whitespace-nowrap px-3 @3xl:px-3.5 py-2 @3xl:py-1.5 rounded-lg text-xs font-semibold transition-colors ${on ? 'bg-indigo-50 text-indigo-700' : 'text-slate-500 hover:text-slate-800'}`;
 
   return (
@@ -592,7 +613,7 @@ export default function StudioWorkspace({ auth, apiBase, currentUser, api: injec
                         key={c.id}
                         type="button"
                         data-testid={`card-client-page-${c.id}`}
-                        onClick={() => { selectClient(c.id); setSelectedId(null); }}
+                        onClick={() => { selectClient(c.id); setSelectedId(null); setSelectedBauFlightId(null); }}
                         className="text-left rounded-2xl border border-slate-200 bg-white hover:border-indigo-500 hover:bg-indigo-50/30 p-4 transition-all space-y-3"
                       >
                         <div className="flex items-start justify-between gap-2">
@@ -636,7 +657,7 @@ export default function StudioWorkspace({ auth, apiBase, currentUser, api: injec
                         <button
                           type="button"
                           data-testid="button-back-all-clients"
-                          onClick={() => { selectClient('all'); setSelectedId(null); }}
+                          onClick={() => { selectClient('all'); setSelectedId(null); setSelectedBauFlightId(null); }}
                           className={`${btnGhost} !py-1.5 !px-2.5 text-xs`}
                         >
                           <ArrowLeft size={13} /> Clients
@@ -729,7 +750,7 @@ export default function StudioWorkspace({ auth, apiBase, currentUser, api: injec
                   canUpload={editable.has(activeClientPageClient.id)}
                   isClientPortal={false}
                   readOnly={false}
-                  onEnsureWorkflow={() => ensureBauWorkflowForClient(activeClientPageClient)}
+                  onEnsureWorkflow={() => ensureBauWorkflow(activeClientPageClient)}
                   onWorkflowUpdated={(wf) => { upsertWorkflow(wf); loadWorkflows(); }}
                 />
 
@@ -741,13 +762,17 @@ export default function StudioWorkspace({ auth, apiBase, currentUser, api: injec
                     canEdit={editable.has(activeClientPageClient.id)}
                     items={(items || []).filter(i => i.clientId === activeClientPageClient.id && !i.archived)}
                     bauWorkflow={activeClientBauWorkflow}
+                    bauFlights={activeClientBauFlights}
+                    selectedFlightId={selectedBauFlightId}
+                    onSelectFlight={setSelectedBauFlightId}
+                    onCreateFlight={createBauFlight}
                     month={month}
                     onChangeMonth={setMonth}
                     onEnsureBauWorkflow={ensureBauWorkflow}
                     onRefresh={async () => { await Promise.all([loadItems(), loadWorkflows()]); }}
                     onSelectDeliverable={(item) => setSelectedId(item.id)}
                     onOpenNewDeliverable={async () => {
-                      const wf = await ensureBauWorkflow(activeClientPageClient);
+                      const wf = activeClientBauWorkflow || await ensureBauWorkflow(activeClientPageClient);
                       setEditing({ clientId: activeClientPageClient.id, campaignId: wf?.id || '' });
                     }}
                   />

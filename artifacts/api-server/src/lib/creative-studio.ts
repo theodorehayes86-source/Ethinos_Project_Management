@@ -478,6 +478,18 @@ export function projectWorkflowApproval(raw: RecordData | null | undefined): Rec
   };
 }
 
+export function parseFlightDate(raw: unknown, fieldName: string): string | null {
+  if (raw === undefined || raw === null || raw === "") return null;
+  if (typeof raw !== "string") fail(400, `${fieldName} must be a YYYY-MM-DD date string.`);
+  const trimmed = String(raw).trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) fail(400, `${fieldName} must be in YYYY-MM-DD format.`);
+  const d = new Date(`${trimmed}T00:00:00.000Z`);
+  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== trimmed) {
+    fail(400, `${fieldName} is not a valid calendar date.`);
+  }
+  return trimmed;
+}
+
 export function projectWorkflow(raw: RecordData, external = false): RecordData {
   const rawDef = raw.defaults && typeof raw.defaults === "object" ? raw.defaults : {};
   const workflowType: WorkflowType = raw.workflowType === "bau" ? "bau" : "campaign";
@@ -520,6 +532,8 @@ export function projectWorkflow(raw: RecordData, external = false): RecordData {
     name: String(raw.name ?? ""),
     workflowType,
     color,
+    startDate: typeof raw.startDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.startDate) ? raw.startDate : null,
+    endDate: typeof raw.endDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.endDate) ? raw.endDate : null,
     stage: computeWorkflowStage(raw),
     calendarShared: raw.calendarShared === true,
     archived: raw.archived === true,

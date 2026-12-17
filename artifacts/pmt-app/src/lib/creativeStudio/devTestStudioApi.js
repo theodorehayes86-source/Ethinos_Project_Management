@@ -70,13 +70,16 @@ export function createDevTestStudioApi({ currentUser, clients: appClients = [] }
   for (const c of clients) {
     configs[c.id] = { enabled: true, timezone: 'Asia/Kolkata', editorIds: [actorId], ownerIds: [actorId] };
     const wfId = `bau-${c.id}`;
+    const wfId2 = `bau-flight2-${c.id}`;
     workflowsByClient[c.id] = [
       {
         id: wfId,
         clientId: c.id,
-        name: `${c.name} BAU`,
+        name: c.id === primaryClient.id ? 'Dec Flight (1–25 Dec)' : `${c.name} BAU Flight 1`,
         workflowType: 'bau',
         color: '#4F46E5',
+        startDate: `${y}-${m}-01`,
+        endDate: `${y}-${m}-25`,
         revision: 1,
         archived: false,
         calendarShared: c.id === primaryClient.id,
@@ -84,7 +87,7 @@ export function createDevTestStudioApi({ currentUser, clients: appClients = [] }
         decks: c.id === primaryClient.id ? [
           {
             id: 'deck-demo-1',
-            title: `${c.name} Monthly BAU Deck v1`,
+            title: `${c.name} Dec Flight BAU Deck v1`,
             source: 'link',
             url: 'https://docs.google.com/presentation/d/demo-bau-deck',
             shared: true,
@@ -131,6 +134,24 @@ export function createDevTestStudioApi({ currentUser, clients: appClients = [] }
         approvals: {},
         tracker: [],
       },
+      ...(c.id === primaryClient.id ? [{
+        id: wfId2,
+        clientId: c.id,
+        name: 'Year-End Flight (26–31 Dec)',
+        workflowType: 'bau',
+        color: '#059669',
+        startDate: `${y}-${m}-26`,
+        endDate: `${y}-${m}-31`,
+        revision: 1,
+        archived: false,
+        calendarShared: false,
+        stage: 'calendar_draft',
+        decks: [],
+        inputs: [],
+        influencerPlans: [],
+        approvals: {},
+        tracker: [],
+      }] : []),
     ];
     itemsByClient[c.id] = c.id === primaryClient.id ? [
       {
@@ -311,9 +332,11 @@ export function createDevTestStudioApi({ currentUser, clients: appClients = [] }
       const wf = {
         id: `wf-${Date.now()}`,
         clientId,
-        name: body.name || 'BAU',
+        name: body.name || 'BAU Flight',
         workflowType: body.workflowType || 'bau',
         color: body.color || '#4F46E5',
+        startDate: body.startDate || null,
+        endDate: body.endDate || null,
         revision: 1,
         archived: false,
         calendarShared: false,

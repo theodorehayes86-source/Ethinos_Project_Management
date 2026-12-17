@@ -13,7 +13,7 @@ import { StampMeta, TrackerTable } from './StudioTracker.jsx';
 import {
   WorkflowColorDot, WorkflowTypeBadge, PendingApprovalBadge, WorkflowStepper, WorkflowDetailPanel,
 } from './WorkflowComponents.jsx';
-import { resolveWorkflowColor, countWorkflowPendingApprovals, fmtDateTime } from './workflows.js';
+import { resolveWorkflowColor, countWorkflowPendingApprovals, fmtDateTime, formatFlightRange } from './workflows.js';
 import CampaignsPlaceholderPanel from './CampaignsPlaceholderPanel.jsx';
 import ClientSharedInputsSection from './ClientSharedInputsSection.jsx';
 
@@ -370,6 +370,9 @@ export default function PortalStudio({ auth, apiBase, onRevoked, api: injectedAp
                         {clients.length > 1 && <span className="text-[10px] font-semibold text-slate-500 truncate">{name(wf.clientId)}</span>}
                       </div>
                       <p className="text-sm font-bold text-slate-900 truncate mt-1">{wf.name}</p>
+                      {(wf.startDate || wf.endDate) && (
+                        <p className="text-[10px] font-semibold text-slate-500 mt-0.5">{formatFlightRange(wf.startDate, wf.endDate)}</p>
+                      )}
                     </div>
                     <PendingApprovalBadge count={pending.total} label="Action" testid={`badge-portal-track-pending-${wf.id}`} />
                   </div>

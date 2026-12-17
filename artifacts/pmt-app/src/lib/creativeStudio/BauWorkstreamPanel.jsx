@@ -14,8 +14,10 @@ import {
   TIMEZONES, formatBytes, fmtInstant, isHttps, monthKey, validateCreativeFile, CREATIVE_ACCEPT, measureMediaFile,
 } from './core.js';
 import {
-  CALENDAR_IMPORT_ACCEPT, WORKFLOW_FILE_ACCEPT, validateSpreadsheetImportFile, validateWorkflowFile,
-  autoMatchFilesToDeliverables, PUBLISHING_STATUS_META, BAU_CALENDAR_SCHEMA_GUIDE, fmtDateTime,
+  CALENDAR_IMPORT_ACCEPT, WORKFLOW_FILE_ACCEPT, WORKFLOW_COLOR_PALETTE,
+  validateSpreadsheetImportFile, validateWorkflowFile, autoMatchFilesToDeliverables,
+  PUBLISHING_STATUS_META, BAU_CALENDAR_SCHEMA_GUIDE, fmtDateTime,
+  resolveWorkflowColor, suggestNextFlightColor, formatFlightRange,
 } from './workflows.js';
 import StudioCalendar, { StudioDeadlineLegend } from './StudioCalendar.jsx';
 import { inputCls, btnPrimary, btnAccent, btnGhost, StageBadge, ErrorBanner, EmptyState } from './StudioUI.jsx';
@@ -57,6 +59,10 @@ export default function BauWorkstreamPanel({
   canEdit,
   items,
   bauWorkflow,
+  bauFlights = [],
+  selectedFlightId = null,
+  onSelectFlight,
+  onCreateFlight,
   month,
   onChangeMonth,
   onEnsureBauWorkflow,
@@ -69,6 +75,27 @@ export default function BauWorkstreamPanel({
   const [busyAction, setBusyAction] = useState('');
   const [bannerError, setBannerError] = useState('');
   const [bannerSuccess, setBannerSuccess] = useState('');
+
+  // Flight creator state
+  const flightsList = useMemo(
+    () => (bauFlights.length > 0 ? bauFlights : (bauWorkflow ? [bauWorkflow] : [])),
+    [bauFlights, bauWorkflow]
+  );
+  const [showCreateFlight, setShowCreateFlight] = useState(false);
+  const [flightName, setFlightName] = useState('');
+  const [flightStartDate, setFlightStartDate] = useState('');
+  const [flightEndDate, setFlightEndDate] = useState('');
+  const [flightColor, setFlightColor] = useState(() => suggestNextFlightColor(flightsList));
+
+  const isAllFlights = selectedFlightId === 'all';
+  const activeFlight = useMemo(() => {
+    if (!selectedFlightId || isAllFlights) return null;
+    return flightsList.find(f => f.id === selectedFlightId) || null;
+  }, [isAllFlights, selectedFlightId, flightsList]);
+  const showFlightsDirectory = !selectedFlightId;
+
+  const activeBauWf = activeFlight || flightsList[0] || bauWorkflow || null;
+  const flightById = useMemo(() => new Map(flightsList.map(f => [f.id, f])), [flightsList]);
 
   // Excel upload state
   const clientOwners = useMemo(() => (boot?.owners || []).filter(o => o.clientIds?.includes(client.id)), [boot, client.id]);
@@ -105,23 +132,75 @@ export default function BauWorkstreamPanel({
   // Final content quick upload state
   const [uploadingFinalId, setUploadingFinalId] = useState('');
 
-  const bauItems = useMemo(() => (items || []).filter(i => !i.archived), [items]);
+  const allNonArchivedItems = useMemo(() => (items || []).filter(i => !i.archived), [items]);
+  const bauItems = useMemo(() => {
+    if (!activeFlight) return allNonArchivedItems;
+    return allNonArchivedItems.filter(i => i.campaignId === activeFlight.id);
+  }, [allNonArchivedItems, activeFlight]);
   const monthItems = useMemo(
     () => bauItems.filter(i => i.plannedAt && monthKey(i.plannedAt, i.timezone) === month),
     [bauItems, month]
   );
 
-  const deckApproval = bauWorkflow?.approvals?.deck || null;
+  const deckApproval = activeBauWf?.approvals?.deck || null;
   const deckStatus = deckApproval?.status || 'draft';
   const deckApproved = deckStatus === 'approved';
-  const decksList = bauWorkflow?.decks || [];
-  const calendarShared = Boolean(bauWorkflow?.calendarShared);
+  const decksList = activeBauWf?.decks || [];
+  const calendarShared = Boolean(activeBauWf?.calendarShared);
   const finalApprovedCount = bauItems.filter(i => i.stage === 'final_approved' || i.scheduled).length;
   const awaitingFinalCount = bauItems.filter(i => i.stage === 'awaiting_final' || i.stage === 'final_review').length;
 
   const ensureWf = async () => {
-    if (bauWorkflow) return bauWorkflow;
+    if (activeBauWf) return activeBauWf;
     return await onEnsureBauWorkflow(client);
+  };
+
+  const handleCreateFlightSubmit = async (e) => {
+    e.preventDefault();
+    if (!canEdit || busyAction === 'create_flight') return;
+    setBannerError('');
+    setBannerSuccess('');
+    const rangeLabel = formatFlightRange(flightStartDate, flightEndDate);
+    const effectiveName = flightName.trim() || (rangeLabel ? `BAU ${rangeLabel}` : '');
+    if (!effectiveName) {
+      setBannerError('Enter a flight name or pick flight start/end dates.');
+      return;
+    }
+    if (flightStartDate && flightEndDate && flightStartDate > flightEndDate) {
+      setBannerError('Flight end date must be on or after the start date.');
+      return;
+    }
+    setBusyAction('create_flight');
+    try {
+      const created = onCreateFlight
+        ? await onCreateFlight(client, {
+            name: effectiveName,
+            startDate: flightStartDate || null,
+            endDate: flightEndDate || null,
+            color: flightColor,
+          })
+        : (await api.createCampaign(client.id, {
+            name: effectiveName,
+            workflowType: 'bau',
+            color: flightColor,
+            startDate: flightStartDate || null,
+            endDate: flightEndDate || null,
+          }))?.campaign;
+      if (created?.id) {
+        onSelectFlight?.(created.id);
+        if (created.startDate) onChangeMonth?.(created.startDate.slice(0, 7));
+      }
+      setFlightName('');
+      setFlightStartDate('');
+      setFlightEndDate('');
+      setFlightColor(suggestNextFlightColor([...flightsList, created].filter(Boolean)));
+      setShowCreateFlight(false);
+      setBannerSuccess(`Created BAU flight "${effectiveName}". Upload your Excel calendar or add posts for this flight.`);
+    } catch (err) {
+      setBannerError(err?.message || 'Could not create BAU flight.');
+    } finally {
+      setBusyAction('');
+    }
   };
 
   // ---- Download schema template ----
@@ -458,7 +537,277 @@ export default function BauWorkstreamPanel({
 
   return (
     <div data-testid="panel-bau-workstream" className="space-y-4">
-      {/* BAU 4-Step Flow Navigation */}
+      {bannerError && <ErrorBanner message={bannerError} onDismiss={() => setBannerError('')} />}
+      {bannerSuccess && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-emerald-800">
+          <span className="flex items-center gap-2 font-semibold">
+            <CheckCircle2 size={14} className="text-emerald-600 shrink-0" />
+            {bannerSuccess}
+          </span>
+          <button type="button" onClick={() => setBannerSuccess('')} className="text-emerald-700 hover:text-emerald-900 font-bold text-[11px]">
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* ==================== STARTING VIEW: LIST OF BAU FLIGHTS ==================== */}
+      {showFlightsDirectory ? (
+        <section data-testid="section-bau-flights" aria-label="BAU Flights List" className="rounded-2xl border border-slate-200 bg-white p-4 md:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
+                <CalendarDays size={16} className="text-indigo-600" />
+                BAU Flights
+                <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600">
+                  {flightsList.length} flight{flightsList.length === 1 ? '' : 's'}
+                </span>
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Start by selecting a flight or creating a new colour-coded date flight (e.g. 1 Dec – 25 Dec).
+              </p>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              {flightsList.length > 0 && (
+                <button
+                  type="button"
+                  data-testid="button-flight-all"
+                  onClick={() => onSelectFlight?.('all')}
+                  className={btnGhost}
+                >
+                  <CalendarDays size={13} /> Combined Calendar ({allNonArchivedItems.length})
+                </button>
+              )}
+              {canEdit && (
+                <button
+                  type="button"
+                  data-testid="button-toggle-create-flight"
+                  onClick={() => {
+                    setFlightColor(suggestNextFlightColor(flightsList));
+                    setShowCreateFlight(s => !s);
+                    setBannerError('');
+                  }}
+                  className={showCreateFlight ? btnGhost : btnPrimary}
+                >
+                  <Plus size={13} /> {showCreateFlight ? 'Close' : 'Create Flight'}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Inline Flight Creator (auto-shown if no flights exist yet, or when toggled) */}
+          {canEdit && (showCreateFlight || flightsList.length === 0) && (
+            <form
+              onSubmit={handleCreateFlightSubmit}
+              data-testid="form-create-bau-flight"
+              className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-4 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <p className="text-xs font-extrabold text-indigo-900">
+                  {flightsList.length === 0 ? 'Start Here — Create Your First BAU Flight' : 'Create New BAU Flight'}
+                </p>
+                <span className="text-[11px] text-indigo-700 font-medium">Example: Dec Flight · 1 Dec – 25 Dec</span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-2.5">
+                <div className="md:col-span-2">
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Flight Name</label>
+                  <input
+                    type="text"
+                    data-testid="input-flight-name"
+                    value={flightName}
+                    onChange={e => setFlightName(e.target.value)}
+                    placeholder="e.g. Dec Flight (1–25 Dec)"
+                    className={inputCls}
+                    maxLength={120}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Start Date</label>
+                  <input
+                    type="date"
+                    data-testid="input-flight-start"
+                    value={flightStartDate}
+                    onChange={e => setFlightStartDate(e.target.value)}
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">End Date</label>
+                  <input
+                    type="date"
+                    data-testid="input-flight-end"
+                    value={flightEndDate}
+                    min={flightStartDate || undefined}
+                    onChange={e => setFlightEndDate(e.target.value)}
+                    className={inputCls}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-[11px] font-bold text-slate-600">Flight Colour:</span>
+                  {WORKFLOW_COLOR_PALETTE.map(c => {
+                    const active = flightColor.toUpperCase() === c.hex.toUpperCase();
+                    return (
+                      <button
+                        key={c.hex}
+                        type="button"
+                        title={c.label}
+                        aria-label={`Select flight colour ${c.label}`}
+                        onClick={() => setFlightColor(c.hex)}
+                        className={`h-6 w-6 rounded-full border-2 transition-transform ${active ? 'scale-110 border-slate-900 ring-2 ring-indigo-300' : 'border-white hover:scale-105'}`}
+                        style={{ backgroundColor: c.hex }}
+                      />
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {flightsList.length > 0 && (
+                    <button type="button" onClick={() => setShowCreateFlight(false)} className={btnGhost} disabled={busyAction === 'create_flight'}>
+                      Cancel
+                    </button>
+                  )}
+                  <button
+                    type="submit"
+                    data-testid="button-submit-create-flight"
+                    disabled={busyAction === 'create_flight' || (!flightName.trim() && !flightStartDate && !flightEndDate)}
+                    className={btnPrimary}
+                  >
+                    {busyAction === 'create_flight' ? 'Creating...' : 'Create Flight'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
+
+          {/* Colour-coded Flights Directory List */}
+          {flightsList.length > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3" data-testid="list-bau-flights">
+              {flightsList.map(fl => {
+                const color = resolveWorkflowColor(fl.color);
+                const range = formatFlightRange(fl.startDate, fl.endDate);
+                const flItems = allNonArchivedItems.filter(i => i.campaignId === fl.id);
+                const flApproved = flItems.filter(i => i.stage === 'final_approved' || i.scheduled).length;
+                const flDeckSt = fl.approvals?.deck?.status || 'draft';
+                return (
+                  <button
+                    key={fl.id}
+                    type="button"
+                    data-testid={`button-flight-${fl.id}`}
+                    onClick={() => {
+                      onSelectFlight?.(fl.id);
+                      if (fl.startDate) onChangeMonth?.(fl.startDate.slice(0, 7));
+                    }}
+                    className="text-left rounded-2xl border border-slate-200 bg-white hover:border-slate-400 hover:bg-slate-50/70 p-4 transition-all space-y-3"
+                    style={{ borderLeftWidth: '5px', borderLeftColor: color }}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="h-3 w-3 rounded-full shrink-0" style={{ backgroundColor: color }} />
+                          <p className="text-sm font-extrabold text-slate-900 truncate">{fl.name}</p>
+                        </div>
+                        <p className="text-xs font-semibold text-slate-500 mt-1 pl-5">
+                          {range || 'No date range set'}
+                        </p>
+                      </div>
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-[11px] font-bold text-slate-700 shrink-0">
+                        Open <ChevronRight size={13} />
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 flex-wrap pl-5 text-[11px]">
+                      <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-bold">
+                        {flItems.length} post{flItems.length === 1 ? '' : 's'}
+                      </span>
+                      <span className={`px-2 py-0.5 rounded-full font-bold ${
+                        fl.calendarShared ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'
+                      }`}>
+                        {fl.calendarShared ? 'Calendar Shared' : 'Calendar Draft'}
+                      </span>
+                      <span className={`px-2 py-0.5 rounded-full font-bold ${
+                        flDeckSt === 'approved'
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : flDeckSt === 'pending'
+                            ? 'bg-amber-50 text-amber-700'
+                            : 'bg-slate-100 text-slate-500'
+                      }`}>
+                        Deck: {flDeckSt === 'approved' ? 'Approved' : flDeckSt === 'pending' ? 'In Review' : 'Draft'}
+                      </span>
+                      {flApproved > 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-bold">
+                          {flApproved} final ready
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      ) : (
+        <>
+          {/* Active Flight Header Bar with Back to Flights List */}
+          <div
+            data-testid="bar-active-bau-flight"
+            className="rounded-2xl border border-slate-200 bg-white px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+            style={activeFlight ? { borderLeftWidth: '5px', borderLeftColor: resolveWorkflowColor(activeFlight.color) } : undefined}
+          >
+            <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
+              <button
+                type="button"
+                data-testid="button-back-flights-list"
+                onClick={() => onSelectFlight?.(null)}
+                className={`${btnGhost} !py-1.5 !px-2.5 text-xs`}
+              >
+                <ChevronLeft size={14} /> All Flights
+              </button>
+              {activeFlight ? (
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ backgroundColor: resolveWorkflowColor(activeFlight.color) }} />
+                    <h3 className="text-sm font-extrabold text-slate-900 truncate">{activeFlight.name}</h3>
+                    {(activeFlight.startDate || activeFlight.endDate) && (
+                      <span className="px-2 py-0.5 rounded-full bg-slate-100 text-[11px] font-bold text-slate-600">
+                        {formatFlightRange(activeFlight.startDate, activeFlight.endDate)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="min-w-0">
+                  <h3 className="text-sm font-extrabold text-slate-900">All BAU Flights — Combined View</h3>
+                  <p className="text-[11px] text-slate-500">Showing posts across all {flightsList.length} flights, colour-coded by flight.</p>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              <select
+                aria-label="Switch BAU flight"
+                value={selectedFlightId || 'all'}
+                onChange={e => {
+                  const val = e.target.value;
+                  onSelectFlight?.(val);
+                  const target = flightsList.find(f => f.id === val);
+                  if (target?.startDate) onChangeMonth?.(target.startDate.slice(0, 7));
+                }}
+                className={`${inputCls} !w-auto !py-1.5 text-xs`}
+              >
+                <option value="all">All Flights ({allNonArchivedItems.length})</option>
+                {flightsList.map(fl => (
+                  <option key={fl.id} value={fl.id}>
+                    {fl.name}{fl.startDate || fl.endDate ? ` (${formatFlightRange(fl.startDate, fl.endDate)})` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* BAU 4-Step Flow Navigation */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
         {steps.map(s => {
           const Icon = s.icon;
@@ -496,19 +845,6 @@ export default function BauWorkstreamPanel({
           );
         })}
       </div>
-
-      {bannerError && <ErrorBanner message={bannerError} onDismiss={() => setBannerError('')} />}
-      {bannerSuccess && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-emerald-800">
-          <span className="flex items-center gap-2 font-semibold">
-            <CheckCircle2 size={14} className="text-emerald-600 shrink-0" />
-            {bannerSuccess}
-          </span>
-          <button type="button" onClick={() => setBannerSuccess('')} className="text-emerald-700 hover:text-emerald-900 font-bold text-[11px]">
-            Dismiss
-          </button>
-        </div>
-      )}
 
       {/* ==================== TAB 1: EXCEL & ASSET MAPPING ==================== */}
       {tab === 'excel' && (
@@ -918,6 +1254,10 @@ export default function BauWorkstreamPanel({
                 todayKey={new Date().toISOString().slice(0, 10)}
                 selectedId={null}
                 clientName={() => client.name}
+                campaignColor={(item) => {
+                  const fl = flightById.get(item.campaignId);
+                  return fl ? resolveWorkflowColor(fl.color) : null;
+                }}
                 onOpen={id => {
                   const found = bauItems.find(i => i.id === id);
                   if (found) onSelectDeliverable(found);
@@ -933,10 +1273,21 @@ export default function BauWorkstreamPanel({
                     {monthItems.map(item => {
                       const links = clickableLinksFor(item);
                       const uploadedAssets = (item.assets || []).filter(a => a.source === 'upload');
+                      const itemFlight = flightById.get(item.campaignId);
+                      const itemFlightColor = itemFlight ? resolveWorkflowColor(itemFlight.color) : null;
                       return (
                         <div key={item.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2 flex-wrap">
+                              {itemFlight && (
+                                <span
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200"
+                                  style={{ borderLeftWidth: '3px', borderLeftColor: itemFlightColor }}
+                                >
+                                  <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: itemFlightColor }} />
+                                  {itemFlight.name}
+                                </span>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => onSelectDeliverable(item)}
@@ -1340,6 +1691,8 @@ export default function BauWorkstreamPanel({
             </div>
           )}
         </div>
+      )}
+        </>
       )}
     </div>
   );
