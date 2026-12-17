@@ -167,3 +167,16 @@ The Keka API key is stored server-side in `.secrets/keka-api-key` (mode 0o600) a
 All three are **Application permissions** (not Delegated). After adding them, click **Grant admin consent for [your tenant]** in the Azure Portal.
 
 > **Teams pings are optional.** If `TeamsActivity.Send` and `User.Read.All` are not granted, the `TEAMS_APP_ID` secret should be left unset. The server will log a warning at startup and silently skip Teams notifications; all email notifications continue to work normally. See `teams-app/README.md` for full Teams setup instructions.
+
+## Dual-Theme UI Rule (Light View & Black View)
+
+Every UI, layout, or content change in `pmt-app` and `pmt-mobile` must be built and verified for **both** themes:
+- **Light View** (default, untouched light styling — also always enforced on staff and Client Portal login screens).
+- **Black View** (`[data-theme="dark"]`, Ethinos Sunrise Dark palette: `#101010` ink, `#262626` / `#333333` surfaces, `#E8E8E8` primary text, `#A5AECF` muted text, Sunrise Blue `#3C77F9`, Pink `#DF2B92`, Yellow `#F1DD55`, Green `#4EC32E`, Red `#E65144`, Purple `#8E63C5`, Plus Jakarta Sans typography).
+
+Required checks on every UI/content change:
+1. **No unguarded inline light styles**: Avoid inline `style={{ background: ... }}`, `backgroundColor: '#ffffff'`, or light CSS gradients without a matching `[data-theme="dark"]` override class in `artifacts/pmt-app/src/index.css`.
+2. **Check Tailwind v4 dividers, rings, and gradients**: `divide-y` targets `:not(:last-child)` children, `bg-gradient-to-*` overrides `background-color`, and pastel `ring-*-100` outlines show bright white on dark backgrounds unless explicitly handled under `[data-theme="dark"]`.
+3. **Maintain WCAG contrast in both modes**: Never place dark text or red text on dark-amber/dark-blue backgrounds in Black View; keep pill backgrounds and text pairs legible in both Light View and Black View.
+4. **Match brand logos to the active theme**: Standard Ethinos logo in Light View; yellow Ethinos logo (`ethinos-logo-yellow.png`), cropped yellow "e" icon (`ethinos-icon-yellow.png`), or white logo (`ethinos-logo-white.png`) in Black View.
+5. **Verify both views before finishing**: Confirm new or modified screens render cleanly in both Light View and Black View (including Test Mode and Client Portal).
