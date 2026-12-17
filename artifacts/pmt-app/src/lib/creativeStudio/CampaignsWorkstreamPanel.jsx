@@ -760,6 +760,27 @@ export default function CampaignsWorkstreamPanel({
                 </span>
               </div>
 
+              {(deckApproved || deckStatus === 'changes_requested' || deckStatus === 'pending') && deckApproval && (
+                <div className={`rounded-xl border px-3.5 py-2.5 text-xs space-y-1 ${
+                  deckApproved
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                    : deckStatus === 'changes_requested'
+                      ? 'border-red-200 bg-red-50 text-red-900'
+                      : 'border-amber-200 bg-amber-50 text-amber-900'
+                }`}>
+                  <p className="font-bold">
+                    {deckApproved
+                      ? `Approved by ${deckApproval.decidedByName || 'Client'}${deckApproval.decidedAt ? ` on ${fmtDateTime(deckApproval.decidedAt)}` : ''}`
+                      : deckStatus === 'changes_requested'
+                        ? `Changes requested by ${deckApproval.decidedByName || 'Client'}${deckApproval.decidedAt ? ` on ${fmtDateTime(deckApproval.decidedAt)}` : ''}`
+                        : `Sent for client approval${deckApproval.requestedAt ? ` on ${fmtDateTime(deckApproval.requestedAt)}` : ''}`}
+                  </p>
+                  {deckApproval.feedback && (
+                    <p className="text-slate-700 whitespace-pre-wrap">{deckApproval.feedback}</p>
+                  )}
+                </div>
+              )}
+
               {canEdit && (
                 <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
                   <div className="inline-flex p-0.5 rounded-lg bg-white border border-slate-200">
@@ -963,9 +984,21 @@ export default function CampaignsWorkstreamPanel({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[11px] font-semibold text-slate-600">
                         {merged
-                          ? `Merged into calendar (${calApproved ? 'Calendar Approved' : calStatus === 'pending' ? 'Awaiting Calendar Approval' : 'Ready to submit for approval'})`
+                          ? `Merged into calendar (${calApproved ? 'Calendar Approved' : calStatus === 'pending' ? 'Awaiting Calendar Approval' : calStatus === 'changes_requested' ? 'Client Requested Calendar Changes' : 'Ready to submit for approval'})`
                           : `${campItems.length} campaign post${campItems.length === 1 ? '' : 's'} ready to merge into calendar`}
                       </span>
+                      {(calApproved || calStatus === 'changes_requested') && calApproval && (
+                        <div className={`w-full rounded-xl border px-3 py-2 text-xs space-y-0.5 ${
+                          calApproved ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-red-200 bg-red-50 text-red-900'
+                        }`}>
+                          <p className="font-bold">
+                            {calApproved
+                              ? `Calendar approved by ${calApproval.decidedByName || 'Client'}${calApproval.decidedAt ? ` on ${fmtDateTime(calApproval.decidedAt)}` : ''}`
+                              : `Calendar changes requested by ${calApproval.decidedByName || 'Client'}${calApproval.decidedAt ? ` on ${fmtDateTime(calApproval.decidedAt)}` : ''}`}
+                          </p>
+                          {calApproval.feedback && <p className="text-slate-700 whitespace-pre-wrap">{calApproval.feedback}</p>}
+                        </div>
+                      )}
                       <div className="flex items-center gap-2 flex-wrap">
                         {!merged ? (
                           <button

@@ -386,9 +386,11 @@ export default function PortalStudio({ auth, apiBase, onRevoked, api: injectedAp
                     clientName={name(activeWorkflow.clientId)}
                     isClientView={true}
                     readOnly={readOnly}
-                    onClose={() => setSelectedWorkflowId(null)}
-                    onUpdated={upsertWorkflow}
-                    onOpenDeliverable={(id) => setOpenId(id)}
+                    uid={uid}
+                    selectedDeliverableId={openId}
+                    onWorkflowUpdated={upsertWorkflow}
+                    onReloadDeliverables={load}
+                    onOpenDeliverable={setOpenId}
                   />
                 </div>
               )}
@@ -593,29 +595,30 @@ export default function PortalStudio({ auth, apiBase, onRevoked, api: injectedAp
               </section>
             )}
           </div>
-
-          {showSplitDetail && (
-            <div data-testid="overlay-portal-fullscreen-preview" className="fixed inset-0 z-[120] bg-slate-50 overflow-y-auto p-3 sm:p-6">
-              <div className="max-w-6xl mx-auto">
-                <PortalDetail
-                  key={open.id}
-                  item={open}
-                  api={api}
-                  uid={uid}
-                  readOnly={readOnly}
-                  clientName={name(open.clientId)}
-                  taxonomy={taxonomyFor(open.clientId)}
-                  onBack={() => { setOpenId(null); setPreviewMinimised(false); }}
-                  onMinimise={() => setPreviewMinimised(true)}
-                  onChange={(d) => setItems(l => l.map(i => (i.id === d.id ? d : i)))}
-                  onReload={load}
-                />
-              </div>
-            </div>
-          )}
         </div>
       )}
       </>
+      )}
+
+      {/* Full-screen Deliverable Preview & Approval Overlay (works from both BAU and Campaigns) */}
+      {showSplitDetail && (
+        <div data-testid="overlay-portal-fullscreen-preview" className="fixed inset-0 z-[120] bg-slate-50 overflow-y-auto p-3 sm:p-6">
+          <div className="max-w-6xl mx-auto">
+            <PortalDetail
+              key={open.id}
+              item={open}
+              api={api}
+              uid={uid}
+              readOnly={readOnly}
+              clientName={name(open.clientId)}
+              taxonomy={taxonomyFor(open.clientId)}
+              onBack={() => { setOpenId(null); setPreviewMinimised(false); }}
+              onMinimise={() => setPreviewMinimised(true)}
+              onChange={(d) => setItems(l => l.map(i => (i.id === d.id ? d : i)))}
+              onReload={load}
+            />
+          </div>
+        </div>
       )}
     </div>
   );
@@ -995,10 +998,45 @@ function PortalDetail({ item, api, uid, readOnly, clientName, taxonomy = null, o
             }}
           />
         ) : (
-          <>
+          <div className="space-y-2.5">
             {done && <p data-testid="status-portal-decision" className="text-sm font-bold text-emerald-700">{done}</p>}
             {error && <ErrorBanner message={error} />}
-          </>
+            {['reference', 'final'].some(p => item.approvals?.[p]?.status && item.approvals[p].status !== 'pending') && (
+              <div data-testid="panel-portal-recorded-approvals" className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5 space-y-2">
+                <p className="text-[10px] font-black uppercase tracking-[0.14em] text-slate-400">Recorded approval decisions</p>
+                {['reference', 'final'].map(p => {
+                  const rec = item.approvals?.[p];
+                  if (!rec?.status || rec.status === 'pending') return null;
+                  const approved = rec.status === 'approved' || rec.status === 'approved_with_minor_changes';
+                  const tone = approved
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                    : 'border-amber-200 bg-amber-50 text-amber-800';
+                  const label = rec.status === 'approved'
+                    ? 'Approved'
+                    : rec.status === 'approved_with_minor_changes'
+                      ? 'Approved with minor changes'
+                      : rec.status === 'rework_requested'
+                        ? 'Rework requested'
+                        : 'Changes requested';
+                  return (
+                    <div key={p} className={`rounded-xl border px-3 py-2 text-xs space-y-1 ${tone}`}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-bold">
+                          {p === 'reference' ? 'Reference approval' : 'Final post approval'}: {label}
+                        </span>
+                        {rec.decidedAt && (
+                          <span className="text-[11px] opacity-80">
+                            {rec.decidedByName ? `${rec.decidedByName} · ` : ''}{fmtStamp(rec.decidedAt)}
+                          </span>
+                        )}
+                      </div>
+                      {rec.feedback && <p className="text-slate-700 whitespace-pre-wrap">{rec.feedback}</p>}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         )}
         </div>
 

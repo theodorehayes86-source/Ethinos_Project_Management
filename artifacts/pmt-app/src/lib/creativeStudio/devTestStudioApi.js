@@ -769,10 +769,10 @@ export function createDevTestStudioApi({ currentUser, clients: appClients = [] }
         wf.approvals = { ...(wf.approvals || {}), calendar: { status: 'pending', approverUid: body.approverUid, requestedAt: Date.now(), requestedByName: actorName } };
         wf.stage = 'awaiting_calendar_approval';
       } else if (body.action === 'decide' && body.target === 'deck') {
-        wf.approvals = { ...(wf.approvals || {}), deck: { ...(wf.approvals?.deck || {}), status: body.decision, decidedAt: Date.now(), decidedByName: 'Demo Client' } };
+        wf.approvals = { ...(wf.approvals || {}), deck: { ...(wf.approvals?.deck || {}), status: body.decision, decidedAt: Date.now(), decidedByName: 'Demo Client', feedback: body.feedback || '' } };
         wf.stage = body.decision === 'approved' ? 'ready_for_final_content' : 'deck_changes';
       } else if (body.action === 'decide' && body.target === 'calendar') {
-        wf.approvals = { ...(wf.approvals || {}), calendar: { ...(wf.approvals?.calendar || {}), status: body.decision, decidedAt: Date.now(), decidedByName: 'Demo Client' } };
+        wf.approvals = { ...(wf.approvals || {}), calendar: { ...(wf.approvals?.calendar || {}), status: body.decision, decidedAt: Date.now(), decidedByName: 'Demo Client', feedback: body.feedback || '' } };
         wf.stage = body.decision === 'approved' ? 'ready_for_final_content' : 'calendar_changes';
       }
       wf.revision += 1;
