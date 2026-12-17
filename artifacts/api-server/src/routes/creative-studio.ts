@@ -1926,6 +1926,16 @@ router.get("/clients/:clientId/workflows/:workflowId/files/:section/:fileId/down
   });
 }));
 
+function hasDeliverableAssetOrIdea(item: RecordData): boolean {
+  if (!item || typeof item !== "object") return false;
+  if (values(item.assets).length > 0) return true;
+  if (String(item.assetLink ?? "").trim()) return true;
+  if (String(item.caption ?? "").trim()) return true;
+  if (String(item.description ?? "").trim()) return true;
+  if (String(item.brief ?? "").trim()) return true;
+  return false;
+}
+
 // Workflow Actions: share_calendar, submit_calendar, submit_deck, decide, merge_to_calendar
 router.post("/clients/:clientId/workflows/:workflowId/actions", route(async (req, res) => {
   const { clientId } = await scope(req);
@@ -2003,6 +2013,14 @@ router.post("/clients/:clientId/workflows/:workflowId/actions", route(async (req
     w.approvals ??= {};
 
     if (b.action === "share_calendar") {
+      if (wfType === "bau") {
+        if (clientItems.length === 0) {
+          fail(409, "Attach a content calendar (import Excel or add at least one post) before sending to the client.", "WORKFLOW_STAGE_GATE");
+        }
+        if (!clientItems.some(hasDeliverableAssetOrIdea)) {
+          fail(409, "Attach at least one asset (file or link) or asset idea (caption/brief) to a calendar post before sending to the client.", "WORKFLOW_STAGE_GATE");
+        }
+      }
       w.calendarShared = true;
       appendTrackerEvent(w, makeTrackerEvent({
         at: now, actor, category: "workflow", action: "calendar_shared",
@@ -2011,6 +2029,14 @@ router.post("/clients/:clientId/workflows/:workflowId/actions", route(async (req
     }
 
     if (b.action === "submit_calendar") {
+      if (wfType === "bau") {
+        if (clientItems.length === 0) {
+          fail(409, "Attach a content calendar (import Excel or add at least one post) before sending to the client.", "WORKFLOW_STAGE_GATE");
+        }
+        if (!clientItems.some(hasDeliverableAssetOrIdea)) {
+          fail(409, "Attach at least one asset (file or link) or asset idea (caption/brief) to a calendar post before sending to the client.", "WORKFLOW_STAGE_GATE");
+        }
+      }
       if (wfType === "campaign") {
         if (w.approvals.deck?.status !== "approved") {
           fail(409, "Campaign workflows require campaign deck approval before submitting the content calendar.", "WORKFLOW_STAGE_GATE");

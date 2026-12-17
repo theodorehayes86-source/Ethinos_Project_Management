@@ -420,3 +420,46 @@ export const BAU_CALENDAR_SCHEMA_GUIDE = [
   { col: 'Account Handle', req: false, example: '@brandhandle', notes: 'Target social handle for preview & Phase 2 auto-publish' },
   { col: 'Destination URL', req: false, example: 'https://example.com/offer', notes: 'Optional HTTPS landing page link' },
 ];
+
+/** True when a deliverable has an attached asset (file/link) or an asset idea (caption, concept, or brief). */
+export function hasAssetOrIdea(item) {
+  if (!item || typeof item !== 'object') return false;
+  const assets = Array.isArray(item.assets) ? item.assets : Object.values(item.assets || {});
+  if (assets.length > 0) return true;
+  if (String(item.assetLink || '').trim()) return true;
+  if (String(item.caption || '').trim()) return true;
+  if (String(item.description || '').trim()) return true;
+  if (String(item.brief || '').trim()) return true;
+  return false;
+}
+
+/**
+ * BAU calendar readiness check before sending/sharing with the client:
+ * requires an attached calendar (>= 1 active post) AND at least 1 post with an attached asset or asset idea.
+ */
+export function bauCalendarReadiness(deliverables = []) {
+  const active = (deliverables || []).filter(d => d && !d.archived);
+  const withAssetOrIdea = active.filter(hasAssetOrIdea);
+  if (active.length === 0) {
+    return {
+      ready: false,
+      postCount: 0,
+      readyPostCount: 0,
+      reason: 'Attach a content calendar (import Excel or add at least one post) with an asset or asset idea before sending to the client.',
+    };
+  }
+  if (withAssetOrIdea.length === 0) {
+    return {
+      ready: false,
+      postCount: active.length,
+      readyPostCount: 0,
+      reason: 'Attach at least one asset (file/link) or asset idea (caption/brief) to a calendar post before sending to the client.',
+    };
+  }
+  return {
+    ready: true,
+    postCount: active.length,
+    readyPostCount: withAssetOrIdea.length,
+    reason: '',
+  };
+}

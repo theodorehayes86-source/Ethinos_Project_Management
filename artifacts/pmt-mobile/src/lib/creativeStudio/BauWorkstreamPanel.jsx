@@ -17,7 +17,7 @@ import {
   CALENDAR_IMPORT_ACCEPT, WORKFLOW_FILE_ACCEPT, WORKFLOW_COLOR_PALETTE,
   validateSpreadsheetImportFile, validateWorkflowFile, autoMatchFilesToDeliverables,
   PUBLISHING_STATUS_META, BAU_CALENDAR_SCHEMA_GUIDE, fmtDateTime,
-  resolveWorkflowColor, suggestNextFlightColor, formatFlightRange,
+  resolveWorkflowColor, suggestNextFlightColor, formatFlightRange, bauCalendarReadiness,
 } from './workflows.js';
 import StudioCalendar, { StudioDeadlineLegend } from './StudioCalendar.jsx';
 import { inputCls, btnPrimary, btnAccent, btnGhost, StageBadge, ErrorBanner, EmptyState } from './StudioUI.jsx';
@@ -147,6 +147,7 @@ export default function BauWorkstreamPanel({
   const deckApproved = deckStatus === 'approved';
   const decksList = activeBauWf?.decks || [];
   const calendarShared = Boolean(activeBauWf?.calendarShared);
+  const bauCalReadiness = useMemo(() => bauCalendarReadiness(bauItems), [bauItems]);
   const finalApprovedCount = bauItems.filter(i => i.stage === 'final_approved' || i.scheduled).length;
   const awaitingFinalCount = bauItems.filter(i => i.stage === 'awaiting_final' || i.stage === 'final_review').length;
 
@@ -365,6 +366,10 @@ export default function BauWorkstreamPanel({
 
   // ---- Share BAU Calendar with Client ----
   const handleShareCalendar = async () => {
+    if (!bauCalReadiness.ready) {
+      setBannerError(bauCalReadiness.reason);
+      return;
+    }
     setBusyAction('share_calendar');
     setBannerError('');
     setBannerSuccess('');
@@ -1218,16 +1223,34 @@ export default function BauWorkstreamPanel({
                   <button
                     type="button"
                     data-testid="button-bau-share-calendar"
-                    disabled={busyAction === 'share_calendar'}
+                    disabled={busyAction === 'share_calendar' || !bauCalReadiness.ready}
                     onClick={handleShareCalendar}
                     className={calendarShared ? btnAccent : btnPrimary}
+                    title={!bauCalReadiness.ready ? bauCalReadiness.reason : undefined}
                   >
-                    <Share2 size={13} /> {busyAction === 'share_calendar' ? 'Sharing...' : calendarShared ? 'Shared with Client (Sync)' : 'Share Calendar with Client'}
+                    {!bauCalReadiness.ready ? <Lock size={12} /> : <Share2 size={13} />} {busyAction === 'share_calendar' ? 'Sharing...' : calendarShared ? 'Shared with Client (Sync)' : 'Share Calendar with Client'}
                   </button>
                 </>
               )}
             </div>
           </div>
+
+          {canEdit && !bauCalReadiness.ready && (
+            <div data-testid="banner-bau-calendar-gate" className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
+              <span className="flex items-start gap-2 font-semibold">
+                <AlertTriangle size={14} className="text-amber-600 shrink-0 mt-0.5" />
+                <span>{bauCalReadiness.reason}</span>
+              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                <button type="button" onClick={() => setTab('excel')} className={`${btnGhost} !py-1 !px-2.5 text-[11px]`}>
+                  <FileSpreadsheet size={12} /> Upload Excel / Assets
+                </button>
+                <button type="button" onClick={onOpenNewDeliverable} className={`${btnGhost} !py-1 !px-2.5 text-[11px]`}>
+                  <Plus size={12} /> Add Post
+                </button>
+              </div>
+            </div>
+          )}
 
           {bauItems.length === 0 ? (
             <EmptyState

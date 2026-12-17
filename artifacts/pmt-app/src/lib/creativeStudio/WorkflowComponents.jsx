@@ -10,6 +10,7 @@ import {
   WORKFLOW_TYPES, WORKFLOW_COLOR_PALETTE, WORKFLOW_INPUT_CATEGORIES, INFLUENCER_PLAN_KINDS,
   WORKFLOW_FILE_ACCEPT, resolveWorkflowColor, workflowStageLabel, workflowStageTone,
   computeWorkflowSteps, countWorkflowPendingApprovals, validateWorkflowFile, isDeliverablePendingApproval,
+  bauCalendarReadiness, hasAssetOrIdea,
 } from './workflows.js';
 import { inputCls, btnPrimary, btnGhost, StageBadge, StageStepper, Field, Sheet, ErrorBanner, EmptyState } from './StudioUI.jsx';
 import { StampMeta, TrackerTable } from './StudioTracker.jsx';
@@ -892,8 +893,12 @@ export function WorkflowDetailPanel({
     const deckApproved = workflow.approvals?.deck?.status === 'approved';
     const calApproved = workflow.approvals?.calendar?.status === 'approved';
     const merged = Boolean(workflow.mergedIntoCalendar);
+    const activeCalItems = (deliverables || []).filter(d => d && !d.archived);
+    const calReadiness = bauCalendarReadiness(activeCalItems);
     const submitDisabledReason = isCal
-      ? (!isBau && !deckApproved ? 'Approve the Campaign Deck first.' : !isBau && !merged ? 'Merge campaign assets into the calendar first.' : '')
+      ? (isBau
+          ? (!calReadiness.ready ? calReadiness.reason : '')
+          : (!deckApproved ? 'Approve the Campaign Deck first.' : !merged ? 'Merge campaign assets into the calendar first.' : ''))
       : (isBau && !calApproved ? 'Approve the Content Calendar first (BAU order).' : (workflow.decks || []).length === 0 ? 'Upload or link a deck first.' : '');
 
     return (
@@ -966,9 +971,70 @@ export function WorkflowDetailPanel({
         ) : (
           <p className="text-xs text-slate-500">
             {isCal
-              ? 'Share and submit this track\'s content calendar for client sign-off.'
+              ? 'Attach your content calendar with at least one asset or asset idea, then share or submit it for client sign-off.'
               : 'Upload or link the deck, then submit it for client sign-off.'}
           </p>
+        )}
+
+        {/* Attached Content Calendar summary directly on the Calendar stage */}
+        {isCal && (
+          <div data-testid="section-stage-attached-calendar" className={`rounded-xl border p-2.5 space-y-2 ${calReadiness.ready ? 'border-slate-200 bg-slate-50' : 'border-amber-200 bg-amber-50'}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-bold text-slate-800">
+                <CalendarDays size={13} className="text-indigo-600 shrink-0" />
+                Attached Calendar
+              </span>
+              {calReadiness.postCount === 0 ? (
+                <span className="text-[11px] font-bold text-amber-800">No calendar attached</span>
+              ) : (
+                <span className={`text-[11px] font-bold ${calReadiness.ready ? 'text-emerald-700' : 'text-amber-800'}`}>
+                  {calReadiness.postCount} post{calReadiness.postCount === 1 ? '' : 's'} · {calReadiness.readyPostCount} with asset / idea
+                </span>
+              )}
+            </div>
+            {calReadiness.postCount === 0 ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-[11px] text-amber-900 flex-1 min-w-[180px]">
+                  Import an Excel calendar or add posts with an asset or asset idea to attach a calendar to this stage.
+                </p>
+                {!isClientView && editable && onOpenCalendarImport && (
+                  <button type="button" onClick={() => onOpenCalendarImport(workflow)} className={`${btnGhost} !py-1 !px-2.5 text-[11px]`}>
+                    <FileSpreadsheet size={12} /> Import Excel
+                  </button>
+                )}
+              </div>
+            ) : (
+              <ul className="divide-y divide-slate-200/70 rounded-lg border border-slate-200 bg-white overflow-hidden">
+                {activeCalItems.slice(0, 5).map(item => {
+                  const hasAssets = (item.assets || []).length > 0 || Boolean(String(item.assetLink || '').trim());
+                  const hasIdea = hasAssetOrIdea(item);
+                  return (
+                    <li key={item.id}>
+                      <button
+                        type="button"
+                        onClick={() => onOpenDeliverable?.(item.id)}
+                        className="w-full text-left px-2.5 py-1.5 hover:bg-slate-50 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <span className="font-semibold text-slate-800 truncate">{item.title}</span>
+                        <span className={`shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+                          hasAssets ? 'bg-emerald-50 text-emerald-700' : hasIdea ? 'bg-indigo-50 text-indigo-700' : 'bg-amber-50 text-amber-800'
+                        }`}>
+                          {hasAssets ? 'Asset attached' : hasIdea ? 'Asset idea' : 'Needs asset / idea'}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+                {activeCalItems.length > 5 && (
+                  <li className="px-2.5 py-1.5 text-[11px] font-semibold text-indigo-700 bg-slate-50">
+                    <button type="button" onClick={() => setSubTab('assets')} className="hover:underline">
+                      View all {activeCalItems.length} calendar posts -&gt;
+                    </button>
+                  </li>
+                )}
+              </ul>
+            )}
+          </div>
         )}
 
         {/* Staff actions */}
@@ -978,9 +1044,10 @@ export function WorkflowDetailPanel({
               <button
                 type="button"
                 data-testid="button-share-calendar"
-                disabled={busy}
+                disabled={busy || (isBau && !calReadiness.ready)}
                 onClick={() => runAction({ action: 'share_calendar' }, 'Content calendar shared with client.')}
                 className={btnGhost}
+                title={isBau && !calReadiness.ready ? calReadiness.reason : undefined}
               >
                 <Share2 size={12} /> Share calendar
               </button>
