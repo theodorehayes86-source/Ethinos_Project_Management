@@ -59,7 +59,7 @@ export function useAppTheme({ forceLight = false } = {}) {
     });
   }, []);
 
-  return { theme, isDark: theme === 'dark', setTheme, toggleTheme };
+  return { theme, isDark: !forceLight && theme === 'dark', setTheme, toggleTheme };
 }
 
 export function ThemeToggleButton({ isDark, onToggle, compact = false }) {
