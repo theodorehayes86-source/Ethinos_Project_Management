@@ -11,7 +11,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Megaphone, Plus, ChevronLeft, ChevronRight, FolderUp, Presentation, GitMerge,
   CheckCircle2, Users, Upload, Link2, ExternalLink, Download, Send, Eye, Lock,
-  FileSpreadsheet, FileText, Share2, CalendarDays, AlertTriangle, Check, Globe,
+  FileSpreadsheet, FileText, Share2, CalendarDays, AlertTriangle, Check, Globe, Mail,
 } from 'lucide-react';
 import {
   formatBytes, fmtInstant, isHttps, monthKey, validateCreativeFile, CREATIVE_ACCEPT, measureMediaFile,
@@ -73,6 +73,12 @@ export default function CampaignsWorkstreamPanel({
   const [deckUrl, setDeckUrl] = useState('');
   const [deckFile, setDeckFile] = useState(null);
   const [deckApproverUid, setDeckApproverUid] = useState(approvers[0]?.uid || '');
+
+  // Offline email deck approval state (agency side)
+  const [showOfflineApprove, setShowOfflineApprove] = useState(false);
+  const [offlineEmailLink, setOfflineEmailLink] = useState('');
+  const [offlineEmailFile, setOfflineEmailFile] = useState(null);
+  const [offlineEmailNote, setOfflineEmailNote] = useState('');
 
   // Merge & Calendar approval state
   const [mergeTargetBauId, setMergeTargetBauId] = useState(bauFlights[0]?.id || '');
@@ -224,6 +230,64 @@ export default function CampaignsWorkstreamPanel({
       await onRefresh();
     } catch (err) {
       setBannerError(err?.message || 'Could not submit campaign deck.');
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleApproveDeckOffline = async (e) => {
+    e.preventDefault();
+    if (!activeCampaign) return;
+    const trimmedLink = offlineEmailLink.trim();
+    if (!trimmedLink && !offlineEmailFile) {
+      setBannerError('Paste an HTTPS link to the approval email or upload the email file / screenshot.');
+      return;
+    }
+    if (trimmedLink && !isHttps(trimmedLink)) {
+      setBannerError('Approval email link must start with https://');
+      return;
+    }
+    if (offlineEmailFile) {
+      const check = validateWorkflowFile(offlineEmailFile);
+      if (!check.ok) { setBannerError(check.error); return; }
+    }
+    setBusyAction('approve_deck_offline');
+    setBannerError('');
+    setBannerSuccess('');
+    try {
+      let latestRevision = activeCampaign.revision;
+      let emailFileId = null;
+      let emailFileName = null;
+      if (offlineEmailFile) {
+        const up = await api.uploadWorkflowInput(client.id, activeCampaign.id, {
+          title: `Deck Approval Email — ${offlineEmailFile.name.replace(/\.[^.]+$/, '')}`,
+          category: 'other',
+          description: offlineEmailNote.trim() || 'Offline client deck approval email attachment',
+          file: offlineEmailFile,
+        });
+        if (up?.workflow) {
+          onWorkflowUpdated?.(up.workflow);
+          latestRevision = up.workflow.revision;
+        }
+        emailFileId = up?.input?.id || null;
+        emailFileName = up?.input?.fileName || offlineEmailFile.name;
+      }
+      const res = await api.workflowAction(client.id, activeCampaign.id, {
+        revision: latestRevision,
+        action: 'approve_deck_offline',
+        ...(trimmedLink ? { emailLink: trimmedLink } : {}),
+        ...(emailFileId ? { emailFileId, emailFileName } : {}),
+        ...(offlineEmailNote.trim() ? { emailNote: offlineEmailNote.trim() } : {}),
+      });
+      if (res?.workflow) onWorkflowUpdated?.(res.workflow);
+      setShowOfflineApprove(false);
+      setOfflineEmailLink('');
+      setOfflineEmailFile(null);
+      setOfflineEmailNote('');
+      setBannerSuccess('Campaign deck marked approved (offline email) with email proof attached. You can now merge content into the calendar.');
+      await onRefresh();
+    } catch (err) {
+      setBannerError(err?.message || 'Could not record offline deck approval.');
     } finally {
       setBusyAction('');
     }
@@ -753,12 +817,18 @@ export default function CampaignsWorkstreamPanel({
                         ? 'bg-red-50 text-red-700 border-red-200'
                         : 'bg-slate-100 text-slate-600 border-slate-200'
                 }`}>
-                  Deck Status: {deckApproved ? 'Approved by Client' : deckStatus === 'pending' ? 'Awaiting Client Approval' : deckStatus === 'changes_requested' ? 'Changes Requested' : 'Draft'}
+                  Deck Status: {deckApproved
+                    ? (deckApproval?.approvalSource === 'offline_email' ? 'Approved Offline (Email)' : 'Approved by Client')
+                    : deckStatus === 'pending'
+                      ? 'Awaiting Client Approval'
+                      : deckStatus === 'changes_requested'
+                        ? 'Changes Requested'
+                        : 'Draft'}
                 </span>
               </div>
 
               {(deckApproved || deckStatus === 'changes_requested' || deckStatus === 'pending') && deckApproval && (
-                <div className={`rounded-xl border px-3.5 py-2.5 text-xs space-y-1 ${
+                <div className={`rounded-xl border px-3.5 py-2.5 text-xs space-y-1.5 ${
                   deckApproved
                     ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
                     : deckStatus === 'changes_requested'
@@ -767,13 +837,40 @@ export default function CampaignsWorkstreamPanel({
                 }`}>
                   <p className="font-bold">
                     {deckApproved
-                      ? `Approved by ${deckApproval.decidedByName || 'Client'}${deckApproval.decidedAt ? ` on ${fmtDateTime(deckApproval.decidedAt)}` : ''}`
+                      ? deckApproval.approvalSource === 'offline_email'
+                        ? `Approved offline (agency recorded by ${deckApproval.decidedByName || 'Agency'}${deckApproval.decidedAt ? ` on ${fmtDateTime(deckApproval.decidedAt)}` : ''})`
+                        : `Approved by ${deckApproval.decidedByName || 'Client'}${deckApproval.decidedAt ? ` on ${fmtDateTime(deckApproval.decidedAt)}` : ''}`
                       : deckStatus === 'changes_requested'
                         ? `Changes requested by ${deckApproval.decidedByName || 'Client'}${deckApproval.decidedAt ? ` on ${fmtDateTime(deckApproval.decidedAt)}` : ''}`
                         : `Sent for client approval${deckApproval.requestedAt ? ` on ${fmtDateTime(deckApproval.requestedAt)}` : ''}`}
                   </p>
                   {deckApproval.feedback && (
                     <p className="text-slate-700 whitespace-pre-wrap">{deckApproval.feedback}</p>
+                  )}
+                  {(deckApproval.emailLink || deckApproval.emailFileId) && (
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      {deckApproval.emailLink && isHttps(deckApproval.emailLink) && (
+                        <a
+                          href={deckApproval.emailLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          data-testid="link-campaign-offline-approval-email"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-emerald-200 text-emerald-800 font-bold hover:bg-emerald-100 text-[11px]"
+                        >
+                          <Mail size={12} /> Open Approval Email <ExternalLink size={11} />
+                        </a>
+                      )}
+                      {deckApproval.emailFileId && (
+                        <button
+                          type="button"
+                          data-testid="button-download-offline-approval-email"
+                          onClick={() => api.downloadWorkflowFile?.(client.id, activeCampaign.id, 'inputs', deckApproval.emailFileId, deckApproval.emailFileName || 'approval-email', { download: true })}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-emerald-200 text-emerald-800 font-bold hover:bg-emerald-100 text-[11px]"
+                        >
+                          <Download size={12} /> {deckApproval.emailFileName || 'Download Attached Email'}
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               )}
@@ -874,27 +971,105 @@ export default function CampaignsWorkstreamPanel({
               )}
 
               {canEdit && decksList.length > 0 && !deckApproved && (
-                <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-3.5 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2 flex-1 min-w-[200px]">
-                    <span className="text-xs font-bold text-slate-700 shrink-0">Client Approver:</span>
-                    <select
-                      value={deckApproverUid}
-                      onChange={e => setDeckApproverUid(e.target.value)}
-                      className={`${inputCls} !py-1.5 text-xs`}
-                    >
-                      {approvers.length === 0 && <option value="">No client approver configured</option>}
-                      {approvers.map(a => <option key={a.uid} value={a.uid}>{a.name} ({a.email})</option>)}
-                    </select>
+                <div className="space-y-2.5">
+                  <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+                      <span className="text-xs font-bold text-slate-700 shrink-0">Client Approver:</span>
+                      <select
+                        value={deckApproverUid}
+                        onChange={e => setDeckApproverUid(e.target.value)}
+                        className={`${inputCls} !py-1.5 text-xs`}
+                      >
+                        {approvers.length === 0 && <option value="">No client approver configured</option>}
+                        {approvers.map(a => <option key={a.uid} value={a.uid}>{a.name} ({a.email})</option>)}
+                      </select>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        data-testid="button-campaign-submit-deck"
+                        disabled={busyAction === 'submit_deck'}
+                        onClick={handleSubmitDeck}
+                        className={btnPrimary}
+                      >
+                        <Send size={13} /> {busyAction === 'submit_deck' ? 'Sending...' : 'Send Campaign Deck for Approval'}
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="button-toggle-offline-deck-approval"
+                        onClick={() => { setShowOfflineApprove(s => !s); setBannerError(''); }}
+                        className={btnGhost}
+                      >
+                        <Mail size={13} /> {showOfflineApprove ? 'Close Offline Approval' : 'Approve Offline (Email)'}
+                      </button>
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    data-testid="button-campaign-submit-deck"
-                    disabled={busyAction === 'submit_deck'}
-                    onClick={handleSubmitDeck}
-                    className={btnPrimary}
-                  >
-                    <Send size={13} /> {busyAction === 'submit_deck' ? 'Sending...' : 'Send Campaign Deck for Approval'}
-                  </button>
+
+                  {showOfflineApprove && (
+                    <form
+                      onSubmit={handleApproveDeckOffline}
+                      data-testid="form-campaign-offline-deck-approval"
+                      className="rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 space-y-3"
+                    >
+                      <div>
+                        <p className="text-xs font-extrabold text-emerald-900 flex items-center gap-1.5">
+                          <Mail size={14} className="text-emerald-700" />
+                          Record Offline Client Deck Approval (Agency Side)
+                        </p>
+                        <p className="text-[11px] text-emerald-800 mt-0.5">
+                          Link the approval email thread or upload the email PDF / screenshot as proof so the campaign can move to Content &amp; Calendar.
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-700 mb-1">Approval Email Link (HTTPS)</label>
+                          <input
+                            type="url"
+                            data-testid="input-offline-approval-email-link"
+                            value={offlineEmailLink}
+                            onChange={e => setOfflineEmailLink(e.target.value)}
+                            placeholder="https://outlook.office.com/... or Drive / SharePoint link"
+                            className={inputCls}
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-700 mb-1">Or Attach Email File / Screenshot (PDF, PNG, JPG, DOCX)</label>
+                          <input
+                            type="file"
+                            data-testid="input-offline-approval-email-file"
+                            accept={WORKFLOW_FILE_ACCEPT}
+                            onChange={e => setOfflineEmailFile(e.target.files?.[0] || null)}
+                            className={`${inputCls} !py-1.5 text-xs bg-white`}
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">Approval Note (optional)</label>
+                        <input
+                          type="text"
+                          data-testid="input-offline-approval-note"
+                          value={offlineEmailNote}
+                          onChange={e => setOfflineEmailNote(e.target.value)}
+                          placeholder="e.g. Approved by client marketing lead via email on 17 Dec"
+                          maxLength={2000}
+                          className={inputCls}
+                        />
+                      </div>
+                      <div className="flex flex-wrap items-center justify-end gap-2">
+                        <button type="button" onClick={() => setShowOfflineApprove(false)} className={btnGhost}>
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          data-testid="button-campaign-approve-deck-offline"
+                          disabled={busyAction === 'approve_deck_offline' || (!offlineEmailLink.trim() && !offlineEmailFile)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 disabled:opacity-50"
+                        >
+                          <CheckCircle2 size={13} /> {busyAction === 'approve_deck_offline' ? 'Recording approval...' : 'Approve Deck (Offline Email)'}
+                        </button>
+                      </div>
+                    </form>
+                  )}
                 </div>
               )}
             </div>

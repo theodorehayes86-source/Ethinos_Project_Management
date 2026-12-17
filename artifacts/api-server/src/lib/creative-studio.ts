@@ -86,7 +86,7 @@ export type TrackerEvent = {
   actorId: string;
   actorName: string;
   actorSide: ActorSide;
-  category: "upload" | "approval" | "workflow" | "schedule";
+  category: "upload" | "approval" | "workflow" | "schedule" | "share";
   action: string;
   targetType: "workflow" | "input" | "deck" | "influencer_plan" | "calendar" | "deliverable" | "asset";
   targetId: string;
@@ -475,6 +475,10 @@ export function projectWorkflowApproval(raw: RecordData | null | undefined): Rec
     decidedByName: raw.decidedByName ? String(raw.decidedByName) : null,
     decidedBySide: raw.decidedBySide === "client" ? "client" : raw.decidedBySide === "agency" ? "agency" : null,
     feedback: typeof raw.feedback === "string" ? raw.feedback : "",
+    approvalSource: raw.approvalSource === "offline_email" ? "offline_email" : "portal",
+    emailLink: typeof raw.emailLink === "string" && raw.emailLink ? raw.emailLink : null,
+    emailFileId: typeof raw.emailFileId === "string" && raw.emailFileId ? raw.emailFileId : null,
+    emailFileName: typeof raw.emailFileName === "string" && raw.emailFileName ? raw.emailFileName : null,
   };
 }
 

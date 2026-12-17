@@ -963,9 +963,37 @@ export function WorkflowDetailPanel({
               </div>
             )}
             {approval.feedback && (
-              <p className="rounded-xl bg-white border border-red-200 text-red-800 px-3 py-2 whitespace-pre-wrap text-xs">
+              <p className={`rounded-xl bg-white border px-3 py-2 whitespace-pre-wrap text-xs ${
+                approval.status === 'approved' ? 'border-emerald-200 text-emerald-900' : 'border-red-200 text-red-800'
+              }`}>
                 {approval.feedback}
               </p>
+            )}
+            {approval.approvalSource === 'offline_email' && (
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-800">
+                  Offline email approval
+                </span>
+                {approval.emailLink && isHttps(approval.emailLink) && (
+                  <a
+                    href={approval.emailLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-700 hover:underline"
+                  >
+                    Open approval email <ExternalLink size={11} />
+                  </a>
+                )}
+                {approval.emailFileId && (
+                  <button
+                    type="button"
+                    onClick={() => api.downloadWorkflowFile?.(clientId, workflow.id, 'inputs', approval.emailFileId, approval.emailFileName || 'approval-email', { download: true })}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-700 hover:underline"
+                  >
+                    <Download size={11} /> {approval.emailFileName || 'Attached email'}
+                  </button>
+                )}
+              </div>
             )}
           </div>
         ) : (

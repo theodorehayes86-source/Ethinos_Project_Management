@@ -270,6 +270,7 @@ export function createStudioApi({ base, getToken }) {
     ensureBauWorkflow: (clientId) => call(`/clients/${enc(clientId)}/workflows/ensure-bau`, { method: 'POST', body: {} }),
     getWorkflow: (clientId, workflowId, { previewClient = false } = {}) => call(`/clients/${enc(clientId)}/workflows/${enc(workflowId)}${previewClient ? '?preview=client' : ''}`),
     workflowTracker: (clientId, workflowId, { previewClient = false } = {}) => call(`/clients/${enc(clientId)}/workflows/${enc(workflowId)}/tracker${previewClient ? '?preview=client' : ''}`),
+    clientChangelog: (clientId, { previewClient = false } = {}) => call(`/clients/${enc(clientId)}/changelog${previewClient ? '?preview=client' : ''}`),
     workflowAction: (clientId, workflowId, body) => call(`/clients/${enc(clientId)}/workflows/${enc(workflowId)}/actions`, { method: 'POST', body }),
     addWorkflowInputLink: (clientId, workflowId, body) => call(`/clients/${enc(clientId)}/workflows/${enc(workflowId)}/inputs/links`, { method: 'POST', body }),
     uploadWorkflowInput: async (clientId, workflowId, { file, title, category, description }, onProgress) => {

@@ -31,7 +31,7 @@ import CalendarImportModal from './CalendarImportModal.jsx';
 import BauWorkstreamPanel from './BauWorkstreamPanel.jsx';
 import CampaignsWorkstreamPanel from './CampaignsWorkstreamPanel.jsx';
 import ClientSharedInputsSection from './ClientSharedInputsSection.jsx';
-import { StampMeta, TrackerTable } from './StudioTracker.jsx';
+import { StampMeta, TrackerTable, ClientChangeLog } from './StudioTracker.jsx';
 import {
   WorkflowColorDot, WorkflowTypeBadge, PendingApprovalBadge, WorkflowStepper,
   WorkflowCreateModal, WorkflowEditModal, WorkflowDetailPanel,
@@ -729,8 +729,8 @@ export default function StudioWorkspace({ auth, apiBase, currentUser, api: injec
                     </button>
                   </div>
 
-                  {/* Two Workstream Split Cards: BAU | Campaigns */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3" role="tablist" aria-label="Client workstreams">
+                  {/* Three Workstream Split Cards: BAU | Campaigns | Change Log */}
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3" role="tablist" aria-label="Client workstreams">
                     <button
                       type="button"
                       role="tab"
@@ -739,7 +739,7 @@ export default function StudioWorkspace({ auth, apiBase, currentUser, api: injec
                       onClick={() => setWorkstream('bau')}
                       className={`text-left rounded-2xl border p-4 transition-all ${
                         workstream === 'bau'
-                          ? 'border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-200 shadow-xs'
+                          ? 'border-indigo-600 bg-indigo-50 ring-1 ring-indigo-200 shadow-xs'
                           : 'border-slate-200 bg-white hover:bg-slate-50'
                       }`}
                     >
@@ -750,10 +750,10 @@ export default function StudioWorkspace({ auth, apiBase, currentUser, api: injec
                           </div>
                           <div>
                             <p className="text-sm font-extrabold text-slate-900">BAU</p>
-                            <p className="text-[11px] text-slate-500">Excel calendar, mapped assets, deck & final approvals</p>
+                            <p className="text-[11px] text-slate-500">Excel calendar, mapped assets, deck &amp; final approvals</p>
                           </div>
                         </div>
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-700">
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-700 shrink-0">
                           {(items || []).filter(i => i.clientId === activeClientPageClient.id && !i.archived).length} posts
                         </span>
                       </div>
@@ -767,7 +767,7 @@ export default function StudioWorkspace({ auth, apiBase, currentUser, api: injec
                       onClick={() => setWorkstream('campaigns')}
                       className={`text-left rounded-2xl border p-4 transition-all ${
                         workstream === 'campaigns'
-                          ? 'border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-200 shadow-xs'
+                          ? 'border-indigo-600 bg-indigo-50 ring-1 ring-indigo-200 shadow-xs'
                           : 'border-slate-200 bg-white hover:bg-slate-50'
                       }`}
                     >
@@ -781,9 +781,34 @@ export default function StudioWorkspace({ auth, apiBase, currentUser, api: injec
                             <p className="text-[11px] text-slate-500">Deck first -&gt; content -&gt; calendar merge &amp; influencer plans</p>
                           </div>
                         </div>
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-700">
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-700 shrink-0">
                           {activeClientCampaignTracks.length} campaign{activeClientCampaignTracks.length === 1 ? '' : 's'}
                         </span>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={workstream === 'changelog'}
+                      data-testid="button-workstream-changelog"
+                      onClick={() => setWorkstream('changelog')}
+                      className={`text-left rounded-2xl border p-4 transition-all ${
+                        workstream === 'changelog'
+                          ? 'border-indigo-600 bg-indigo-50 ring-1 ring-indigo-200 shadow-xs'
+                          : 'border-slate-200 bg-white hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <div className={`h-8 w-8 rounded-xl flex items-center justify-center ${workstream === 'changelog' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'}`}>
+                            <Clock size={16} />
+                          </div>
+                          <div>
+                            <p className="text-sm font-extrabold text-slate-900">Change Log</p>
+                            <p className="text-[11px] text-slate-500">Timeline of all approvals, rejections, uploads &amp; shares</p>
+                          </div>
+                        </div>
                       </div>
                     </button>
                   </div>
@@ -803,7 +828,14 @@ export default function StudioWorkspace({ auth, apiBase, currentUser, api: injec
                   onWorkflowUpdated={(wf) => { upsertWorkflow(wf); loadWorkflows(); }}
                 />
 
-                {workstream === 'bau' ? (
+                {workstream === 'changelog' ? (
+                  <ClientChangeLog
+                    api={api}
+                    clientId={activeClientPageClient.id}
+                    clientName={activeClientPageClient.name}
+                    tz={boot?.configs?.[activeClientPageClient.id]?.timezone || 'Asia/Kolkata'}
+                  />
+                ) : workstream === 'bau' ? (
                   <BauWorkstreamPanel
                     api={api}
                     boot={boot}

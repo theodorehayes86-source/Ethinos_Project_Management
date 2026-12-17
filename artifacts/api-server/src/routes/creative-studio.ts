@@ -876,10 +876,34 @@ router.post("/clients/:clientId/deliverables/:id/actions", route(async (req, res
   }
   const item = await mutate(req, i => {
     if (i.archived && b.action !== "restore") fail(409, "Restore before changing this deliverable.");
-    if (b.action === "share") i.shared = true;
-    if (b.action === "unshare") { i.shared = false; invalidate(i); }
-    if (b.action === "archive") { i.archived = true; i.scheduled = null; i.reminderEpoch = Date.now(); }
-    if (b.action === "restore") { i.archived = false; i.reminderEpoch = Date.now(); }
+    if (b.action === "share") {
+      i.shared = true;
+      appendTrackerEvent(i, makeTrackerEvent({
+        at: Date.now(), actor, category: "share", action: "shared_with_client",
+        targetType: "deliverable", targetId: i.id, targetLabel: String(i.title || "Deliverable"),
+      }));
+    }
+    if (b.action === "unshare") {
+      i.shared = false; invalidate(i);
+      appendTrackerEvent(i, makeTrackerEvent({
+        at: Date.now(), actor, category: "share", action: "unshared_from_client",
+        targetType: "deliverable", targetId: i.id, targetLabel: String(i.title || "Deliverable"),
+      }));
+    }
+    if (b.action === "archive") {
+      i.archived = true; i.scheduled = null; i.reminderEpoch = Date.now();
+      appendTrackerEvent(i, makeTrackerEvent({
+        at: Date.now(), actor, category: "workflow", action: "archived",
+        targetType: "deliverable", targetId: i.id, targetLabel: String(i.title || "Deliverable"),
+      }));
+    }
+    if (b.action === "restore") {
+      i.archived = false; i.reminderEpoch = Date.now();
+      appendTrackerEvent(i, makeTrackerEvent({
+        at: Date.now(), actor, category: "workflow", action: "restored",
+        targetType: "deliverable", targetId: i.id, targetLabel: String(i.title || "Deliverable"),
+      }));
+    }
     if (b.action === "request_approval") {
       if (b.phase === "final") {
         if (linkedWorkflow) {
@@ -1525,6 +1549,42 @@ router.get("/clients/:clientId/workflows/:workflowId/tracker", route(async (req,
   res.json({ tracker });
 }));
 
+// Client-wide Change Log — aggregates ALL approvals, rejections, uploads, client shares, and workflow events
+router.get("/clients/:clientId/changelog", route(async (req, res) => {
+  const { clientId } = await scope(req);
+  const externalView = ctx(req).external || req.query.preview === "client";
+  const allWorkflows = values(await read(`creativeStudio/campaigns/${clientId}`))
+    .filter(w => !externalView || !w.archived);
+  const allItems = values(await read(`creativeStudio/items/${clientId}`))
+    .filter(i => !externalView || (i.shared && !i.archived));
+  const wfNameById = new Map(allWorkflows.map(w => [String(w.id), String(w.name || "Track")]));
+
+  const eventsById = new Map<string, RecordData>();
+  const addEvent = (ev: RecordData, contextLabel?: string) => {
+    if (!ev || typeof ev !== "object" || !ev.id) return;
+    const id = String(ev.id);
+    if (!eventsById.has(id)) {
+      eventsById.set(id, {
+        ...ev,
+        ...(contextLabel && !ev.contextLabel ? { contextLabel } : {}),
+      });
+    }
+  };
+
+  for (const wf of allWorkflows) {
+    const label = `${wf.workflowType === "bau" ? "BAU" : "Campaign"}: ${wf.name || "Track"}`;
+    for (const ev of values(wf.tracker)) addEvent(ev, label);
+  }
+  for (const item of allItems) {
+    const wfName = item.campaignId ? wfNameById.get(String(item.campaignId)) : null;
+    const label = wfName ? `${wfName} · ${item.title || "Post"}` : String(item.title || "Post");
+    for (const ev of values(item.tracker)) addEvent(ev, label);
+  }
+  await scope(req);
+  const events = [...eventsById.values()].sort((a, b) => Number(b.at ?? 0) - Number(a.at ?? 0));
+  res.json({ events });
+}));
+
 // Ensure a client has a default BAU workflow (allows both agency staff and assigned external clients to share client inputs immediately)
 router.post("/clients/:clientId/workflows/ensure-bau", route(async (req, res) => {
   const { clientId } = await scope(req);
@@ -1936,7 +1996,7 @@ function hasDeliverableAssetOrIdea(item: RecordData): boolean {
   return false;
 }
 
-// Workflow Actions: share_calendar, submit_calendar, submit_deck, decide, merge_to_calendar
+// Workflow Actions: share_calendar, submit_calendar, submit_deck, approve_deck_offline, decide, merge_to_calendar
 router.post("/clients/:clientId/workflows/:workflowId/actions", route(async (req, res) => {
   const { clientId } = await scope(req);
   const c = ctx(req);
@@ -1944,10 +2004,11 @@ router.post("/clients/:clientId/workflows/:workflowId/actions", route(async (req
   strict(req.body, [
     "revision", "action", "target", "approverUid", "decision", "feedback",
     "targetBauWorkflowId", "deliverableIds", "submitForApproval",
+    "emailLink", "emailNote", "emailFileId", "emailFileName",
   ]);
   const b = req.body;
   if (!Number.isInteger(b.revision) || b.revision < 1) fail(400, "Current revision required.");
-  if (!["share_calendar", "submit_calendar", "submit_deck", "decide", "merge_to_calendar"].includes(b.action)) {
+  if (!["share_calendar", "submit_calendar", "submit_deck", "approve_deck_offline", "decide", "merge_to_calendar"].includes(b.action)) {
     fail(400, "Unknown workflow action.");
   }
   if (b.action !== "decide") staff(req);
@@ -1957,6 +2018,14 @@ router.post("/clients/:clientId/workflows/:workflowId/actions", route(async (req
     if (!["approved", "changes_requested"].includes(b.decision)) fail(400, "Decision must be 'approved' or 'changes_requested'.");
   }
   const feedback = b.feedback === undefined ? "" : text(b.feedback, 5000);
+  const emailNote = b.emailNote === undefined ? "" : text(b.emailNote, 2000);
+  const emailLink = b.emailLink !== undefined && String(b.emailLink).trim() ? https(b.emailLink) : null;
+  const emailFileId = b.emailFileId !== undefined && String(b.emailFileId).trim() ? String(b.emailFileId).trim() : null;
+  const emailFileName = b.emailFileName !== undefined && String(b.emailFileName).trim() ? text(b.emailFileName, 200) : null;
+  if (b.action === "approve_deck_offline") {
+    if (emailFileId && !safeKey(emailFileId)) fail(400, "Invalid email attachment.");
+    if (!emailLink && !emailFileId) fail(400, "Attach an approval email link (HTTPS) or upload the approval email file.");
+  }
   if (b.action === "decide" && b.decision === "changes_requested" && !feedback) {
     fail(400, "Feedback is required when requesting changes.");
   }
@@ -2088,6 +2157,48 @@ router.post("/clients/:clientId/workflows/:workflowId/actions", route(async (req
         at: now, actor, category: "approval", action: "deck_submitted",
         targetType: "deck", targetId: w.id, targetLabel: `${w.name} — Deck`,
         details: { approverUid: b.approverUid, deckCount: decksList.length },
+      }));
+    }
+
+    if (b.action === "approve_deck_offline") {
+      if (wfType !== "campaign") {
+        fail(400, "Offline deck approval is only available on Campaign workflows.");
+      }
+      const decksList = values(w.decks);
+      if (!decksList.length) {
+        fail(400, "Upload or link a campaign deck before approving.");
+      }
+      if (emailFileId && !w.inputs?.[emailFileId]) {
+        fail(400, "Attached email file was not found on this campaign.");
+      }
+      for (const d of decksList) {
+        if (w.decks?.[d.id]) w.decks[d.id].shared = true;
+      }
+      const attachedFile = emailFileId ? w.inputs?.[emailFileId] : null;
+      w.approvals.deck = {
+        status: "approved",
+        approvalSource: "offline_email",
+        revision: Number(w.revision ?? 1) + 1,
+        approverUid: null,
+        requestedAt: w.approvals.deck?.requestedAt ?? now,
+        requestedAtIso: w.approvals.deck?.requestedAtIso ?? new Date(now).toISOString(),
+        requestedBy: w.approvals.deck?.requestedBy ?? actor.actorId,
+        requestedByName: w.approvals.deck?.requestedByName ?? actor.actorName,
+        requestedBySide: w.approvals.deck?.requestedBySide ?? actor.actorSide,
+        decidedAt: now,
+        decidedAtIso: new Date(now).toISOString(),
+        decidedBy: actor.actorId,
+        decidedByName: actor.actorName,
+        decidedBySide: actor.actorSide,
+        feedback: emailNote,
+        emailLink,
+        emailFileId: attachedFile ? emailFileId : null,
+        emailFileName: attachedFile ? (attachedFile.fileName || emailFileName || attachedFile.title) : null,
+      };
+      appendTrackerEvent(w, makeTrackerEvent({
+        at: now, actor, category: "approval", action: "deck_approved_offline",
+        targetType: "deck", targetId: w.id, targetLabel: `${w.name} — Deck (Offline Email Approval)`,
+        details: { approvalSource: "offline_email", emailLink, emailFileName: w.approvals.deck.emailFileName, note: emailNote },
       }));
     }
 
