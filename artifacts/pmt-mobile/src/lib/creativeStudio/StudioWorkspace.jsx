@@ -80,7 +80,7 @@ export default function StudioWorkspace({ auth, apiBase, currentUser, api: injec
   const [showArchived, setShowArchived] = useState(false);
   const initialLink = useRef(peekStudioLink()).current;
   const [selectedId, setSelectedId] = useState(() => initialLink?.item || null);
-  const [detailExpanded, setDetailExpanded] = useState(false);
+  const [detailExpanded, setDetailExpanded] = useState(true);
   const [stageNav, setStageNav] = useState(null); // { tab, stepId, seq }
   const [editing, setEditing] = useState(null); // {} for create, item for edit
   const [workflowsByClient, setWorkflowsByClient] = useState({});
@@ -426,17 +426,35 @@ export default function StudioWorkspace({ auth, apiBase, currentUser, api: injec
         </div>
       </div>
 
-      {mode === 'client' && (
-        <div data-testid="status-client-preview" className="mb-3 rounded-xl border border-indigo-100 bg-indigo-50 px-3 py-2 text-xs text-indigo-700 flex items-center gap-2">
-          <Eye size={13} /> Preview only: the client portal for the selected client(s), from the server's client projection. Your identity and permissions are unchanged.
-        </div>
-      )}
-
       {mode === 'client' ? (
-        <div data-testid="panel-studio-client-preview" className="bg-white rounded-2xl border border-slate-200 p-3 @3xl:p-5">
-          {previewClients.length === 0
-            ? <EmptyState icon={<Eye size={20} />} title="No client to preview" body="Select a client with Creative Studio enabled." />
-            : <PortalStudio key={previewClients.map(c => c.id).join('|')} auth={auth} api={previewApi} readOnly />}
+        <div
+          data-testid="panel-studio-client-preview"
+          className="fixed inset-0 z-[115] bg-slate-50 overflow-y-auto"
+        >
+          <div className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-slate-200 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+            <div data-testid="status-client-preview" className="flex items-center gap-2 text-xs text-indigo-700 font-semibold min-w-0">
+              <Eye size={14} className="shrink-0" />
+              <span className="truncate">Full-Screen Client Preview — Preview only (your identity and permissions are unchanged).</span>
+            </div>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <ClientSelect clients={enabledClients} value={clientF} onChange={selectClient} />
+              <button
+                type="button"
+                data-testid="button-exit-client-preview"
+                onClick={() => setMode('team')}
+                className={btnPrimary}
+              >
+                Exit Client Preview
+              </button>
+            </div>
+          </div>
+          <div className="max-w-7xl mx-auto p-4 sm:p-6">
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-xs">
+              {previewClients.length === 0
+                ? <EmptyState icon={<Eye size={20} />} title="No client to preview" body="Select a client with Creative Studio enabled." />
+                : <PortalStudio key={previewClients.map(c => c.id).join('|')} auth={auth} api={previewApi} readOnly />}
+            </div>
+          </div>
         </div>
       ) : (<>
 
@@ -835,27 +853,32 @@ export default function StudioWorkspace({ auth, apiBase, currentUser, api: injec
           </div>
 
           {selected && (
-            <div className="fixed inset-0 z-[110] bg-white overflow-y-auto @4xl:static @4xl:z-auto @4xl:bg-transparent @4xl:overflow-visible @4xl:sticky @4xl:top-3">
-              <Detail
-                key={selected.id}
-                item={selected}
-                api={api}
-                boot={boot}
-                mode={mode}
-                editable={editable.has(selected.clientId)}
-                clientName={clientName(selected.clientId)}
-                ownerName={ownerName}
-                campaign={campaignInfo(selected.clientId, selected.campaignId)}
-                currentUser={currentUser}
-                stageNav={stageNav}
-                expanded={detailExpanded}
-                onToggleExpand={() => setDetailExpanded(v => !v)}
-                onClose={() => { setSelectedId(null); setDetailExpanded(false); }}
-                onChange={upsert}
-                onEdit={() => setEditing(selected)}
-                onDuplicated={(d) => { upsert(d); setSelectedId(d.id); }}
-                onReload={loadItems}
-              />
+            <div className={detailExpanded
+              ? 'fixed inset-0 z-[120] bg-slate-50 overflow-y-auto p-3 sm:p-6'
+              : 'fixed inset-0 z-[110] bg-white overflow-y-auto @4xl:static @4xl:z-auto @4xl:bg-transparent @4xl:overflow-visible @4xl:sticky @4xl:top-3'
+            }>
+              <div className={detailExpanded ? 'max-w-7xl mx-auto' : ''}>
+                <Detail
+                  key={selected.id}
+                  item={selected}
+                  api={api}
+                  boot={boot}
+                  mode={mode}
+                  editable={editable.has(selected.clientId)}
+                  clientName={clientName(selected.clientId)}
+                  ownerName={ownerName}
+                  campaign={campaignInfo(selected.clientId, selected.campaignId)}
+                  currentUser={currentUser}
+                  stageNav={stageNav}
+                  expanded={detailExpanded}
+                  onToggleExpand={() => setDetailExpanded(v => !v)}
+                  onClose={() => { setSelectedId(null); setDetailExpanded(true); }}
+                  onChange={upsert}
+                  onEdit={() => setEditing(selected)}
+                  onDuplicated={(d) => { upsert(d); setSelectedId(d.id); }}
+                  onReload={loadItems}
+                />
+              </div>
             </div>
           )}
         </div>
@@ -1032,27 +1055,32 @@ export default function StudioWorkspace({ auth, apiBase, currentUser, api: injec
         </div>
 
         {selected ? (
-          <div className="fixed inset-0 z-[110] bg-white overflow-y-auto @4xl:static @4xl:z-auto @4xl:bg-transparent @4xl:overflow-visible @4xl:sticky @4xl:top-3">
-            <Detail
-              key={selected.id}
-              item={selected}
-              api={api}
-              boot={boot}
-              mode={mode}
-              editable={editable.has(selected.clientId)}
-              clientName={clientName(selected.clientId)}
-              ownerName={ownerName}
-              campaign={campaignInfo(selected.clientId, selected.campaignId)}
-              currentUser={currentUser}
-              stageNav={stageNav}
-              expanded={detailExpanded}
-              onToggleExpand={() => setDetailExpanded(v => !v)}
-              onClose={() => { setSelectedId(null); setDetailExpanded(false); }}
-              onChange={upsert}
-              onEdit={() => setEditing(selected)}
-              onDuplicated={(d) => { upsert(d); setSelectedId(d.id); }}
-              onReload={loadItems}
-            />
+          <div className={detailExpanded
+            ? 'fixed inset-0 z-[120] bg-slate-50 overflow-y-auto p-3 sm:p-6'
+            : 'fixed inset-0 z-[110] bg-white overflow-y-auto @4xl:static @4xl:z-auto @4xl:bg-transparent @4xl:overflow-visible @4xl:sticky @4xl:top-3'
+          }>
+            <div className={detailExpanded ? 'max-w-7xl mx-auto' : ''}>
+              <Detail
+                key={selected.id}
+                item={selected}
+                api={api}
+                boot={boot}
+                mode={mode}
+                editable={editable.has(selected.clientId)}
+                clientName={clientName(selected.clientId)}
+                ownerName={ownerName}
+                campaign={campaignInfo(selected.clientId, selected.campaignId)}
+                currentUser={currentUser}
+                stageNav={stageNav}
+                expanded={detailExpanded}
+                onToggleExpand={() => setDetailExpanded(v => !v)}
+                onClose={() => { setSelectedId(null); setDetailExpanded(true); }}
+                onChange={upsert}
+                onEdit={() => setEditing(selected)}
+                onDuplicated={(d) => { upsert(d); setSelectedId(d.id); }}
+                onReload={loadItems}
+              />
+            </div>
           </div>
         ) : (
           <div className="hidden @4xl:block rounded-3xl border border-dashed border-slate-200 p-8 text-center text-xs text-slate-400">

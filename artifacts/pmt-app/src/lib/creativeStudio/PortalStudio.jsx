@@ -595,20 +595,22 @@ export default function PortalStudio({ auth, apiBase, onRevoked, api: injectedAp
           </div>
 
           {showSplitDetail && (
-            <div className="@4xl:sticky @4xl:top-3">
-              <PortalDetail
-                key={open.id}
-                item={open}
-                api={api}
-                uid={uid}
-                readOnly={readOnly}
-                clientName={name(open.clientId)}
-                taxonomy={taxonomyFor(open.clientId)}
-                onBack={() => { setOpenId(null); setPreviewMinimised(false); }}
-                onMinimise={() => setPreviewMinimised(true)}
-                onChange={(d) => setItems(l => l.map(i => (i.id === d.id ? d : i)))}
-                onReload={load}
-              />
+            <div data-testid="overlay-portal-fullscreen-preview" className="fixed inset-0 z-[120] bg-slate-50 overflow-y-auto p-3 sm:p-6">
+              <div className="max-w-6xl mx-auto">
+                <PortalDetail
+                  key={open.id}
+                  item={open}
+                  api={api}
+                  uid={uid}
+                  readOnly={readOnly}
+                  clientName={name(open.clientId)}
+                  taxonomy={taxonomyFor(open.clientId)}
+                  onBack={() => { setOpenId(null); setPreviewMinimised(false); }}
+                  onMinimise={() => setPreviewMinimised(true)}
+                  onChange={(d) => setItems(l => l.map(i => (i.id === d.id ? d : i)))}
+                  onReload={load}
+                />
+              </div>
             </div>
           )}
         </div>
