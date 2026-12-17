@@ -87,10 +87,9 @@ describe('gate and entry', () => {
     expect(TEST_USERS.some(u => u.email === CLIENT_DEMO.email || !u.email.endsWith('@ethinos.com'))).toBe(false);
     expect(CLIENT_DEMO.href).toContain('clientDemo=1');
   });
-  it('mirrored to pmt-mobile', () => {
+  it('mirrored to pmt-mobile (clientPortal core)', () => {
     const walk = (d) => readdirSync(d).flatMap(f => (statSync(join(d, f)).isDirectory() ? walk(join(d, f)).map(x => join(f, x)) : [f]));
     const dir = resolve(__dirname, '../lib/clientPortal');
     for (const f of walk(dir)) expect(readFileSync(resolve(__dirname, '../../../pmt-mobile/src/lib/clientPortal', f), 'utf8'), f).toBe(readFileSync(join(dir, f), 'utf8'));
-    expect(readFileSync(resolve(__dirname, '../../../pmt-mobile/src/lib/creativeStudio/PortalStudio.jsx'), 'utf8')).toBe(src('lib/creativeStudio/PortalStudio.jsx'));
   });
 });

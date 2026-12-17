@@ -122,6 +122,11 @@ export function groupDeliverablesByCampaign(items, boot, clientNames) {
         clientName: clientNames?.[item.clientId] || item.clientId,
         campaignId,
         campaignName: isAlwaysOn ? ALWAYS_ON_CAMPAIGN_LABEL : (camp ? camp.name : 'Unassigned'),
+        workflowType: camp?.workflowType || (isAlwaysOn ? 'bau' : 'campaign'),
+        color: camp?.color || null,
+        stage: camp?.stage || null,
+        approvals: camp?.approvals || null,
+        mergedIntoCalendar: camp?.mergedIntoCalendar || null,
         isAlwaysOn,
         archived: camp?.archived === true,
         defaults: camp?.defaults || null,
@@ -254,11 +259,199 @@ export function createStudioApi({ base, getToken }) {
     messages: (clientId, id, thread) => call(`${item(clientId, id)}/messages/${thread}`),
     send: (clientId, id, thread, body) => call(`${item(clientId, id)}/messages/${thread}`, { method: 'POST', body }),
     activity: (clientId, id) => call(`${item(clientId, id)}/activity`),
+    deliverableTracker: (clientId, id) => call(`${item(clientId, id)}/tracker`),
     // Campaigns (staff-only)
     campaigns: (clientId) => call(`/clients/${enc(clientId)}/campaigns`),
     createCampaign: (clientId, body) => call(`/clients/${enc(clientId)}/campaigns`, { method: 'POST', body }),
     updateCampaign: (clientId, campaignId, body) => call(`/clients/${enc(clientId)}/campaigns/${enc(campaignId)}`, { method: 'PATCH', body }),
     campaignBulkAction: (clientId, campaignId, body) => call(`/clients/${enc(clientId)}/campaigns/${enc(campaignId)}/bulk-action`, { method: 'POST', body }),
+    // BAU & Campaign Workflows (staff & authorized external clients)
+    workflows: (clientId, { previewClient = false } = {}) => call(`/clients/${enc(clientId)}/workflows${previewClient ? '?preview=client' : ''}`),
+    getWorkflow: (clientId, workflowId, { previewClient = false } = {}) => call(`/clients/${enc(clientId)}/workflows/${enc(workflowId)}${previewClient ? '?preview=client' : ''}`),
+    workflowTracker: (clientId, workflowId, { previewClient = false } = {}) => call(`/clients/${enc(clientId)}/workflows/${enc(workflowId)}/tracker${previewClient ? '?preview=client' : ''}`),
+    workflowAction: (clientId, workflowId, body) => call(`/clients/${enc(clientId)}/workflows/${enc(workflowId)}/actions`, { method: 'POST', body }),
+    addWorkflowInputLink: (clientId, workflowId, body) => call(`/clients/${enc(clientId)}/workflows/${enc(workflowId)}/inputs/links`, { method: 'POST', body }),
+    uploadWorkflowInput: async (clientId, workflowId, { file, title, category, description }, onProgress) => {
+      const token = await getToken();
+      if (!token) throw new StudioApiError('Your session has ended. Sign in again.', 401);
+      const fd = new FormData();
+      if (title) fd.append('title', title);
+      if (category) fd.append('category', category);
+      if (description) fd.append('description', description);
+      fd.append('file', file, file.name);
+      return await new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', `${root}/clients/${enc(clientId)}/workflows/${enc(workflowId)}/inputs/upload`);
+        xhr.withCredentials = true;
+        xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+        xhr.upload.onprogress = (ev) => {
+          if (ev.lengthComputable && typeof onProgress === 'function') onProgress(Math.min(100, Math.round((ev.loaded / ev.total) * 100)));
+        };
+        xhr.onerror = () => reject(new StudioApiError('Upload failed due to a network error. You can retry safely.', 0));
+        xhr.onabort = () => reject(new StudioApiError('Upload was cancelled.', 0));
+        xhr.onload = () => {
+          let data = {};
+          try { data = JSON.parse(xhr.responseText || '{}'); } catch { /* ignore */ }
+          if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+          else reject(new StudioApiError(data?.error || `Upload failed (${xhr.status})`, xhr.status, data?.code || null));
+        };
+        xhr.send(fd);
+      });
+    },
+    addWorkflowDeckLink: (clientId, workflowId, body) => call(`/clients/${enc(clientId)}/workflows/${enc(workflowId)}/decks/links`, { method: 'POST', body }),
+    uploadWorkflowDeck: async (clientId, workflowId, { file, title, description, shared }, onProgress) => {
+      const token = await getToken();
+      if (!token) throw new StudioApiError('Your session has ended. Sign in again.', 401);
+      const fd = new FormData();
+      if (title) fd.append('title', title);
+      if (description) fd.append('description', description);
+      if (shared !== undefined) fd.append('shared', shared ? 'true' : 'false');
+      fd.append('file', file, file.name);
+      return await new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', `${root}/clients/${enc(clientId)}/workflows/${enc(workflowId)}/decks/upload`);
+        xhr.withCredentials = true;
+        xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+        xhr.upload.onprogress = (ev) => {
+          if (ev.lengthComputable && typeof onProgress === 'function') onProgress(Math.min(100, Math.round((ev.loaded / ev.total) * 100)));
+        };
+        xhr.onerror = () => reject(new StudioApiError('Upload failed due to a network error. You can retry safely.', 0));
+        xhr.onabort = () => reject(new StudioApiError('Upload was cancelled.', 0));
+        xhr.onload = () => {
+          let data = {};
+          try { data = JSON.parse(xhr.responseText || '{}'); } catch { /* ignore */ }
+          if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+          else reject(new StudioApiError(data?.error || `Upload failed (${xhr.status})`, xhr.status, data?.code || null));
+        };
+        xhr.send(fd);
+      });
+    },
+    updateWorkflowDeck: (clientId, workflowId, deckId, body) => call(`/clients/${enc(clientId)}/workflows/${enc(workflowId)}/decks/${enc(deckId)}`, { method: 'PATCH', body }),
+    addInfluencerPlanLink: (clientId, workflowId, body) => call(`/clients/${enc(clientId)}/workflows/${enc(workflowId)}/influencer-plans/links`, { method: 'POST', body }),
+    uploadInfluencerPlan: async (clientId, workflowId, { file, title, planKind, description, shared }, onProgress) => {
+      const token = await getToken();
+      if (!token) throw new StudioApiError('Your session has ended. Sign in again.', 401);
+      const fd = new FormData();
+      if (title) fd.append('title', title);
+      if (planKind) fd.append('planKind', planKind);
+      if (description) fd.append('description', description);
+      if (shared !== undefined) fd.append('shared', shared ? 'true' : 'false');
+      fd.append('file', file, file.name);
+      return await new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', `${root}/clients/${enc(clientId)}/workflows/${enc(workflowId)}/influencer-plans/upload`);
+        xhr.withCredentials = true;
+        xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+        xhr.upload.onprogress = (ev) => {
+          if (ev.lengthComputable && typeof onProgress === 'function') onProgress(Math.min(100, Math.round((ev.loaded / ev.total) * 100)));
+        };
+        xhr.onerror = () => reject(new StudioApiError('Upload failed due to a network error. You can retry safely.', 0));
+        xhr.onabort = () => reject(new StudioApiError('Upload was cancelled.', 0));
+        xhr.onload = () => {
+          let data = {};
+          try { data = JSON.parse(xhr.responseText || '{}'); } catch { /* ignore */ }
+          if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+          else reject(new StudioApiError(data?.error || `Upload failed (${xhr.status})`, xhr.status, data?.code || null));
+        };
+        xhr.send(fd);
+      });
+    },
+    updateInfluencerPlan: (clientId, workflowId, planId, body) => call(`/clients/${enc(clientId)}/workflows/${enc(workflowId)}/influencer-plans/${enc(planId)}`, { method: 'PATCH', body }),
+    downloadWorkflowFile: async (clientId, workflowId, section, fileId, fallbackName = 'file', { inline = false } = {}) => {
+      const token = await getToken();
+      if (!token) throw new StudioApiError('Your session has ended. Sign in again.', 401);
+      let resp;
+      try {
+        resp = await fetch(`${root}/clients/${enc(clientId)}/workflows/${enc(workflowId)}/files/${enc(section)}/${enc(fileId)}/download${inline ? '?inline=1' : ''}`, {
+          method: 'GET',
+          credentials: 'include',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+      } catch {
+        throw new StudioApiError('Connection lost while downloading file.', 0);
+      }
+      if (!resp.ok) {
+        const data = await resp.json().catch(() => ({}));
+        throw new StudioApiError(data?.error || `Download failed (${resp.status})`, resp.status, data?.code || null);
+      }
+      const blob = await resp.blob();
+      const cd = resp.headers.get('content-disposition') || '';
+      const match = cd.match(/filename="([^"]+)"/i);
+      return { blob, fileName: match?.[1] || fallbackName, mimeType: resp.headers.get('content-type') || blob.type || '' };
+    },
+    // Schema-based Calendar Import (staff-only)
+    calendarImportSchema: (clientId) => call(`/clients/${enc(clientId)}/calendar-import/template?format=json`),
+    downloadCalendarTemplate: async (clientId, format = 'xlsx') => {
+      const token = await getToken();
+      if (!token) throw new StudioApiError('Your session has ended. Sign in again.', 401);
+      let resp;
+      try {
+        resp = await fetch(`${root}/clients/${enc(clientId)}/calendar-import/template?format=${enc(format)}`, {
+          method: 'GET',
+          credentials: 'include',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+      } catch {
+        throw new StudioApiError('Connection lost while downloading template.', 0);
+      }
+      if (!resp.ok) {
+        const data = await resp.json().catch(() => ({}));
+        throw new StudioApiError(data?.error || `Template download failed (${resp.status})`, resp.status, data?.code || null);
+      }
+      const blob = await resp.blob();
+      const cd = resp.headers.get('content-disposition') || '';
+      const match = cd.match(/filename="([^"]+)"/i);
+      return { blob, fileName: match?.[1] || `creative-studio-calendar-template.${format}` };
+    },
+    previewCalendarImport: async (clientId, { file, workflowId, defaultOwnerId, defaultTimezone, columnMapping }) => {
+      const token = await getToken();
+      if (!token) throw new StudioApiError('Your session has ended. Sign in again.', 401);
+      const fd = new FormData();
+      if (workflowId) fd.append('workflowId', workflowId);
+      if (defaultOwnerId) fd.append('defaultOwnerId', defaultOwnerId);
+      if (defaultTimezone) fd.append('defaultTimezone', defaultTimezone);
+      if (columnMapping) fd.append('columnMapping', JSON.stringify(columnMapping));
+      fd.append('file', file, file.name);
+      let resp;
+      try {
+        resp = await fetch(`${root}/clients/${enc(clientId)}/calendar-import/preview`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { Authorization: `Bearer ${token}` },
+          body: fd,
+        });
+      } catch {
+        throw new StudioApiError('Connection lost while previewing import.', 0);
+      }
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new StudioApiError(data?.error || `Import preview failed (${resp.status})`, resp.status, data?.code || null);
+      return data;
+    },
+    commitCalendarImport: async (clientId, { file, workflowId, defaultOwnerId, defaultTimezone, columnMapping, skipInvalid = true }) => {
+      const token = await getToken();
+      if (!token) throw new StudioApiError('Your session has ended. Sign in again.', 401);
+      const fd = new FormData();
+      if (workflowId) fd.append('workflowId', workflowId);
+      if (defaultOwnerId) fd.append('defaultOwnerId', defaultOwnerId);
+      if (defaultTimezone) fd.append('defaultTimezone', defaultTimezone);
+      if (columnMapping) fd.append('columnMapping', JSON.stringify(columnMapping));
+      fd.append('skipInvalid', skipInvalid ? 'true' : 'false');
+      fd.append('file', file, file.name);
+      let resp;
+      try {
+        resp = await fetch(`${root}/clients/${enc(clientId)}/calendar-import/commit`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { Authorization: `Bearer ${token}` },
+          body: fd,
+        });
+      } catch {
+        throw new StudioApiError('Connection lost while importing calendar.', 0);
+      }
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new StudioApiError(data?.error || `Calendar import failed (${resp.status})`, resp.status, data?.code || null);
+      return data;
+    },
     // Repository (staff-only)
     repository: (clientId, opts = {}) => call(`/clients/${enc(clientId)}/repository${opts.includeTrashed ? '?includeTrashed=1' : ''}`),
     createRepoLink: (clientId, body) => call(`/clients/${enc(clientId)}/repository/links`, { method: 'POST', body }),
@@ -327,7 +520,7 @@ export function createStudioApi({ base, getToken }) {
   };
 }
 
-export const TYPES = ['Post', 'Carousel', 'Reel', 'Story', 'Video', 'Document'];
+export const TYPES = ['Post', 'Carousel', 'Reel', 'Story', 'Video', 'Document', 'Banner'];
 export const PLATFORMS = [
   'Instagram', 'Facebook', 'Google Display', 'YouTube', 'YouTube Shorts', 'LinkedIn',
   'X', 'Pinterest', 'Snapchat', 'Threads', 'TikTok',
@@ -336,6 +529,7 @@ export const ASSET_KINDS = [
   { id: 'main', label: 'Main post' },
   { id: 'slide', label: 'Carousel slide' },
   { id: 'cover', label: 'Reel cover' },
+  { id: 'banner', label: 'Banner' },
   { id: 'video', label: 'Video' },
   { id: 'image', label: 'Image' },
   { id: 'document', label: 'PDF document' },

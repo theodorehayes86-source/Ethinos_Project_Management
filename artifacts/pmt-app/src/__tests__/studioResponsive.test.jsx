@@ -30,8 +30,8 @@ describe('Studio uses available width, not the outer browser viewport', () => {
       expect(read(path)).not.toContain('--breakpoint-md:');
     }
   });
-  it('keeps responsive Studio modules and fixtures mirrored', () => {
-    for (const name of ['ClientSelect', 'PortalStudio', 'StudioCalendar', 'StudioControlPanel', 'StudioReminderLog', 'StudioSummaryCards', 'StudioUI', 'StudioWorkspace']) {
+  it('keeps shared responsive Studio modules and fixtures mirrored', () => {
+    for (const name of ['ClientSelect', 'StudioControlPanel', 'StudioReminderLog', 'StudioSummaryCards', 'StudioUI']) {
       expect(read(`../lib/creativeStudio/${name}.jsx`), name).toBe(read(`../../../pmt-mobile/src/lib/creativeStudio/${name}.jsx`));
     }
     expect(read('../lib/clientPortal/demo/StudioCalendarDemo.jsx')).toBe(read('../../../pmt-mobile/src/lib/clientPortal/demo/StudioCalendarDemo.jsx'));

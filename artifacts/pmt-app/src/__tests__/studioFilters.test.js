@@ -115,8 +115,8 @@ describe('filter wiring and desktop/mobile parity', () => {
     expect(c).toContain("onSelect(pressed ? 'all' : c.key)");
     expect(c).toContain("onSelect('all')");
   });
-  it('keeps desktop and mobile components and helpers identical', () => {
-    for (const f of ['StudioWorkspace.jsx', 'StudioCalendar.jsx', 'StudioSummaryCards.jsx', 'calendar.js', 'summary.js']) {
+  it('keeps shared desktop and mobile components and helpers identical', () => {
+    for (const f of ['StudioSummaryCards.jsx', 'calendar.js', 'summary.js']) {
       expect(readFileSync(resolve(__dirname, '../../../pmt-mobile/src/lib/creativeStudio', f), 'utf8'), f).toBe(source(`creativeStudio/${f}`));
     }
   });

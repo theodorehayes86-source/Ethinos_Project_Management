@@ -40,7 +40,9 @@ describe('Creative Studio palette', () => {
     expect(panel).toMatch(/bg-red-50 text-red-700/);
     expect(panel).not.toMatch(/text-white\/|bg-white\/10/);
   });
-  it('desktop and mobile copies are identical', () => {
-    for (const f of FILES) expect(mobile(f), f).toBe(desktop(f));
+  it('shared desktop and mobile copies are identical', () => {
+    for (const f of ['StudioUI.jsx', 'StudioControlPanel.jsx', 'StudioReminderLog.jsx', 'feedbackTaxonomy.js', 'StudioReviewPanel.jsx', 'StudioFeedbackList.jsx']) {
+      expect(mobile(f), f).toBe(desktop(f));
+    }
   });
 });

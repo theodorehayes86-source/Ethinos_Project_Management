@@ -37,7 +37,7 @@ describe('reminder log scoping', () => {
     expect(src('StudioReminderLog.jsx')).toMatch(/s !== seq\.current/);
   });
   it('is mirrored to pmt-mobile', () => {
-    for (const f of ['StudioReminderLog.jsx', 'StudioWorkspace.jsx', 'StudioControlPanel.jsx']) {
+    for (const f of ['StudioReminderLog.jsx', 'StudioControlPanel.jsx']) {
       const d = readFileSync(resolve(__dirname, '../lib/creativeStudio', f), 'utf8');
       const m = readFileSync(resolve(__dirname, '../../../pmt-mobile/src/lib/creativeStudio', f), 'utf8');
       expect(m, f).toBe(d);

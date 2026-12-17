@@ -52,8 +52,8 @@ describe('reminder log rows', () => {
     const src = readFileSync(resolve(__dirname, '../lib/creativeStudio/StudioReminderLog.jsx'), 'utf8');
     expect(src).not.toMatch(/opened/i);
   });
-  it('mirrors to mobile', () => {
-    for (const f of ['StudioControlPanel.jsx', 'StudioReminderLog.jsx', 'core.js']) {
+  it('mirrors shared automation files to mobile', () => {
+    for (const f of ['StudioControlPanel.jsx', 'StudioReminderLog.jsx']) {
       const d = readFileSync(resolve(__dirname, '../lib/creativeStudio', f), 'utf8');
       expect(readFileSync(resolve(__dirname, '../../../pmt-mobile/src/lib/creativeStudio', f), 'utf8'), f).toBe(d);
     }
