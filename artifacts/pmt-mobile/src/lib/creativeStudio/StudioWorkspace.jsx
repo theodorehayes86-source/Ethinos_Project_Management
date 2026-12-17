@@ -30,6 +30,7 @@ import CampaignPicker from './CampaignPicker.jsx';
 import CalendarImportModal from './CalendarImportModal.jsx';
 import BauWorkstreamPanel from './BauWorkstreamPanel.jsx';
 import CampaignsPlaceholderPanel from './CampaignsPlaceholderPanel.jsx';
+import ClientSharedInputsSection from './ClientSharedInputsSection.jsx';
 import { StampMeta, TrackerTable } from './StudioTracker.jsx';
 import {
   WorkflowColorDot, WorkflowTypeBadge, PendingApprovalBadge, WorkflowStepper,
@@ -717,6 +718,20 @@ export default function StudioWorkspace({ auth, apiBase, currentUser, api: injec
                     </button>
                   </div>
                 </section>
+
+                {/* Assets / Brief / PPT Shared by Client (uploaded via Client Portal or added by team) */}
+                <ClientSharedInputsSection
+                  api={api}
+                  clientId={activeClientPageClient.id}
+                  clientName={activeClientPageClient.name}
+                  workflow={activeClientBauWorkflow}
+                  workflows={workflowsByClient[activeClientPageClient.id] || boot?.campaigns?.[activeClientPageClient.id] || []}
+                  canUpload={editable.has(activeClientPageClient.id)}
+                  isClientPortal={false}
+                  readOnly={false}
+                  onEnsureWorkflow={() => ensureBauWorkflowForClient(activeClientPageClient)}
+                  onWorkflowUpdated={(wf) => { upsertWorkflow(wf); loadWorkflows(); }}
+                />
 
                 {workstream === 'bau' ? (
                   <BauWorkstreamPanel

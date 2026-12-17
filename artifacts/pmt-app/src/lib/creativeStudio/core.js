@@ -267,6 +267,7 @@ export function createStudioApi({ base, getToken }) {
     campaignBulkAction: (clientId, campaignId, body) => call(`/clients/${enc(clientId)}/campaigns/${enc(campaignId)}/bulk-action`, { method: 'POST', body }),
     // BAU & Campaign Workflows (staff & authorized external clients)
     workflows: (clientId, { previewClient = false } = {}) => call(`/clients/${enc(clientId)}/workflows${previewClient ? '?preview=client' : ''}`),
+    ensureBauWorkflow: (clientId) => call(`/clients/${enc(clientId)}/workflows/ensure-bau`, { method: 'POST', body: {} }),
     getWorkflow: (clientId, workflowId, { previewClient = false } = {}) => call(`/clients/${enc(clientId)}/workflows/${enc(workflowId)}${previewClient ? '?preview=client' : ''}`),
     workflowTracker: (clientId, workflowId, { previewClient = false } = {}) => call(`/clients/${enc(clientId)}/workflows/${enc(workflowId)}/tracker${previewClient ? '?preview=client' : ''}`),
     workflowAction: (clientId, workflowId, body) => call(`/clients/${enc(clientId)}/workflows/${enc(workflowId)}/actions`, { method: 'POST', body }),

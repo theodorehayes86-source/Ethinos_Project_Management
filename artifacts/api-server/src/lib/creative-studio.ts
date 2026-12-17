@@ -66,7 +66,7 @@ export const WORKFLOW_COLOR_PALETTE = [
 ] as const;
 
 export const WORKFLOW_INPUT_CATEGORIES = [
-  "content_sheet", "brief", "timeline", "range_board", "assets", "other",
+  "assets", "brief", "ppt", "content_sheet", "timeline", "range_board", "other",
 ] as const;
 export type WorkflowInputCategory = (typeof WORKFLOW_INPUT_CATEGORIES)[number];
 

@@ -198,6 +198,101 @@ export function createDemoStore({ now = () => Date.now() } = {}) {
       if (!studioClient(clientId)) deny();
       return { deliverables: clone(state.deliverables.filter(d => d.clientId === clientId && d.shared && !d.archived)) };
     },
+    workflows: async (clientId) => {
+      if (!studioClient(clientId)) deny();
+      state.workflows ??= {};
+      if (!state.workflows[clientId]) {
+        const c = DEMO_CLIENTS.find(x => x.id === clientId);
+        state.workflows[clientId] = [{
+          id: `demo-bau-${clientId}`,
+          clientId,
+          name: `${c?.name || 'Brand'} BAU`,
+          workflowType: 'bau',
+          color: '#4F46E5',
+          revision: 1,
+          archived: false,
+          calendarShared: true,
+          stage: 'calendar_shared',
+          decks: [],
+          inputs: [
+            {
+              id: `demo-client-brief-${clientId}`,
+              source: 'link',
+              category: 'brief',
+              title: 'Q4 Brand Guidelines & Campaign Brief',
+              description: 'Tone of voice, product priorities, and key dates.',
+              url: 'https://docs.google.com/document/d/demo-brand-brief',
+              uploadedAt: now() - 86400000,
+              uploadedByName: 'You (demo client)',
+              uploadedBySide: 'client',
+            },
+          ],
+          influencerPlans: [],
+          approvals: {},
+        }];
+      }
+      return { workflows: clone(state.workflows[clientId]) };
+    },
+    ensureBauWorkflow: async (clientId) => {
+      const { workflows } = await studioApi.workflows(clientId);
+      return { workflow: workflows[0] };
+    },
+    addWorkflowInputLink: async (clientId, wfId, { title, url, category, description }) => {
+      if (!studioClient(clientId)) deny();
+      const { workflows } = await studioApi.workflows(clientId);
+      const wf = state.workflows[clientId].find(w => w.id === wfId) || workflows[0];
+      const inp = {
+        id: `demo-inp-${Date.now()}`,
+        source: 'link',
+        category: category || 'assets',
+        title,
+        description: description || '',
+        url,
+        uploadedAt: now(),
+        uploadedByName: 'You (demo client)',
+        uploadedBySide: 'client',
+      };
+      wf.inputs = [...(wf.inputs || []), inp];
+      wf.revision += 1;
+      return { workflow: clone(wf), input: clone(inp) };
+    },
+    uploadWorkflowInput: async (clientId, wfId, { file, title, category, description }, onProgress) => {
+      if (!studioClient(clientId)) deny();
+      await studioApi.workflows(clientId);
+      const wf = state.workflows[clientId].find(w => w.id === wfId) || state.workflows[clientId][0];
+      const id = `demo-inp-${Date.now()}`;
+      state.demoBlobs ??= new Map();
+      state.demoBlobs.set(id, file);
+      if (onProgress) onProgress(100);
+      const inp = {
+        id,
+        source: 'upload',
+        category: category || 'assets',
+        title: title || file.name.replace(/\.[^.]+$/i, ''),
+        description: description || '',
+        fileName: file.name,
+        mimeType: file.type || 'application/octet-stream',
+        sizeBytes: file.size,
+        uploadedAt: now(),
+        uploadedByName: 'You (demo client)',
+        uploadedBySide: 'client',
+      };
+      wf.inputs = [...(wf.inputs || []), inp];
+      wf.revision += 1;
+      return { workflow: clone(wf), input: clone(inp) };
+    },
+    downloadWorkflowFile: async (_clientId, _wfId, _section, fileId, fallbackName) => {
+      const blob = state.demoBlobs?.get(fileId);
+      if (!blob) throw new DemoError('Download is available for files uploaded in this demo session.', 404);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fallbackName || 'download';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    },
     action: async (clientId, id, body) => {
       const d = state.deliverables.find(x => x.id === id && x.clientId === clientId);
       if (!d || !studioClient(clientId)) deny();

@@ -92,7 +92,41 @@ export function createDevTestStudioApi({ currentUser, clients: appClients = [] }
             uploadedByName: actorName,
           },
         ] : [],
-        inputs: [],
+        inputs: c.id === primaryClient.id ? [
+          {
+            id: 'client-inp-1',
+            source: 'link',
+            category: 'brief',
+            title: `${c.name} Monthly Brand Brief`,
+            description: 'Key product focus, festive offers, and brand tone guidelines.',
+            url: 'https://docs.google.com/document/d/demo-client-brand-brief',
+            uploadedAt: now - 86400000,
+            uploadedByName: 'Client Marketing Lead',
+            uploadedBySide: 'client',
+          },
+          {
+            id: 'client-inp-2',
+            source: 'link',
+            category: 'ppt',
+            title: 'Q4 Brand Strategy & Product Launch PPT',
+            description: 'Reference deck shared from the Client Portal.',
+            url: 'https://docs.google.com/presentation/d/demo-client-strategy-ppt',
+            uploadedAt: now - 43200000,
+            uploadedByName: 'Client Marketing Lead',
+            uploadedBySide: 'client',
+          },
+          {
+            id: 'client-inp-3',
+            source: 'link',
+            category: 'assets',
+            title: 'Raw Product Shoot Assets & Brand Kit',
+            description: 'High-res product PNGs, logos, and font pack.',
+            url: 'https://drive.google.com/drive/folders/demo-client-brand-assets',
+            uploadedAt: now - 21600000,
+            uploadedByName: 'Client Marketing Lead',
+            uploadedBySide: 'client',
+          },
+        ] : [],
         influencerPlans: [],
         approvals: {},
         tracker: [],
@@ -486,7 +520,82 @@ export function createDevTestStudioApi({ currentUser, clients: appClients = [] }
       wf.revision += 1;
       return { workflow: { ...wf }, deck };
     },
-    downloadWorkflowFile: async () => {},
+    downloadWorkflowFile: async (_clientId, _wfId, _section, fileId, fallbackName) => {
+      const blob = blobsByAssetId.get(fileId);
+      if (!blob) throw new Error('Sample file download is available for files uploaded in this test session.');
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fallbackName || 'download';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    },
+    ensureBauWorkflow: async (clientId) => {
+      const existing = (workflowsByClient[clientId] || []).find(w => !w.archived && w.workflowType === 'bau');
+      if (existing) return { workflow: { ...existing } };
+      const c = clients.find(x => x.id === clientId);
+      const wf = {
+        id: `bau-${clientId}-${Date.now()}`,
+        clientId,
+        name: `${c?.name || 'Client'} BAU`,
+        workflowType: 'bau',
+        color: '#4F46E5',
+        revision: 1,
+        archived: false,
+        calendarShared: false,
+        stage: 'calendar_draft',
+        decks: [],
+        inputs: [],
+        influencerPlans: [],
+        approvals: {},
+        tracker: [],
+      };
+      workflowsByClient[clientId] = [...(workflowsByClient[clientId] || []), wf];
+      return { workflow: { ...wf } };
+    },
+    addWorkflowInputLink: async (clientId, wfId, { title, url, category, description }) => {
+      const wf = (workflowsByClient[clientId] || []).find(w => w.id === wfId);
+      if (!wf) throw new Error('Workflow not found.');
+      const inp = {
+        id: `inp-${Date.now()}`,
+        source: 'link',
+        category: category || 'assets',
+        title,
+        description: description || '',
+        url,
+        uploadedAt: Date.now(),
+        uploadedByName: actorName,
+        uploadedBySide: 'agency',
+      };
+      wf.inputs = [...(wf.inputs || []), inp];
+      wf.revision += 1;
+      return { workflow: { ...wf }, input: inp };
+    },
+    uploadWorkflowInput: async (clientId, wfId, { file, title, category, description }, onProgress) => {
+      const wf = (workflowsByClient[clientId] || []).find(w => w.id === wfId);
+      if (!wf) throw new Error('Workflow not found.');
+      const id = `inp-${Date.now()}`;
+      blobsByAssetId.set(id, file);
+      if (onProgress) onProgress(100);
+      const inp = {
+        id,
+        source: 'upload',
+        category: category || 'assets',
+        title: title || file.name.replace(/\.[^.]+$/i, ''),
+        description: description || '',
+        fileName: file.name,
+        mimeType: file.type || 'application/octet-stream',
+        sizeBytes: file.size,
+        uploadedAt: Date.now(),
+        uploadedByName: actorName,
+        uploadedBySide: 'agency',
+      };
+      wf.inputs = [...(wf.inputs || []), inp];
+      wf.revision += 1;
+      return { workflow: { ...wf }, input: inp };
+    },
     workflowAction: async (clientId, wfId, body) => {
       const wf = (workflowsByClient[clientId] || []).find(w => w.id === wfId);
       if (!wf) throw new Error('Workflow not found.');

@@ -15,6 +15,7 @@ import {
 } from './WorkflowComponents.jsx';
 import { resolveWorkflowColor, countWorkflowPendingApprovals, fmtDateTime } from './workflows.js';
 import CampaignsPlaceholderPanel from './CampaignsPlaceholderPanel.jsx';
+import ClientSharedInputsSection from './ClientSharedInputsSection.jsx';
 
 const LAYOUT_KEY = 'flowpro_portal_studio_layout';
 const viewerTz = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata'; } catch { return 'Asia/Kolkata'; } };
@@ -295,6 +296,21 @@ export default function PortalStudio({ auth, apiBase, onRevoked, api: injectedAp
         />
       ) : (
       <>
+      {/* Assets / Brief / PPT Shared by Client — Clients can upload directly from Client Portal */}
+      {clients.length > 0 && (
+        <ClientSharedInputsSection
+          api={api}
+          clientId={activeWorkflow?.clientId || clients[0].id}
+          clientName={clients.length === 1 ? clients[0].name : ''}
+          workflow={activeWorkflow || workflows.find(w => !w.archived && w.workflowType === 'bau') || workflows[0] || null}
+          workflows={workflows}
+          canUpload={!readOnly}
+          isClientPortal={true}
+          readOnly={readOnly}
+          onWorkflowUpdated={upsertWorkflow}
+        />
+      )}
+
       {/* Client -> Campaign / BAU -> Assets Hierarchy Section */}
       {workflows.length > 0 && (
         <section data-testid="section-portal-workflow-hierarchy" aria-label="Campaign and BAU tracks" className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-3">

@@ -1502,6 +1502,47 @@ router.get("/clients/:clientId/workflows/:workflowId/tracker", route(async (req,
   res.json({ tracker });
 }));
 
+// Ensure a client has a default BAU workflow (allows both agency staff and assigned external clients to share client inputs immediately)
+router.post("/clients/:clientId/workflows/ensure-bau", route(async (req, res) => {
+  const { clientId } = await scope(req);
+  const c = ctx(req);
+  const existing = values(await read(`creativeStudio/campaigns/${clientId}`));
+  const bau = existing.find(w => w && !w.archived && resolveWorkflowType(w.workflowType, "campaign") === "bau");
+  if (bau) {
+    res.json({ workflow: projectWorkflow(bau, c.external) });
+    return;
+  }
+  const now = Date.now();
+  const id = randomUUID();
+  const name = "Monthly BAU";
+  const record: RecordData = {
+    id,
+    clientId,
+    name,
+    normalizedName: normalizeCampaignName(name),
+    workflowType: "bau",
+    color: resolveWorkflowColor("#4F46E5", existing),
+    stage: computeWorkflowStage({ workflowType: "bau" }),
+    calendarShared: false,
+    archived: false,
+    archivedAt: null,
+    defaults: {},
+    approvals: {},
+    mergedIntoCalendar: null,
+    inputs: {},
+    decks: {},
+    influencerPlans: {},
+    tracker: {},
+    revision: 1,
+    createdAt: now,
+    createdBy: c.uid,
+    updatedAt: now,
+    updatedBy: c.uid,
+  };
+  await db().ref(`creativeStudio/campaigns/${clientId}/${id}`).set(record);
+  res.status(201).json({ workflow: projectWorkflow(record, c.external) });
+}));
+
 // Workflow Inputs — BOTH agency staff AND assigned external clients
 router.post("/clients/:clientId/workflows/:workflowId/inputs/links", route(async (req, res) => {
   const { clientId } = await scope(req);

@@ -27,12 +27,13 @@ export function resolveWorkflowColor(raw) {
 }
 
 export const WORKFLOW_INPUT_CATEGORIES = [
-  { id: 'content_sheet', label: 'Content sheet (Excel / CSV)' },
+  { id: 'assets', label: 'Assets (Images / Videos / Brand Kit)' },
   { id: 'brief', label: 'Brief (Word / PDF)' },
+  { id: 'ppt', label: 'PPT / Presentation' },
+  { id: 'content_sheet', label: 'Content Sheet (Excel / CSV)' },
   { id: 'timeline', label: 'Timeline (PPT / PDF)' },
-  { id: 'range_board', label: 'Range board' },
-  { id: 'assets', label: 'Reference assets' },
-  { id: 'other', label: 'Other input' },
+  { id: 'range_board', label: 'Range Board' },
+  { id: 'other', label: 'Other' },
 ];
 
 export const INFLUENCER_PLAN_KINDS = [
