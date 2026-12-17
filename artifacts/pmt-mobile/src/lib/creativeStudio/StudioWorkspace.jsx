@@ -47,12 +47,13 @@ const nowMonth = () => utcToLocal(new Date().toISOString(), 'Asia/Kolkata').date
 const shiftMonth = (m, d) => { const [y, mo] = m.split('-').map(Number); const t = new Date(Date.UTC(y, mo - 1 + d, 1)); return `${t.getUTCFullYear()}-${String(t.getUTCMonth() + 1).padStart(2, '0')}`; };
 const monthTitle = (m) => { const [y, mo] = m.split('-').map(Number); return new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(Date.UTC(y, mo - 1, 1))); };
 const dayTitle = (k) => { const [y, m, d] = k.split('-').map(Number); return new Intl.DateTimeFormat('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(Date.UTC(y, m - 1, d))); };
-const PREF_KEY = 'flowpro_creative_studio_view';
+const PREF_KEY = 'flowpro_creative_studio_view_v2';
 
 function loadPrefs() { try { return JSON.parse(sessionStorage.getItem(PREF_KEY) || '{}'); } catch { return {}; } }
 
-export default function StudioWorkspace({ auth, apiBase, currentUser }) {
-  const api = useMemo(() => createStudioApi({ base: apiBase, getToken: async () => (auth.currentUser ? auth.currentUser.getIdToken() : null) }), [auth, apiBase]);
+export default function StudioWorkspace({ auth, apiBase, currentUser, api: injectedApi }) {
+  const realApi = useMemo(() => (injectedApi ? null : createStudioApi({ base: apiBase, getToken: async () => (auth.currentUser ? auth.currentUser.getIdToken() : null) })), [auth, apiBase, injectedApi]);
+  const api = injectedApi || realApi;
   const prefs = useRef(loadPrefs()).current;
   const [boot, setBoot] = useState(null);
   const [bootError, setBootError] = useState('');

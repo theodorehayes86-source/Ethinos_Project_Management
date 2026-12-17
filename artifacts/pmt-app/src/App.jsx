@@ -20,6 +20,7 @@ import Sidebar from './PMT/Sidebar';
 import StudioWorkspace from './lib/creativeStudio/StudioWorkspace.jsx';
 import { createStudioApi, peekStudioLink } from './lib/creativeStudio/core.js';
 import { watchStudioAccess } from './lib/creativeStudio/access.js';
+import { createDevTestStudioApi } from './lib/creativeStudio/devTestStudioApi.js';
 import Notifications from './PMT/Notifications';
 import ProfileDropdown from './PMT/ProfileDropdown';
 import LoginView from './PMT/LoginView';
@@ -1640,9 +1641,19 @@ const App = () => {
   const isTestMode = !!testModeUserId;
   const canSeeAllMetricsData = metricsAllDataRoles.includes(currentUser?.role);
   const canSeeAllReportsData = reportsAllDataRoles.includes(currentUser?.role);
+  const isDevTestStudio = Boolean(import.meta.env.DEV && isTestMode && !firebaseUser && currentUser?.id);
+  const devTestStudioApi = useMemo(
+    () => (isDevTestStudio ? createDevTestStudioApi({ currentUser, clients }) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [isDevTestStudio, currentUser?.id]
+  );
   // Creative Studio capabilities come from the server so nav and API scope agree.
   const [studioCaps, setStudioCaps] = useState({ nav: false, manage: false, loaded: false });
   useEffect(() => {
+    if (isDevTestStudio) {
+      setStudioCaps({ nav: true, manage: ['Admin', 'Super Admin'].includes(currentUser?.role), loaded: true });
+      return;
+    }
     if (!firebaseUser || !currentUser?.id) { setStudioCaps({ nav: false, manage: false, loaded: false }); return; }
     const api = createStudioApi({ base: import.meta.env.VITE_API_BASE_URL || '/api', getToken: () => firebaseUser.getIdToken() });
     let initial = true;
@@ -1652,7 +1663,7 @@ const App = () => {
       if (initial && !caps.error && caps.nav && peekStudioLink()) { setSelectedClient(null); setActiveTab('studio'); }
       if (!caps.error) initial = false;
     });
-  }, [firebaseUser, currentUser?.id]);
+  }, [firebaseUser, currentUser?.id, currentUser?.role, isDevTestStudio]);
   const canSeeStudio = studioCaps.nav;
   const canManageStudio = studioCaps.manage;
   const canSeeControlCenter = canManageClientPortal(currentUser?.role) || Object.values(controlCenterTabAccess).some(roles => (roles || []).includes(currentUser?.role)) || canManageStudio;
@@ -2303,7 +2314,12 @@ const App = () => {
           )}
 
           {activeTab === 'studio' && !selectedClient && canSeeStudio && (
-            <StudioWorkspace auth={auth} apiBase={import.meta.env.VITE_API_BASE_URL || '/api'} currentUser={currentUser} />
+            <StudioWorkspace
+              auth={auth}
+              apiBase={import.meta.env.VITE_API_BASE_URL || '/api'}
+              currentUser={currentUser}
+              api={devTestStudioApi}
+            />
           )}
 
           {activeTab === 'master-data' && !selectedClient && canSeeControlCenter && (
