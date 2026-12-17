@@ -308,7 +308,7 @@
   background-color: #3A3A44 !important;
 }
 
-/* Borders & Dividers (includes divide-slate-50 / border-slate-50 to eliminate white lines in Team Workload) */
+/* Borders & Dividers (Tailwind v4 uses :not(:last-child) for divide-y, so target all direct children) */
 [data-theme="dark"] .border-slate-50,
 [data-theme="dark"] .border-slate-100,
 [data-theme="dark"] .border-slate-200,
@@ -317,12 +317,40 @@
 [data-theme="dark"] .border-gray-100,
 [data-theme="dark"] .border-gray-200,
 [data-theme="dark"] [class*="border-white/"],
-[data-theme="dark"] .divide-slate-50 > :not(:first-child),
-[data-theme="dark"] .divide-slate-100 > :not(:first-child),
-[data-theme="dark"] .divide-slate-200 > :not(:first-child),
-[data-theme="dark"] .divide-gray-50 > :not(:first-child),
-[data-theme="dark"] .divide-gray-100 > :not(:first-child) {
-  border-color: #2D2D38 !important;
+[data-theme="dark"] [class*="divide-slate-"] > *,
+[data-theme="dark"] [class*="divide-gray-"] > * {
+  border-color: #2A2A36 !important;
+}
+
+/* Remove pastel-white ring-*-100 outlines in dark mode & unify Control Center role pills */
+[data-theme="dark"] .ring-red-100,
+[data-theme="dark"] .ring-orange-100,
+[data-theme="dark"] .ring-emerald-100,
+[data-theme="dark"] .ring-slate-100,
+[data-theme="dark"] .ring-indigo-100,
+[data-theme="dark"] .ring-blue-100,
+[data-theme="dark"] .ring-amber-100 {
+  --tw-ring-color: transparent !important;
+}
+[data-theme="dark"] .rounded-full.ring-2.bg-red-600 {
+  background-color: #3A1918 !important;
+  color: #FF847A !important;
+  box-shadow: inset 0 0 0 1px #E65144 !important;
+}
+[data-theme="dark"] .rounded-full.ring-2.bg-orange-500 {
+  background-color: #362F12 !important;
+  color: #F1DD55 !important;
+  box-shadow: inset 0 0 0 1px #C9B53E !important;
+}
+[data-theme="dark"] .rounded-full.ring-2.bg-emerald-500 {
+  background-color: #14331C !important;
+  color: #5EE03E !important;
+  box-shadow: inset 0 0 0 1px #4EC32E !important;
+}
+[data-theme="dark"] .rounded-full.ring-2.bg-slate-500 {
+  background-color: #262E45 !important;
+  color: #C7D0E8 !important;
+  box-shadow: inset 0 0 0 1px #4A5578 !important;
 }
 
 /* High-contrast Text Hierarchy (never dark text on dark surfaces, never muddy gray) */
