@@ -399,55 +399,53 @@ export default function ClientSharedInputsSection({
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+        <ul data-testid="list-client-shared-inputs" className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white overflow-hidden">
           {filteredInputs.map(inp => {
             const meta = CATEGORY_SHORT[inp.category] || CATEGORY_SHORT.other;
             const CatIcon = meta.icon;
             const fromClient = inp.uploadedBySide === 'client';
             return (
-              <div
+              <li
                 key={inp.id}
                 data-testid={`card-client-shared-input-${inp.id}`}
-                className="rounded-xl border border-slate-200 bg-slate-50/50 hover:bg-white p-3 transition-colors flex flex-col justify-between gap-2.5"
+                className="px-3.5 py-2.5 hover:bg-slate-50 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
               >
-                <div className="space-y-1.5 min-w-0">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                  <span className={`mt-0.5 inline-flex items-center justify-center h-7 w-7 rounded-lg border shrink-0 ${meta.tone}`}>
+                    <CatIcon size={13} />
+                  </span>
+                  <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border ${meta.tone}`}>
-                        <CatIcon size={11} /> {meta.label}
+                      <p className="text-xs font-extrabold text-slate-900 break-words">{inp.title}</p>
+                      <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold border ${meta.tone}`}>
+                        {meta.label}
                       </span>
-                      <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
                         fromClient ? 'bg-emerald-100 text-emerald-800' : 'bg-indigo-100 text-indigo-800'
                       }`}>
-                        {fromClient ? 'Shared by Client' : 'Shared by Ethinos'}
+                        {fromClient ? 'Client' : 'Ethinos'}
                       </span>
                     </div>
-                    <span className="text-[10px] text-slate-400 shrink-0">
-                      {inp.uploadedAt ? fmtDateTime(inp.uploadedAt) : ''}
-                    </span>
+                    {inp.description && (
+                      <p className="text-[11px] text-slate-600 break-words">{inp.description}</p>
+                    )}
+                    <p className="text-[11px] text-slate-400 truncate">
+                      {inp.source === 'upload'
+                        ? `${inp.fileName || 'Uploaded file'}${inp.sizeBytes ? ` · ${formatBytes(inp.sizeBytes)}` : ''}`
+                        : inp.url}
+                      {' · '}By {inp.uploadedByName || (fromClient ? 'Client' : 'Ethinos')}
+                      {inp.uploadedAt ? ` · ${fmtDateTime(inp.uploadedAt)}` : ''}
+                    </p>
                   </div>
-
-                  <p className="text-xs font-extrabold text-slate-900 break-words">{inp.title}</p>
-                  {inp.description && (
-                    <p className="text-[11px] text-slate-600 break-words">{inp.description}</p>
-                  )}
-                  <p className="text-[11px] text-slate-400 truncate">
-                    {inp.source === 'upload'
-                      ? `${inp.fileName || 'Uploaded file'}${inp.sizeBytes ? ` · ${formatBytes(inp.sizeBytes)}` : ''}`
-                      : inp.url}
-                  </p>
                 </div>
 
-                <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-200/70">
-                  <span className="text-[10px] font-semibold text-slate-500 truncate">
-                    By {inp.uploadedByName || (fromClient ? 'Client' : 'Ethinos')}
-                  </span>
+                <div className="flex items-center gap-2 shrink-0 sm:pl-2">
                   {inp.source === 'link' && inp.url && isHttps(inp.url) ? (
                     <a
                       href={inp.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-indigo-400 text-[11px] font-bold text-indigo-700 shrink-0"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-indigo-400 text-[11px] font-bold text-indigo-700 shrink-0"
                     >
                       <ExternalLink size={11} /> Open link
                     </a>
@@ -456,16 +454,16 @@ export default function ClientSharedInputsSection({
                       type="button"
                       disabled={downloadingId === inp.id}
                       onClick={() => handleDownload(inp)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-indigo-400 text-[11px] font-bold text-indigo-700 shrink-0 disabled:opacity-50"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-indigo-400 text-[11px] font-bold text-indigo-700 shrink-0 disabled:opacity-50"
                     >
                       <Download size={11} /> {downloadingId === inp.id ? 'Downloading...' : 'Download'}
                     </button>
                   )}
                 </div>
-              </div>
+              </li>
             );
           })}
-        </div>
+        </ul>
       )}
     </section>
   );
