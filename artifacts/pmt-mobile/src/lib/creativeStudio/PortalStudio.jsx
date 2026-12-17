@@ -281,19 +281,119 @@ export default function PortalStudio({ auth, apiBase, onRevoked, api: injectedAp
         >
           <div>
             <p className="text-xs font-extrabold text-slate-900">Campaigns</p>
-            <p className="text-[11px] text-slate-500">Separate campaign workstream — coming next</p>
+            <p className="text-[11px] text-slate-500">Campaign decks, brief uploads, merged calendar &amp; influencer plans</p>
           </div>
-          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 shrink-0">
-            Coming Next
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-700 shrink-0">
+            {workflows.filter(w => w.workflowType !== 'bau').length} campaign{workflows.filter(w => w.workflowType !== 'bau').length === 1 ? '' : 's'}
           </span>
         </button>
       </div>
 
       {portalWorkstream === 'campaigns' ? (
-        <CampaignsPlaceholderPanel
-          clientName={clients.length === 1 ? clients[0].name : 'your brand'}
-          onSwitchToBau={() => setPortalWorkstream('bau')}
-        />
+        <div data-testid="section-portal-campaigns" className="space-y-4">
+          {workflows.filter(w => w.workflowType !== 'bau').length === 0 ? (
+            <EmptyState
+              icon={<Layers size={20} />}
+              title="No active campaigns yet"
+              body="When your Ethinos team creates a campaign, you will see campaign briefs, decks, merged calendars, and influencer plans here."
+            />
+          ) : (
+            <section className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
+                  <Layers size={14} className="text-indigo-600 shrink-0" />
+                  <span>Campaigns ({workflows.filter(w => w.workflowType !== 'bau').length})</span>
+                </div>
+                {activeWorkflow && activeWorkflow.workflowType !== 'bau' && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedWorkflowId(null)}
+                    className={`${btnGhost} !py-1 !px-2.5 text-[11px]`}
+                  >
+                    All campaigns
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 @xl:grid-cols-2 @4xl:grid-cols-3 gap-2">
+                {workflows.filter(w => w.workflowType !== 'bau').map(wf => {
+                  const wfItems = (items || []).filter(i => i.clientId === wf.clientId && i.campaignId === wf.id);
+                  const pending = countWorkflowPendingApprovals(wf, wfItems, { uid, external: true, readOnly });
+                  const wfColor = resolveWorkflowColor(wf.color);
+                  const isSelected = selectedWorkflowId === wf.id;
+                  const infCount = (wf.influencerPlans || []).length;
+                  return (
+                    <button
+                      key={wf.id}
+                      type="button"
+                      data-testid={`card-portal-campaign-${wf.id}`}
+                      onClick={() => setSelectedWorkflowId(isSelected ? null : wf.id)}
+                      className={`text-left rounded-xl border p-2.5 transition-all space-y-2 ${
+                        isSelected
+                          ? 'border-indigo-600 bg-indigo-50 ring-1 ring-indigo-200'
+                          : pending.total > 0
+                            ? 'border-amber-300 bg-amber-50 hover:border-amber-400'
+                            : 'border-slate-200 bg-white hover:bg-slate-50'
+                      }`}
+                      style={{ borderLeftWidth: '4px', borderLeftColor: wfColor }}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <WorkflowColorDot color={wfColor} />
+                            <WorkflowTypeBadge workflowType="campaign" />
+                          </div>
+                          <p className="text-sm font-bold text-slate-900 truncate mt-1">{wf.name}</p>
+                          {(wf.startDate || wf.endDate) && (
+                            <p className="text-[10px] font-semibold text-slate-500 mt-0.5">{formatFlightRange(wf.startDate, wf.endDate)}</p>
+                          )}
+                        </div>
+                        <PendingApprovalBadge count={pending.total} label="Action" />
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-[10px] font-semibold text-slate-500">
+                        <WorkflowStepper workflow={wf} deliverables={wfItems} compact />
+                        <span className="shrink-0">
+                          {wfItems.length} post{wfItems.length === 1 ? '' : 's'}
+                          {infCount > 0 ? ` · ${infCount} influencer plan${infCount === 1 ? '' : 's'}` : ''}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {activeWorkflow && activeWorkflow.workflowType !== 'bau' && (
+                <div className="pt-2 space-y-3">
+                  <ClientSharedInputsSection
+                    api={api}
+                    clientId={activeWorkflow.clientId}
+                    clientName={name(activeWorkflow.clientId)}
+                    workflow={activeWorkflow}
+                    workflows={[activeWorkflow]}
+                    canUpload={!readOnly}
+                    isClientPortal={true}
+                    readOnly={readOnly}
+                    onWorkflowUpdated={upsertWorkflow}
+                  />
+                  <WorkflowDetailPanel
+                    api={api}
+                    boot={{ clients, approvers: [], configs: {} }}
+                    workflow={activeWorkflow}
+                    deliverables={(items || []).filter(i => i.clientId === activeWorkflow.clientId && i.campaignId === activeWorkflow.id)}
+                    allWorkflows={workflows}
+                    editable={false}
+                    clientName={name(activeWorkflow.clientId)}
+                    isClientView={true}
+                    readOnly={readOnly}
+                    onClose={() => setSelectedWorkflowId(null)}
+                    onUpdated={upsertWorkflow}
+                    onOpenDeliverable={(id) => setOpenId(id)}
+                  />
+                </div>
+              )}
+            </section>
+          )}
+        </div>
       ) : (
       <>
       {/* Assets / Brief / PPT Shared by Client — Clients can upload directly from Client Portal */}

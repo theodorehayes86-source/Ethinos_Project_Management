@@ -29,7 +29,7 @@ import StudioRepository from './StudioRepository.jsx';
 import CampaignPicker from './CampaignPicker.jsx';
 import CalendarImportModal from './CalendarImportModal.jsx';
 import BauWorkstreamPanel from './BauWorkstreamPanel.jsx';
-import CampaignsPlaceholderPanel from './CampaignsPlaceholderPanel.jsx';
+import CampaignsWorkstreamPanel from './CampaignsWorkstreamPanel.jsx';
 import ClientSharedInputsSection from './ClientSharedInputsSection.jsx';
 import { StampMeta, TrackerTable } from './StudioTracker.jsx';
 import {
@@ -86,6 +86,7 @@ export default function StudioWorkspace({ auth, apiBase, currentUser, api: injec
   const [workflowsByClient, setWorkflowsByClient] = useState({});
   const [selectedWorkflowId, setSelectedWorkflowId] = useState(null);
   const [selectedBauFlightId, setSelectedBauFlightId] = useState(null);
+  const [selectedCampaignWorkstreamId, setSelectedCampaignWorkstreamId] = useState(null);
   const [creatingWorkflowClientId, setCreatingWorkflowClientId] = useState(null);
   const [editingWorkflow, setEditingWorkflow] = useState(null);
   const [importingCalendar, setImportingCalendar] = useState(null); // { clientId, workflowId } | null
@@ -347,6 +348,23 @@ export default function StudioWorkspace({ auth, apiBase, currentUser, api: injec
     return created;
   }, [api, upsertWorkflow, loadWorkflows]);
 
+  const createCampaignTrack = useCallback(async (client, { name, startDate, endDate, color }) => {
+    const res = await api.createCampaign(client.id, {
+      name,
+      workflowType: 'campaign',
+      color,
+      startDate: startDate || null,
+      endDate: endDate || null,
+    });
+    const created = res?.campaign || res?.workflow;
+    if (created) {
+      upsertWorkflow(created);
+      setSelectedCampaignWorkstreamId(created.id);
+      await loadWorkflows();
+    }
+    return created;
+  }, [api, upsertWorkflow, loadWorkflows]);
+
   if (bootError && !boot) return <div className="p-6 max-w-lg"><ErrorBanner message={bootError} onRetry={loadBoot} /></div>;
   if (!boot) return <div className="p-4 @3xl:p-6 space-y-4"><div className="h-24 rounded-3xl bg-slate-100 animate-pulse" /><SkeletonList /></div>;
   if (enabledClients.length === 0) {
@@ -378,6 +396,10 @@ export default function StudioWorkspace({ auth, apiBase, currentUser, api: injec
   const activeClientBauFlights = activeClientPageClient
     ? (workflowsByClient[activeClientPageClient.id] || boot?.campaigns?.[activeClientPageClient.id] || [])
         .filter(w => !w.archived && w.workflowType === 'bau')
+    : [];
+  const activeClientCampaignTracks = activeClientPageClient
+    ? (workflowsByClient[activeClientPageClient.id] || boot?.campaigns?.[activeClientPageClient.id] || [])
+        .filter(w => !w.archived && w.workflowType !== 'bau')
     : [];
   const activeClientBauWorkflow = (selectedBauFlightId && selectedBauFlightId !== 'all'
     ? activeClientBauFlights.find(w => w.id === selectedBauFlightId)
@@ -622,7 +644,7 @@ export default function StudioWorkspace({ auth, apiBase, currentUser, api: injec
                         key={c.id}
                         type="button"
                         data-testid={`card-client-page-${c.id}`}
-                        onClick={() => { selectClient(c.id); setSelectedId(null); setSelectedBauFlightId(null); }}
+                        onClick={() => { selectClient(c.id); setSelectedId(null); setSelectedBauFlightId(null); setSelectedCampaignWorkstreamId(null); }}
                         className="text-left rounded-2xl border border-slate-200 bg-white hover:border-indigo-500 hover:bg-indigo-50/30 p-4 transition-all space-y-3"
                       >
                         <div className="flex items-start justify-between gap-2">
@@ -666,7 +688,7 @@ export default function StudioWorkspace({ auth, apiBase, currentUser, api: injec
                         <button
                           type="button"
                           data-testid="button-back-all-clients"
-                          onClick={() => { selectClient('all'); setSelectedId(null); setSelectedBauFlightId(null); }}
+                          onClick={() => { selectClient('all'); setSelectedId(null); setSelectedBauFlightId(null); setSelectedCampaignWorkstreamId(null); }}
                           className={`${btnGhost} !py-1.5 !px-2.5 text-xs`}
                         >
                           <ArrowLeft size={13} /> Clients
@@ -738,11 +760,11 @@ export default function StudioWorkspace({ auth, apiBase, currentUser, api: injec
                           </div>
                           <div>
                             <p className="text-sm font-extrabold text-slate-900">Campaigns</p>
-                            <p className="text-[11px] text-slate-500">Separate campaign workstream — rebuilding next</p>
+                            <p className="text-[11px] text-slate-500">Deck first -&gt; content -&gt; calendar merge &amp; influencer plans</p>
                           </div>
                         </div>
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600">
-                          Coming Next
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-700">
+                          {activeClientCampaignTracks.length} campaign{activeClientCampaignTracks.length === 1 ? '' : 's'}
                         </span>
                       </div>
                     </button>
@@ -786,9 +808,26 @@ export default function StudioWorkspace({ auth, apiBase, currentUser, api: injec
                     }}
                   />
                 ) : (
-                  <CampaignsPlaceholderPanel
-                    clientName={activeClientPageClient.name}
-                    onSwitchToBau={() => setWorkstream('bau')}
+                  <CampaignsWorkstreamPanel
+                    api={api}
+                    boot={boot}
+                    client={activeClientPageClient}
+                    canEdit={editable.has(activeClientPageClient.id)}
+                    items={(items || []).filter(i => i.clientId === activeClientPageClient.id && !i.archived)}
+                    campaigns={activeClientCampaignTracks}
+                    bauFlights={activeClientBauFlights}
+                    selectedCampaignId={selectedCampaignWorkstreamId}
+                    onSelectCampaign={setSelectedCampaignWorkstreamId}
+                    onCreateCampaign={createCampaignTrack}
+                    month={month}
+                    onChangeMonth={setMonth}
+                    onWorkflowUpdated={(wf) => { upsertWorkflow(wf); loadWorkflows(); }}
+                    onRefresh={async () => { await Promise.all([loadItems(), loadWorkflows()]); }}
+                    onSelectDeliverable={(item) => setSelectedId(item.id)}
+                    onOpenNewDeliverable={(cp) => {
+                      setEditing({ clientId: activeClientPageClient.id, campaignId: cp?.id || '' });
+                    }}
+                    onOpenExcelImport={(cid, wfId) => setImportingCalendar({ clientId: cid, workflowId: wfId })}
                   />
                 )}
               </>

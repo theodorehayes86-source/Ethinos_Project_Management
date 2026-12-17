@@ -151,6 +151,80 @@ export function createDevTestStudioApi({ currentUser, clients: appClients = [] }
         influencerPlans: [],
         approvals: {},
         tracker: [],
+      }, {
+        id: `camp-festive-${c.id}`,
+        clientId: c.id,
+        name: 'Festive Launch Campaign',
+        workflowType: 'campaign',
+        color: '#DB2777',
+        startDate: `${y}-${m}-10`,
+        endDate: `${y}-${m}-28`,
+        revision: 1,
+        archived: false,
+        calendarShared: false,
+        mergedIntoCalendar: null,
+        stage: 'deck_draft',
+        decks: [
+          {
+            id: 'camp-deck-1',
+            title: 'Festive Launch Campaign Concept Deck v1',
+            source: 'link',
+            url: 'https://docs.google.com/presentation/d/demo-campaign-deck',
+            shared: true,
+            uploadedAt: now - 14400000,
+            uploadedByName: actorName,
+          },
+        ],
+        inputs: [
+          {
+            id: 'camp-inp-brief',
+            source: 'link',
+            category: 'brief',
+            title: 'Festive Campaign Brief (Word Doc)',
+            description: 'Objectives, hero SKUs, key messaging, and mandatory deliverables.',
+            url: 'https://docs.google.com/document/d/demo-campaign-word-brief',
+            uploadedAt: now - 172800000,
+            uploadedByName: 'Client Marketing Lead',
+            uploadedBySide: 'client',
+          },
+          {
+            id: 'camp-inp-range',
+            source: 'link',
+            category: 'ppt',
+            title: 'Timelines & Range Board PPT',
+            description: 'SKU range board, launch milestones, and media dates.',
+            url: 'https://docs.google.com/presentation/d/demo-range-board-ppt',
+            uploadedAt: now - 86400000,
+            uploadedByName: 'Client Marketing Lead',
+            uploadedBySide: 'client',
+          },
+        ],
+        influencerPlans: [
+          {
+            id: 'inf-sheet-1',
+            source: 'link',
+            planKind: 'sheet',
+            title: 'Festive Creator Shortlist & Costing Sheet',
+            description: '20 macro & micro creators with deliverables and budget.',
+            url: 'https://docs.google.com/spreadsheets/d/demo-influencer-sheet',
+            shared: true,
+            uploadedAt: now - 7200000,
+            uploadedByName: actorName,
+          },
+          {
+            id: 'inf-deck-1',
+            source: 'link',
+            planKind: 'deck',
+            title: 'Influencer Strategy & Profiles Deck',
+            description: 'Creator profiles, audience fit, and content hooks.',
+            url: 'https://docs.google.com/presentation/d/demo-influencer-deck',
+            shared: true,
+            uploadedAt: now - 3600000,
+            uploadedByName: actorName,
+          },
+        ],
+        approvals: {},
+        tracker: [],
       }] : []),
     ];
     itemsByClient[c.id] = c.id === primaryClient.id ? [
@@ -619,19 +693,87 @@ export function createDevTestStudioApi({ currentUser, clients: appClients = [] }
       wf.revision += 1;
       return { workflow: { ...wf }, input: inp };
     },
+    addInfluencerPlanLink: async (clientId, wfId, { title, url, planKind, description, shared }) => {
+      const wf = (workflowsByClient[clientId] || []).find(w => w.id === wfId);
+      if (!wf) throw new Error('Campaign not found.');
+      const plan = {
+        id: `inf-${Date.now()}`,
+        source: 'link',
+        planKind: planKind || 'sheet',
+        title,
+        description: description || '',
+        url,
+        shared: shared === true,
+        uploadedAt: Date.now(),
+        uploadedByName: actorName,
+      };
+      wf.influencerPlans = [...(wf.influencerPlans || []), plan];
+      wf.revision += 1;
+      return { workflow: { ...wf }, influencerPlan: plan };
+    },
+    uploadInfluencerPlan: async (clientId, wfId, { file, title, planKind, description, shared }, onProgress) => {
+      const wf = (workflowsByClient[clientId] || []).find(w => w.id === wfId);
+      if (!wf) throw new Error('Campaign not found.');
+      const id = `inf-${Date.now()}`;
+      blobsByAssetId.set(id, file);
+      if (onProgress) onProgress(100);
+      const plan = {
+        id,
+        source: 'upload',
+        planKind: planKind || 'sheet',
+        title: title || file.name.replace(/\.[^.]+$/i, ''),
+        description: description || '',
+        fileName: file.name,
+        mimeType: file.type || 'application/octet-stream',
+        sizeBytes: file.size,
+        shared: shared === true,
+        uploadedAt: Date.now(),
+        uploadedByName: actorName,
+      };
+      wf.influencerPlans = [...(wf.influencerPlans || []), plan];
+      wf.revision += 1;
+      return { workflow: { ...wf }, influencerPlan: plan };
+    },
+    updateInfluencerPlan: async (clientId, wfId, planId, { shared, title, description }) => {
+      const wf = (workflowsByClient[clientId] || []).find(w => w.id === wfId);
+      if (!wf) throw new Error('Campaign not found.');
+      wf.influencerPlans = (wf.influencerPlans || []).map(p => (p.id === planId
+        ? { ...p, ...(shared !== undefined ? { shared } : {}), ...(title !== undefined ? { title } : {}), ...(description !== undefined ? { description } : {}) }
+        : p));
+      wf.revision += 1;
+      return { workflow: { ...wf } };
+    },
     workflowAction: async (clientId, wfId, body) => {
       const wf = (workflowsByClient[clientId] || []).find(w => w.id === wfId);
       if (!wf) throw new Error('Workflow not found.');
       if (body.action === 'share_calendar') {
         wf.calendarShared = true;
         wf.stage = 'calendar_shared';
-        (itemsByClient[clientId] || []).forEach(i => { i.shared = true; i.inCalendar = true; });
+        (itemsByClient[clientId] || []).filter(i => i.campaignId === wfId).forEach(i => { i.shared = true; i.inCalendar = true; });
       } else if (body.action === 'submit_deck') {
         wf.approvals = { ...(wf.approvals || {}), deck: { status: 'pending', approverUid: body.approverUid, requestedAt: Date.now(), requestedByName: actorName } };
         wf.stage = 'awaiting_deck_approval';
+      } else if (body.action === 'merge_to_calendar') {
+        if (wf.workflowType === 'campaign' && wf.approvals?.deck?.status !== 'approved') {
+          throw new Error('Campaign deck must be approved before merging into the calendar.');
+        }
+        wf.mergedIntoCalendar = { at: Date.now(), actorName, mergedDeliverableIds: body.deliverableIds || [] };
+        wf.calendarShared = true;
+        (itemsByClient[clientId] || []).filter(i => i.campaignId === wfId).forEach(i => { i.shared = true; i.inCalendar = true; });
+        if (body.submitForApproval) {
+          wf.approvals = { ...(wf.approvals || {}), calendar: { status: 'pending', approverUid: body.approverUid, requestedAt: Date.now(), requestedByName: actorName } };
+          wf.stage = 'awaiting_calendar_approval';
+        }
+      } else if (body.action === 'submit_calendar') {
+        wf.calendarShared = true;
+        wf.approvals = { ...(wf.approvals || {}), calendar: { status: 'pending', approverUid: body.approverUid, requestedAt: Date.now(), requestedByName: actorName } };
+        wf.stage = 'awaiting_calendar_approval';
       } else if (body.action === 'decide' && body.target === 'deck') {
         wf.approvals = { ...(wf.approvals || {}), deck: { ...(wf.approvals?.deck || {}), status: body.decision, decidedAt: Date.now(), decidedByName: 'Demo Client' } };
         wf.stage = body.decision === 'approved' ? 'ready_for_final_content' : 'deck_changes';
+      } else if (body.action === 'decide' && body.target === 'calendar') {
+        wf.approvals = { ...(wf.approvals || {}), calendar: { ...(wf.approvals?.calendar || {}), status: body.decision, decidedAt: Date.now(), decidedByName: 'Demo Client' } };
+        wf.stage = body.decision === 'approved' ? 'ready_for_final_content' : 'calendar_changes';
       }
       wf.revision += 1;
       return { workflow: { ...wf } };
