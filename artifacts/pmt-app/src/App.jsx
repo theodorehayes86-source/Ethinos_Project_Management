@@ -910,13 +910,19 @@ const DEFAULT_TASK_TEMPLATES = [
   },
 ];
 
+const normalizeUserName = (raw) =>
+  String(raw ?? '')
+    .replace(/\s*\|\s*team\s*ethinos\s*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
 const MicrosoftProfileSetup = ({ firebaseUser, departments, regions, onComplete, onSignOut }) => {
   const [department, setDepartment] = useState('');
   const [region, setRegion] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
-  const displayName = firebaseUser.displayName || firebaseUser.email.split('@')[0];
+  const displayName = normalizeUserName(firebaseUser.displayName) || firebaseUser.email.split('@')[0];
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -1611,7 +1617,7 @@ const App = () => {
       // changes overwriting names edited in the Control Center.
       const mergedRecord = {
         ...matched,
-        name: firebaseUser.displayName || matched.name,
+        name: normalizeUserName(firebaseUser.displayName) || normalizeUserName(matched.name) || matched.name,
         email: firebaseUser.email,
         _id: matched.id,
       };
@@ -1766,7 +1772,7 @@ const App = () => {
     };
     persistUsers(users.map(u => u.id === currentUser.id ? updated : u));
     if (firebaseUser && name?.trim()) {
-      updateProfile(firebaseUser, { displayName: name.trim() }).catch(() => {});
+      updateProfile(firebaseUser, { displayName: normalizeUserName(name) }).catch(() => {});
     }
   };
 
@@ -2125,7 +2131,7 @@ const App = () => {
           departments={departments}
           regions={regions}
           onComplete={async ({ department, region }) => {
-            const displayName = firebaseUser.displayName || firebaseUser.email.split('@')[0];
+            const displayName = normalizeUserName(firebaseUser.displayName) || firebaseUser.email.split('@')[0];
             const newUser = {
               id: `user-${Date.now()}`,
               name: displayName,

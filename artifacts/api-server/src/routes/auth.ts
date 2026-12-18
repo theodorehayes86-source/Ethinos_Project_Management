@@ -5,6 +5,13 @@ import { sendEmail, isEmailConfigured } from "../lib/microsoft-graph";
 import { logger } from "../lib/logger";
 import { APP_BASE_URL, MOBILE_APP_URL, replaceLegacyAppHost } from "../lib/app-url";
 
+export function normalizeUserDisplayName(raw: unknown): string {
+  return String(raw ?? "")
+    .replace(/\s*\|\s*team\s*ethinos\s*$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 const router: IRouter = Router();
 
 // ---------------------------------------------------------------------------
@@ -314,7 +321,7 @@ router.post("/create-user", requireAdminRole, async (req, res) => {
     try {
       userRecord = await auth.createUser({
         email: normalizedEmail,
-        displayName: name?.trim() || undefined,
+        displayName: normalizeUserDisplayName(name) || undefined,
         emailVerified: false,
       });
     } catch (err: unknown) {
@@ -552,7 +559,7 @@ router.post("/ms-code-exchange", async (req, res) => {
     };
 
     const verifiedEmail = (graphUser.mail || graphUser.userPrincipalName || "").trim().toLowerCase();
-    const displayName   = graphUser.displayName?.trim() || undefined;
+    const displayName   = normalizeUserDisplayName(graphUser.displayName) || undefined;
 
     if (!verifiedEmail || !verifiedEmail.endsWith("@ethinos.com")) {
       res.status(403).json({ error: "Only @ethinos.com accounts are allowed" });
@@ -566,6 +573,10 @@ router.post("/ms-code-exchange", async (req, res) => {
     try {
       const existingUser = await auth.getUserByEmail(verifiedEmail);
       uid = existingUser.uid;
+      if (existingUser.displayName && /\|\s*team\s*ethinos/i.test(existingUser.displayName)) {
+        const cleaned = normalizeUserDisplayName(existingUser.displayName);
+        if (cleaned) await auth.updateUser(uid, { displayName: cleaned }).catch(() => {});
+      }
     } catch (err: unknown) {
       const firebaseErr = err as { code?: string };
       if (firebaseErr.code === "auth/user-not-found") {
@@ -651,7 +662,7 @@ router.post("/ms-token-exchange", async (req, res) => {
     };
 
     const verifiedEmail = (graphUser.mail || graphUser.userPrincipalName || "").trim().toLowerCase();
-    const displayName   = graphUser.displayName?.trim() || undefined;
+    const displayName   = normalizeUserDisplayName(graphUser.displayName) || undefined;
 
     if (!verifiedEmail || !verifiedEmail.endsWith("@ethinos.com")) {
       res.status(403).json({ error: "Only @ethinos.com accounts are allowed" });
@@ -665,6 +676,10 @@ router.post("/ms-token-exchange", async (req, res) => {
     try {
       const existingUser = await auth.getUserByEmail(verifiedEmail);
       uid = existingUser.uid;
+      if (existingUser.displayName && /\|\s*team\s*ethinos/i.test(existingUser.displayName)) {
+        const cleaned = normalizeUserDisplayName(existingUser.displayName);
+        if (cleaned) await auth.updateUser(uid, { displayName: cleaned }).catch(() => {});
+      }
     } catch (err: unknown) {
       const firebaseErr = err as { code?: string };
       if (firebaseErr.code === "auth/user-not-found") {
