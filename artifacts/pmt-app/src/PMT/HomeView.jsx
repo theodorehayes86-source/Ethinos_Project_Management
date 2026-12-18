@@ -5,8 +5,9 @@ import TaskViewToggle from './shared/TaskViewToggle';
 import WeeklyTaskBoard from './shared/WeeklyTaskBoard';
 import DatePicker from "react-datepicker";
 import "react-datepicker/dist/react-datepicker.css";
-import { Briefcase, Clock, Activity, AlertTriangle, ChevronRight, Plus, X, Search, ShieldCheck, Users, CheckCircle, XCircle, MinusCircle, Tag, Calendar, CalendarCheck, Archive, ArchiveRestore, LayoutTemplate, ChevronDown, ChevronUp, Play, Square, Pause, Send, ThumbsUp, ThumbsDown, RotateCcw, Pencil, ClipboardList, CheckSquare, Trash2, Eye, Type, ToggleLeft } from 'lucide-react';
+import { Briefcase, Clock, Activity, AlertTriangle, ChevronRight, Plus, X, Search, ShieldCheck, Users, CheckCircle, XCircle, MinusCircle, Tag, Calendar, CalendarCheck, Archive, ArchiveRestore, LayoutTemplate, ChevronDown, ChevronUp, Play, Square, Pause, Send, ThumbsUp, ThumbsDown, RotateCcw, Pencil, ClipboardList, CheckSquare, Trash2, Eye, Type, ToggleLeft, Sparkles, Copy } from 'lucide-react';
 import UserPickerModal from './UserPickerModal';
+import AiTaskImportModal, { copyDynamicAiPrompt } from './AiTaskImportModal';
 import TaskDetailPanel from './TaskDetailPanel';
 import ChecklistGroupDetailPanel from './ChecklistGroupDetailPanel';
 import { sendNotification } from '../utils/notify';
@@ -276,6 +277,7 @@ const HomeView = ({
   // --- Home Template state ---
   const [showHomeTemplateModal, setShowHomeTemplateModal] = useState(false);
   const [showAddMenu, setShowAddMenu] = useState(false);
+  const [showAiImportModal, setShowAiImportModal] = useState(false);
   const addMenuRef = useRef(null);
   const [homeTemplateFilter, setHomeTemplateFilter] = useState('All');
   const [selectedHomeTemplateId, setSelectedHomeTemplateId] = useState(null);
@@ -1583,6 +1585,24 @@ const HomeView = ({
                     <ClipboardList size={13} className="text-teal-500" /> New Checklist
                   </button>
                 )}
+                <div className="my-1 border-t border-slate-100" />
+                <button
+                  onClick={() => {
+                    setShowAddMenu(false);
+                    copyDynamicAiPrompt({ department: currentUser?.department, toast }).catch((e) => {
+                      toast({ title: 'Could not copy prompt', description: e.message, variant: 'destructive' });
+                    });
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-all"
+                >
+                  <Copy size={13} className="text-indigo-500" /> Copy AI Task Prompt
+                </button>
+                <button
+                  onClick={() => { setShowAiImportModal(true); setShowAddMenu(false); }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-all"
+                >
+                  <Sparkles size={13} className="text-indigo-500" /> Import AI Tasks
+                </button>
               </div>
             )}
           </div>
@@ -3429,6 +3449,14 @@ const HomeView = ({
           </div>
         </div>
       )}
+      <AiTaskImportModal
+        open={showAiImportModal}
+        onClose={() => setShowAiImportModal(false)}
+        currentUser={currentUser}
+        clients={accessibleClients}
+        users={users}
+        taskCategories={taskCategories}
+      />
     </div>
   );
 };

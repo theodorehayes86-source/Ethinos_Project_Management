@@ -20,6 +20,14 @@ import {
   createTasksFromConfirmedDraft,
   type McpTaskWriter,
 } from "./services/taskCreationService";
+import {
+  createFirebaseConfigStore,
+  type McpConfigStore,
+} from "./services/configService";
+import {
+  createFirebaseActivityStore,
+  type McpActivityStore,
+} from "./services/activityService";
 import { isActiveStaff, normalizeCollection } from "./services/permissionService";
 import { ALL_MCP_SCOPES, type AuthenticatedMcpContext, type McpDataReader, type PmtUser } from "./types";
 
@@ -31,6 +39,8 @@ export interface McpTransportDeps {
   reader?: McpDataReader;
   draftStore?: McpDraftStore;
   taskWriter?: McpTaskWriter;
+  configStore?: McpConfigStore;
+  activityStore?: McpActivityStore;
   verifyFirebaseIdToken?: (idToken: string) => Promise<{ uid: string; email?: string }>;
   expectedResource?: string;
   now?: () => number;
@@ -46,21 +56,23 @@ export function createMcpTransportRouter(deps: McpTransportDeps): IRouter {
   const reader = deps.reader ?? defaultReader;
   const draftStore = deps.draftStore ?? createFirebaseDraftStore();
   const taskWriter = deps.taskWriter ?? createFirebaseTaskWriter();
+  const configStore = deps.configStore ?? createFirebaseConfigStore();
+  const activityStore = deps.activityStore ?? createFirebaseActivityStore();
   const verifyFirebaseIdToken =
     deps.verifyFirebaseIdToken ??
     (async (idToken: string) => getAdminAuth().verifyIdToken(idToken, true));
   const now = deps.now ?? (() => Date.now());
-  const limit = deps.maxRequestsPerMinute ?? MAX_REQUESTS_PER_MINUTE;
+  const defaultLimit = deps.maxRequestsPerMinute ?? MAX_REQUESTS_PER_MINUTE;
   const rateBuckets = new Map<string, { count: number; resetAt: number }>();
 
-  function checkRateLimit(uid: string): boolean {
+  function checkRateLimit(uid: string, effectiveLimit: number): boolean {
     const t = now();
     const bucket = rateBuckets.get(uid);
     if (!bucket || bucket.resetAt <= t) {
       rateBuckets.set(uid, { count: 1, resetAt: t + WINDOW_MS });
       return true;
     }
-    if (bucket.count >= limit) return false;
+    if (bucket.count >= effectiveLimit) return false;
     bucket.count += 1;
     return true;
   }
@@ -120,7 +132,29 @@ export function createMcpTransportRouter(deps: McpTransportDeps): IRouter {
       return;
     }
 
-    if (!checkRateLimit(ctx.uid)) {
+    const liveConfig = await configStore.getConfig().catch(() => undefined);
+    if (liveConfig && !liveConfig.connectorEnabled) {
+      res.status(503).json({
+        error: "connector_disabled",
+        error_description: "The AI Connector is currently disabled by an Ethinos administrator.",
+      });
+      return;
+    }
+    if (
+      liveConfig &&
+      liveConfig.allowedRoles.length > 0 &&
+      !liveConfig.allowedRoles.includes(ctx.user.role)
+    ) {
+      res.status(403).json({
+        error: "role_not_permitted",
+        error_description: "Your PMT role does not currently have AI Connector access.",
+      });
+      return;
+    }
+
+    const effectiveLimit =
+      deps.maxRequestsPerMinute ?? liveConfig?.limits.maxRequestsPerMinute ?? defaultLimit;
+    if (!checkRateLimit(ctx.uid, effectiveLimit)) {
       res.status(429).json({
         error: "rate_limited",
         error_description: "Too many MCP requests. Please wait a moment and try again.",
@@ -131,6 +165,8 @@ export function createMcpTransportRouter(deps: McpTransportDeps): IRouter {
     const server = createEthinosMcpServer(ctx, reader, {
       draftStore,
       taskWriter,
+      config: liveConfig,
+      activityStore,
       publicOrigin: resolvePublicOrigin(req),
       now,
     });

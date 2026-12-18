@@ -9,6 +9,7 @@ import { ref, update } from 'firebase/database';
 import ClientPortalAdminPanel from './ClientPortalAdminPanel';
 import UserClientAssignments from './UserClientAssignments.jsx';
 import StudioControlPanel from '../lib/creativeStudio/StudioControlPanel.jsx';
+import AiConnectorAdminPanel from './AiConnectorAdminPanel.jsx';
 import { canManageClientPortal } from '../lib/clientPortal/core';
 import { APPLICABILITY_OPTIONS, applicabilityLabel } from './shared/checklistApplicability';
 
@@ -74,6 +75,7 @@ const CC_TABS = [
   { id: 'archive', label: 'Archive' },
   { id: 'clientPortal', label: 'Client Portal' },
   { id: 'creativeStudio', label: 'Creative Studio' },
+  { id: 'aiConnector', label: 'AI Connector' },
 ];
 
 const DEFAULT_STANDARD_TRACK = ['Director', 'Snr Manager', 'Manager', 'Asst Manager', 'Snr Executive', 'Executive', 'Employee', 'Intern'];
@@ -142,6 +144,7 @@ const MasterDataView = ({
     const accessible = CC_TABS.filter(tab => {
       if (tab.id === 'clientPortal') return canManageClientPortal(currentUser?.role);
       if (tab.id === 'creativeStudio') return canManageStudio;
+      if (tab.id === 'aiConnector') return ['Super Admin', 'Admin', 'Director'].includes(currentUser?.role);
       if (tab.id === 'notifications') return currentUser?.role === 'Super Admin';
       if (tab.id === 'archive') return ['Super Admin', 'Director'].includes(currentUser?.role);
       if (tab.id === 'teams') return true; // all users can connect their Teams account
@@ -1634,6 +1637,7 @@ const MasterDataView = ({
         {CC_TABS.filter(tab => {
           if (tab.id === 'clientPortal') return canManageClientPortal(currentUser?.role);
           if (tab.id === 'creativeStudio') return canManageStudio;
+          if (tab.id === 'aiConnector') return ['Super Admin', 'Admin', 'Director'].includes(currentUser?.role);
           if (tab.id === 'notifications') return currentUser?.role === 'Super Admin';
           if (tab.id === 'archive') return ['Super Admin', 'Director'].includes(currentUser?.role);
           if (tab.id === 'teams') return true; // all users
@@ -1663,6 +1667,11 @@ const MasterDataView = ({
         <div className="hidden md:block"><StudioControlPanel auth={auth} apiBase={import.meta.env.VITE_API_BASE_URL || '/api'} users={users} clients={clients} /></div>
         <p className="md:hidden rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">Studio settings are available on desktop. Choose another Control Centre tab to continue here.</p>
       </>}
+      {activeTab === 'aiConnector' && ['Super Admin', 'Admin', 'Director'].includes(currentUser?.role) && (
+        <div className="bg-white border border-slate-200 rounded-xl p-5">
+          <AiConnectorAdminPanel departments={departments} clients={clients} />
+        </div>
+      )}
 
       {/* ─── USERS TAB ─── */}
       {activeTab === 'users' && (

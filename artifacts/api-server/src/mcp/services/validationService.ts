@@ -23,6 +23,11 @@ import {
   normalizeCollection,
 } from "./permissionService";
 import { detectPotentialDuplicates } from "./duplicateDetection";
+import {
+  getDefaultAiConnectorConfig,
+  resolveEffectivePolicy,
+  type AiConnectorConfig,
+} from "./configService";
 import type { AuthenticatedMcpContext, McpDataReader, PmtClient, PmtUser } from "../types";
 
 export interface ResolvedDraftTask {
@@ -161,7 +166,9 @@ export async function validateTaskDraft(
   ctx: AuthenticatedMcpContext,
   draft: TaskDraftRecord,
   now = () => Date.now(),
+  config?: AiConnectorConfig,
 ): Promise<DraftValidationResult> {
+  const effectiveConfig = config ?? getDefaultAiConnectorConfig();
   const [rawClients, rawUsers, rawDepartments, rawCategories] = await Promise.all([
     reader.read("clients"),
     reader.read("users"),
@@ -532,20 +539,76 @@ export async function validateTaskDraft(
     }
 
     const isSynthetic = isSyntheticClientId(resolvedClient.id);
+    const taskPolicy = resolveEffectivePolicy(effectiveConfig, {
+      clientId: resolvedClient.id,
+      department: primaryDept,
+    });
+
+    // Enforce admin-configured stricter required fields (department / client / global).
+    let policyError = false;
+    if (taskPolicy.extraRequiredFields.has("dueDate") && !resolvedDueDate) {
+      policyError = true;
+      issues.push({
+        tempId: item.tempId,
+        taskName: taskLabel,
+        field: "dueDate",
+        dependencyOrder: 5,
+        kind: "missing",
+        message: "A due date is required by AI Connector policy for this client or department.",
+      });
+    }
+    if (taskPolicy.extraRequiredFields.has("estimatedMs") && !item.estimatedMs) {
+      policyError = true;
+      issues.push({
+        tempId: item.tempId,
+        taskName: taskLabel,
+        field: "estimatedMs",
+        dependencyOrder: 5,
+        kind: "missing",
+        message: "Estimated duration is required by AI Connector policy for this client or department.",
+      });
+    }
+    if (taskPolicy.extraRequiredFields.has("departments") && resolvedDepartments.length === 0) {
+      policyError = true;
+      issues.push({
+        tempId: item.tempId,
+        taskName: taskLabel,
+        field: "departments",
+        dependencyOrder: 2,
+        kind: "missing",
+        message: "At least one department is required by AI Connector policy.",
+      });
+    }
+    if ((item.visibility ?? "internal") === "client" && !taskPolicy.allowClientVisibility) {
+      policyError = true;
+      issues.push({
+        tempId: item.tempId,
+        taskName: taskLabel,
+        field: "visibility",
+        dependencyOrder: 5,
+        kind: "invalid",
+        message: "Client visibility is disabled for this client by AI Connector policy.",
+      });
+    }
+    if (policyError) {
+      continue;
+    }
+
     const status = item.status ?? "Pending";
     if (!item.status) appliedDefaults.push("status: Pending");
 
     const repeatFrequency = item.repeatFrequency ?? "Once";
     if (!item.repeatFrequency) appliedDefaults.push("repeatFrequency: Once");
 
-    const billable = resolvedClient.id === "__ethinos__" ? false : (item.billable ?? true);
+    const billable =
+      resolvedClient.id === "__ethinos__" ? false : (item.billable ?? taskPolicy.defaultBillable);
     if (item.billable === null || item.billable === undefined) {
       appliedDefaults.push(`billable: ${billable}`);
     }
 
-    const qcEnabled = item.qcEnabled ?? false;
+    const qcEnabled = item.qcEnabled ?? taskPolicy.defaultQcEnabled;
     if (item.qcEnabled === null || item.qcEnabled === undefined) {
-      appliedDefaults.push("qcEnabled: false");
+      appliedDefaults.push(`qcEnabled: ${qcEnabled}`);
     }
 
     const visibility = item.visibility ?? "internal";

@@ -19,6 +19,9 @@ import {
   createTasksFromConfirmedDraft,
   type McpTaskWriter,
 } from "../services/taskCreationService";
+import type { AiConnectorConfig } from "../services/configService";
+import { logMcpActivity, type McpActivityStore } from "../services/activityService";
+import { sha256Hex } from "../oauth";
 import type { AuthenticatedMcpContext, McpDataReader } from "../types";
 
 const DRAFT_WRITE_ANNOTATIONS = {
@@ -51,6 +54,8 @@ function jsonToolResult(payload: unknown) {
 export interface TaskDraftToolsDeps {
   draftStore: McpDraftStore;
   taskWriter: McpTaskWriter;
+  config?: AiConnectorConfig;
+  activityStore?: McpActivityStore;
   publicOrigin?: string;
   now?: () => number;
 }
@@ -108,7 +113,7 @@ export function registerTaskDraftTools(
         },
         now,
       );
-      const validation = await validateTaskDraft(reader, ctx, draft, now);
+      const validation = await validateTaskDraft(reader, ctx, draft, now, deps.config);
       return jsonToolResult({
         draftId: draft.draftId,
         revision: draft.revision,
@@ -140,7 +145,7 @@ export function registerTaskDraftTools(
       const validation =
         draft.status === "cancelled" || draft.status === "created"
           ? null
-          : await validateTaskDraft(reader, ctx, draft, now);
+          : await validateTaskDraft(reader, ctx, draft, now, deps.config);
       return jsonToolResult({
         draftId: draft.draftId,
         revision: draft.revision,
@@ -220,7 +225,7 @@ export function registerTaskDraftTools(
         },
         now,
       );
-      const validation = await validateTaskDraft(reader, ctx, draft, now);
+      const validation = await validateTaskDraft(reader, ctx, draft, now, deps.config);
       return jsonToolResult({
         draftId: draft.draftId,
         revision: draft.revision,
@@ -250,7 +255,7 @@ export function registerTaskDraftTools(
         throw new Error(`Draft '${draftId}' is already ${draft.status}.`);
       }
 
-      const validation = await validateTaskDraft(reader, ctx, draft, now);
+      const validation = await validateTaskDraft(reader, ctx, draft, now, deps.config);
       if (!validation.valid) {
         return jsonToolResult({
           draftId: draft.draftId,
@@ -335,23 +340,72 @@ export function registerTaskDraftTools(
     },
     async ({ draftId, revision, confirmationToken, employeeConfirmed, idempotencyKey }) => {
       requireMcpScope(ctx, "pmt:tasks:create");
-      const result = await createTasksFromConfirmedDraft(
-        {
-          store: deps.draftStore,
-          reader,
-          writer: deps.taskWriter,
-          now,
-        },
-        ctx,
-        {
-          draftId,
-          revision,
-          confirmationToken,
-          employeeConfirmed,
-          idempotencyKey,
-        },
-      );
-      return jsonToolResult(result);
+      const startedAt = Date.now();
+      try {
+        const result = await createTasksFromConfirmedDraft(
+          {
+            store: deps.draftStore,
+            reader,
+            writer: deps.taskWriter,
+            config: deps.config,
+            now,
+          },
+          ctx,
+          {
+            draftId,
+            revision,
+            confirmationToken,
+            employeeConfirmed,
+            idempotencyKey,
+          },
+        );
+        if (deps.activityStore) {
+          await logMcpActivity(deps.activityStore, {
+            timestamp: now(),
+            employeeUid: ctx.uid,
+            employeeId: ctx.user.id,
+            employeeName: ctx.user.name,
+            employeeEmail: ctx.email,
+            platform: "mcp",
+            tool: "create_tasks",
+            draftId: result.draftId,
+            revision: result.revision,
+            idempotencyKeyHash: idempotencyKey ? sha256Hex(idempotencyKey).slice(0, 16) : null,
+            createdTaskIds: result.createdTasks.map((t) => t.id),
+            createdCount: result.createdTasks.length,
+            duplicateWarningsCount: 0,
+            outcome: "success",
+            errorCode: null,
+            latencyMs: Date.now() - startedAt,
+            sourceType: null,
+          });
+        }
+        return jsonToolResult(result);
+      } catch (err) {
+        if (deps.activityStore) {
+          const msg = err instanceof Error ? err.message : String(err);
+          await logMcpActivity(deps.activityStore, {
+            timestamp: now(),
+            employeeUid: ctx.uid,
+            employeeId: ctx.user.id,
+            employeeName: ctx.user.name,
+            employeeEmail: ctx.email,
+            platform: "mcp",
+            tool: "create_tasks",
+            draftId,
+            revision,
+            idempotencyKeyHash: idempotencyKey ? sha256Hex(idempotencyKey).slice(0, 16) : null,
+            createdTaskIds: [],
+            createdCount: 0,
+            duplicateWarningsCount: 0,
+            outcome: msg.includes("Firebase persistence failed") ? "persistence_failed" : "validation_failed",
+            errorCode: msg.slice(0, 80),
+            latencyMs: Date.now() - startedAt,
+            sourceType: null,
+          });
+        }
+        throw err;
+      }
     },
   );
 }

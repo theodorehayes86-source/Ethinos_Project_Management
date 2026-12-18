@@ -16,12 +16,18 @@ import {
   normalizeCategories,
   normalizeCollection,
 } from "./permissionService";
+import {
+  getDefaultAiConnectorConfig,
+  resolveEffectivePolicy,
+  type AiConnectorConfig,
+} from "./configService";
 import type { McpDataReader, PmtClient, PmtUser } from "../types";
 
 export interface EffectiveTaskSchemaOptions {
   clientId?: string;
   department?: string;
   taskType?: "task" | "recurring";
+  config?: AiConnectorConfig;
 }
 
 export async function getEffectiveTaskSchema(
@@ -67,22 +73,33 @@ export async function getEffectiveTaskSchema(
   const isSynthetic = Boolean(options.clientId && isSyntheticClientId(options.clientId));
   const isEthinosInternal = options.clientId === "__ethinos__";
   const canAssignOthers = isManagementRole(user.role);
+  const config = options.config ?? getDefaultAiConnectorConfig();
+  const policy = resolveEffectivePolicy(config, {
+    clientId: options.clientId ?? null,
+    department: effectiveDepartment,
+  });
+  const canShareWithClient = !isSynthetic && policy.allowClientVisibility;
 
   const fields = PMT_TASK_FIELD_DESCRIPTORS.map((descriptor) => {
+    const extraRequired = policy.extraRequiredFields.has(descriptor.field);
     if (descriptor.field === "category") {
       return { ...descriptor, allowedValues: allowedCategories };
     }
     if (descriptor.field === "departments") {
       return {
         ...descriptor,
+        required: descriptor.required || extraRequired,
         allowedValues: departments,
         defaultValue: effectiveDepartment ? [effectiveDepartment] : [],
       };
     }
-    if (descriptor.field === "billable" && isEthinosInternal) {
-      return { ...descriptor, defaultValue: false };
+    if (descriptor.field === "billable") {
+      return { ...descriptor, defaultValue: isEthinosInternal ? false : policy.defaultBillable };
     }
-    if (descriptor.field === "visibility" && isSynthetic) {
+    if (descriptor.field === "qcEnabled") {
+      return { ...descriptor, defaultValue: policy.defaultQcEnabled };
+    }
+    if (descriptor.field === "visibility" && !canShareWithClient) {
       return { ...descriptor, allowedValues: ["internal"] as const, defaultValue: "internal" };
     }
     if (descriptor.field === "assigneeId" && !canAssignOthers) {
@@ -91,6 +108,13 @@ export async function getEffectiveTaskSchema(
         behaviour: "apply_approved_default" as const,
         defaultValue: user.id,
         description: "Execution roles create tasks assigned to themselves.",
+      };
+    }
+    if (extraRequired) {
+      return {
+        ...descriptor,
+        required: true,
+        behaviour: "required_from_employee" as const,
       };
     }
     return descriptor;
@@ -137,7 +161,7 @@ export async function getEffectiveTaskSchema(
     permissions: {
       role: user.role,
       canAssignOthers,
-      canShareWithClient: !isSynthetic,
+      canShareWithClient,
       canDeleteTasks: false,
     },
     requiredFields,
@@ -146,11 +170,11 @@ export async function getEffectiveTaskSchema(
     defaults: {
       status: "Pending",
       repeatFrequency: "Once",
-      billable: !isEthinosInternal,
-      qcEnabled: false,
+      billable: isEthinosInternal ? false : policy.defaultBillable,
+      qcEnabled: policy.defaultQcEnabled,
       visibility: "internal",
       departments: effectiveDepartment ? [effectiveDepartment] : [],
-      reminderTime: "09:00",
+      reminderTime: policy.defaultReminderTime,
       reminderTimezone: user.timezone || DEFAULT_TIMEZONE,
       ...(canAssignOthers ? {} : { assigneeId: user.id }),
     },
@@ -159,7 +183,7 @@ export async function getEffectiveTaskSchema(
       repeatFrequencies: PMT_REPEAT_FREQUENCIES,
       monthlyModes: PMT_MONTHLY_MODES,
       weekendRules: PMT_WEEKEND_RULES,
-      visibilities: isSynthetic ? (["internal"] as const) : PMT_VISIBILITIES,
+      visibilities: !canShareWithClient ? (["internal"] as const) : PMT_VISIBILITIES,
       categories: allowedCategories,
       departments,
     },

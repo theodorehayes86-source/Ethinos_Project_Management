@@ -71,10 +71,12 @@ export function createEthinosMcpServer(
     },
   );
 
-  registerReadOnlyTools(server, ctx, reader);
+  registerReadOnlyTools(server, ctx, reader, draftDeps?.config);
   registerTaskDraftTools(server, ctx, reader, {
     draftStore: draftDeps?.draftStore ?? createFirebaseDraftStore(),
     taskWriter: draftDeps?.taskWriter ?? createFirebaseTaskWriter(),
+    config: draftDeps?.config,
+    activityStore: draftDeps?.activityStore,
     publicOrigin: draftDeps?.publicOrigin,
     now: draftDeps?.now,
   });

@@ -17,6 +17,7 @@ import {
   normalizeCollection,
 } from "../services/permissionService";
 import { getEffectiveTaskSchema } from "../services/schemaService";
+import type { AiConnectorConfig } from "../services/configService";
 import type {
   AuthenticatedMcpContext,
   McpDataReader,
@@ -41,6 +42,7 @@ export function registerReadOnlyTools(
   server: McpServer,
   ctx: AuthenticatedMcpContext,
   reader: McpDataReader,
+  config?: AiConnectorConfig,
 ): void {
   // 1. get_current_user
   server.registerTool(
@@ -268,6 +270,7 @@ export function registerReadOnlyTools(
         clientId,
         department,
         taskType,
+        config,
       });
       return jsonToolResult(schema);
     },

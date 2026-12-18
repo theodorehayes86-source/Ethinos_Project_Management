@@ -9,6 +9,7 @@ import teamsChatRouter from "./teams-chat";
 import adminAttendanceRouter from "./admin-attendance";
 import clientPortalRouter from "./client-portal";
 import creativeStudioRouter from "./creative-studio";
+import aiConnectorRouter from "./ai-connector";
 import { staffApiBoundary } from "../lib/staff-api-boundary";
 
 const router: IRouter = Router();
@@ -24,5 +25,6 @@ router.use(kekaRouter);
 router.use(teamsAuthRouter);
 router.use(teamsChatRouter);
 router.use(adminAttendanceRouter);
+router.use("/ai-connector", aiConnectorRouter);
 
 export default router;

@@ -2,8 +2,9 @@ import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react'
 import { useToast } from '../hooks/use-toast';
 import TaskViewToggle from './shared/TaskViewToggle';
 import WeeklyTaskBoard from './shared/WeeklyTaskBoard';
-import { Search, ChevronLeft, ChevronDown, Plus, Clock, Activity, CheckCircle, X, Star, Edit2, Trash2, Eye, EyeOff, Crown, AlertCircle, AlertTriangle, Calendar, Play, Pause, Square, Check, Users, ShieldCheck, RotateCcw, ThumbsUp, ThumbsDown, Send, UserPlus, Hourglass, Archive, ArchiveRestore, LayoutGrid, LayoutList, ClipboardList, LayoutTemplate, CheckSquare, Upload, Copy, Type, ToggleLeft } from 'lucide-react';
+import { Search, ChevronLeft, ChevronDown, Plus, Clock, Activity, CheckCircle, X, Star, Edit2, Trash2, Eye, EyeOff, Crown, AlertCircle, AlertTriangle, Calendar, Play, Pause, Square, Check, Users, ShieldCheck, RotateCcw, ThumbsUp, ThumbsDown, Send, UserPlus, Hourglass, Archive, ArchiveRestore, LayoutGrid, LayoutList, ClipboardList, LayoutTemplate, CheckSquare, Upload, Copy, Type, ToggleLeft, Sparkles } from 'lucide-react';
 import UserPickerModal from './UserPickerModal';
+import AiTaskImportModal, { copyDynamicAiPrompt } from './AiTaskImportModal';
 import DatePicker from "react-datepicker";
 import { format, subDays, parse, addDays, differenceInCalendarDays, isBefore } from 'date-fns';
 import "react-datepicker/dist/react-datepicker.css";
@@ -103,6 +104,7 @@ const ClientView = ({
 
   const [showClientAddMenu, setShowClientAddMenu] = useState(false);
   const [showCsvImport, setShowCsvImport] = useState(false);
+  const [showAiImportModal, setShowAiImportModal] = useState(false);
   const clientAddMenuRef = useRef(null);
   const scrollToTaskTable = () => setTimeout(() => taskListRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
   const scrollToGroups = () => setTimeout(() => checklistGroupsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
@@ -1702,6 +1704,28 @@ const ClientView = ({
                       <ClipboardList size={13} className="text-teal-500" /> New Checklist
                     </button>
                   )}
+                  <div className="my-1 border-t border-slate-100" />
+                  <button
+                    onClick={() => {
+                      setShowClientAddMenu(false);
+                      copyDynamicAiPrompt({
+                        clientId: selectedClient?.id,
+                        department: currentUser?.department,
+                        toast,
+                      }).catch((e) => {
+                        toast({ title: 'Could not copy prompt', description: e.message, variant: 'destructive' });
+                      });
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-all"
+                  >
+                    <Copy size={13} className="text-indigo-500" /> Copy AI Task Prompt
+                  </button>
+                  <button
+                    onClick={() => { setShowAiImportModal(true); setShowClientAddMenu(false); }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-all"
+                  >
+                    <Sparkles size={13} className="text-indigo-500" /> Import AI Tasks
+                  </button>
                 </div>
               )}
             </div>
@@ -4653,6 +4677,16 @@ const ClientView = ({
           </div>
         );
       })()}
+
+      <AiTaskImportModal
+        open={showAiImportModal}
+        onClose={() => setShowAiImportModal(false)}
+        defaultClientId={selectedClient?.id || ''}
+        currentUser={currentUser}
+        clients={accessibleClients}
+        users={users}
+        taskCategories={taskCategories}
+      />
 
       {showCsvImport && (
         <CsvImportModal

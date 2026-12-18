@@ -15,6 +15,7 @@ import {
   validateTaskDraft,
   type ResolvedDraftTask,
 } from "./validationService";
+import type { AiConnectorConfig } from "./configService";
 import type { AuthenticatedMcpContext, McpDataReader } from "../types";
 
 export interface McpTaskWriter {
@@ -135,6 +136,7 @@ export async function createTasksFromConfirmedDraft(
     store: McpDraftStore;
     reader: McpDataReader;
     writer: McpTaskWriter;
+    config?: AiConnectorConfig;
     now?: () => number;
   },
   ctx: AuthenticatedMcpContext,
@@ -213,7 +215,7 @@ export async function createTasksFromConfirmedDraft(
   }
 
   // Re-run full live server-side validation against current Firebase data right before persistence.
-  const validation = await validateTaskDraft(deps.reader, ctx, draft, now);
+  const validation = await validateTaskDraft(deps.reader, ctx, draft, now, deps.config);
   if (!validation.valid) {
     throw new Error(
       `Draft failed server-side validation (${validation.missingFields.length} missing, ${validation.invalidFields.length} invalid, ${validation.ambiguousFields.length} ambiguous). Resolve all issues before creating tasks.`,
