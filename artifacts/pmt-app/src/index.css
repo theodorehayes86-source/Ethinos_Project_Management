@@ -208,31 +208,31 @@
   background-color: #333333 !important;
 }
 
-/* Sidebar Timer Pro & Powered-by Footer cards (Sunrise deep purple pairs cleanly with the yellow "e" logo) */
+/* Sidebar Timer Pro & Powered-by Footer cards (Black View: black surface, blue outline, black buttons, yellow outline on logo) */
 [data-theme="dark"] .sunrise-timer-card {
-  background: linear-gradient(145deg, #18063B 0%, #24124D 100%) !important;
-  border: 1px solid #6E4AA8 !important;
+  background: #101010 !important;
+  border: 1px solid #3C77F9 !important;
 }
 [data-theme="dark"] .sunrise-timer-icon {
-  background: #12052E !important;
-  border-color: #6E4AA8 !important;
+  background: #101010 !important;
+  border: 1px solid #F1DD55 !important;
 }
 [data-theme="dark"] .sunrise-timer-title {
-  color: #F1DD55 !important;
+  color: #E8E8E8 !important;
 }
 [data-theme="dark"] .sunrise-timer-sub {
-  color: #C7B8E8 !important;
+  color: #A5AECF !important;
 }
 [data-theme="dark"] .sunrise-timer-card a,
 [data-theme="dark"] .sunrise-timer-info {
-  background-color: #2D185C !important;
-  border-color: #5C3D94 !important;
-  color: #F2F2F5 !important;
+  background-color: #1A1A1A !important;
+  border-color: #404040 !important;
+  color: #E8E8E8 !important;
 }
 [data-theme="dark"] .sunrise-timer-card a:hover,
 [data-theme="dark"] .sunrise-timer-info:hover {
-  background-color: var(--blue) !important;
-  border-color: var(--blue) !important;
+  background-color: #333333 !important;
+  border-color: #3C77F9 !important;
   color: #FFFFFF !important;
 }
 [data-theme="dark"] .sunrise-timer-info svg {
