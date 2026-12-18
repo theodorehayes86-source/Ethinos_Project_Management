@@ -343,10 +343,12 @@ const MasterDataView = ({
   };
 
   const cadenceBadgeColor = (cadence) => {
-    if (cadence === 'Daily') return 'bg-rose-100 text-rose-700';
-    if (cadence === 'Weekly') return 'bg-amber-100 text-amber-700';
-    if (cadence === 'Monthly') return 'bg-blue-100 text-blue-700';
-    return 'bg-slate-100 text-slate-600';
+    if (cadence === 'Daily') return 'sunrise-tag-daily bg-rose-100 text-rose-700';
+    if (cadence === 'Weekly') return 'sunrise-tag-weekly bg-amber-100 text-amber-700';
+    if (cadence === 'Monthly') return 'sunrise-tag-monthly bg-blue-100 text-blue-700';
+    if (cadence === 'Fortnightly' || cadence === 'Bi-weekly') return 'sunrise-tag-fortnightly bg-purple-100 text-purple-700';
+    if (cadence === 'Quarterly') return 'sunrise-tag-quarterly bg-teal-100 text-teal-700';
+    return 'sunrise-tag-once bg-slate-100 text-slate-600';
   };
 
   const toggleChecklistAccessRole = (role) => {
@@ -1617,10 +1619,12 @@ const MasterDataView = ({
     : taskTemplates;
 
   const repeatBadgeColor = (freq) => {
-    if (freq === 'Daily') return 'bg-rose-100 text-rose-700';
-    if (freq === 'Weekly') return 'bg-amber-100 text-amber-700';
-    if (freq === 'Monthly') return 'bg-blue-100 text-blue-700';
-    return 'bg-slate-100 text-slate-600';
+    if (freq === 'Daily') return 'sunrise-tag-daily bg-rose-100 text-rose-700';
+    if (freq === 'Weekly') return 'sunrise-tag-weekly bg-amber-100 text-amber-700';
+    if (freq === 'Monthly') return 'sunrise-tag-monthly bg-blue-100 text-blue-700';
+    if (freq === 'Fortnightly' || freq === 'Bi-weekly') return 'sunrise-tag-fortnightly bg-purple-100 text-purple-700';
+    if (freq === 'Quarterly') return 'sunrise-tag-quarterly bg-teal-100 text-teal-700';
+    return 'sunrise-tag-once bg-slate-100 text-slate-600';
   };
 
   return (
@@ -2407,7 +2411,7 @@ const MasterDataView = ({
                         <p className="text-[11px] font-medium text-slate-500 leading-snug mt-0.5">{task.comment}</p>
                         <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
                           {task.category && (
-                            <span className="text-[9px] font-medium text-slate-500 bg-white border border-slate-200 px-1.5 py-0.5 rounded-full">{task.category}</span>
+                            <span className="sunrise-tag-category text-[9px] font-medium text-slate-500 bg-white border border-slate-200 px-1.5 py-0.5 rounded-full">{task.category}</span>
                           )}
                           <span className={`text-[9px] font-semibold px-1.5 py-0.5 rounded-full ${repeatBadgeColor(task.repeatFrequency)}`}>
                             {task.repeatFrequency}

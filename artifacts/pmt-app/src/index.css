@@ -754,3 +754,40 @@
   color: #7FD88A !important;
   border: 1px solid #2A5B36 !important;
 }
+
+/* Color-coded Control Center Template & Checklist Template tags in Black View */
+[data-theme="dark"] .sunrise-tag-category {
+  background-color: #143242 !important;
+  color: #7DD3FC !important;
+  border-color: #255C78 !important;
+}
+[data-theme="dark"] .sunrise-tag-daily {
+  background-color: #4A1B39 !important;
+  color: #F79AC8 !important;
+  border: 1px solid #7E2D5F !important;
+}
+[data-theme="dark"] .sunrise-tag-weekly {
+  background-color: #423714 !important;
+  color: #F1DD55 !important;
+  border: 1px solid #756222 !important;
+}
+[data-theme="dark"] .sunrise-tag-monthly {
+  background-color: #1B3363 !important;
+  color: #93B8FF !important;
+  border: 1px solid #355EA8 !important;
+}
+[data-theme="dark"] .sunrise-tag-fortnightly {
+  background-color: #2D1F4D !important;
+  color: #CBA6F7 !important;
+  border: 1px solid #593E94 !important;
+}
+[data-theme="dark"] .sunrise-tag-quarterly {
+  background-color: #133B36 !important;
+  color: #6EE7D8 !important;
+  border: 1px solid #246E65 !important;
+}
+[data-theme="dark"] .sunrise-tag-once {
+  background-color: #222C42 !important;
+  color: #C4D4F5 !important;
+  border: 1px solid #3D4F78 !important;
+}
