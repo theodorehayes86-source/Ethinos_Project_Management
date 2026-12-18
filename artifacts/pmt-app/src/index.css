@@ -738,3 +738,12 @@
 [data-theme="dark"] aside .sunrise-footer-brand {
   color: #E8E8E8 !important;
 }
+
+/* Header pill buttons (Activity bell) placed last so bg-slate-50 cannot override */
+[data-theme="dark"] header .sunrise-header-pill {
+  background-color: #262626 !important;
+  border-color: #404040 !important;
+}
+[data-theme="dark"] header .sunrise-header-pill:hover {
+  background-color: #333333 !important;
+}
