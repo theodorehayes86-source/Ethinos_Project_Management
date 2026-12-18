@@ -174,7 +174,7 @@ const Notifications = ({
     <div className="relative">
       <button 
         onClick={() => { setIsNotifOpen(!isNotifOpen); setIsProfileOpen(false); }} 
-        className="p-2.5 rounded-lg border border-slate-200 bg-slate-50 relative transition-all hover:bg-slate-100 shadow-sm"
+        className="sunrise-header-pill p-2.5 rounded-lg border border-slate-200 bg-slate-50 relative transition-all hover:bg-slate-100 shadow-sm"
       >
         <Bell size={18} className="text-orange-500" />
         {activeNotifications.length > 0 && (

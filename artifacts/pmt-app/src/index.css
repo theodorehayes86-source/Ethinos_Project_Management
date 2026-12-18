@@ -199,6 +199,15 @@
   color: var(--text) !important;
 }
 
+/* Header pill buttons (e.g. Activity bell) match the Light/Black View toggle button */
+[data-theme="dark"] .sunrise-header-pill {
+  background-color: #262626 !important;
+  border-color: #404040 !important;
+}
+[data-theme="dark"] .sunrise-header-pill:hover {
+  background-color: #333333 !important;
+}
+
 /* Sidebar Timer Pro & Powered-by Footer cards (Sunrise deep purple pairs cleanly with the yellow "e" logo) */
 [data-theme="dark"] .sunrise-timer-card {
   background: linear-gradient(145deg, #18063B 0%, #24124D 100%) !important;
