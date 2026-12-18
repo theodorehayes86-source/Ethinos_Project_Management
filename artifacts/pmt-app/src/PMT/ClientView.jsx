@@ -2,7 +2,7 @@ import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react'
 import { useToast } from '../hooks/use-toast';
 import TaskViewToggle from './shared/TaskViewToggle';
 import WeeklyTaskBoard from './shared/WeeklyTaskBoard';
-import { Search, ChevronLeft, ChevronDown, Plus, Clock, Activity, CheckCircle, X, Star, Edit2, Trash2, Eye, Crown, AlertCircle, AlertTriangle, Calendar, Play, Pause, Square, Check, Users, ShieldCheck, RotateCcw, ThumbsUp, ThumbsDown, Send, UserPlus, Hourglass, Archive, ArchiveRestore, LayoutGrid, LayoutList, ClipboardList, LayoutTemplate, CheckSquare, Upload, Copy, Type, ToggleLeft } from 'lucide-react';
+import { Search, ChevronLeft, ChevronDown, Plus, Clock, Activity, CheckCircle, X, Star, Edit2, Trash2, Eye, EyeOff, Crown, AlertCircle, AlertTriangle, Calendar, Play, Pause, Square, Check, Users, ShieldCheck, RotateCcw, ThumbsUp, ThumbsDown, Send, UserPlus, Hourglass, Archive, ArchiveRestore, LayoutGrid, LayoutList, ClipboardList, LayoutTemplate, CheckSquare, Upload, Copy, Type, ToggleLeft } from 'lucide-react';
 import UserPickerModal from './UserPickerModal';
 import DatePicker from "react-datepicker";
 import { format, subDays, parse, addDays, differenceInCalendarDays, isBefore } from 'date-fns';
@@ -22,7 +22,7 @@ import SharingFields from '../lib/clientPortal/SharingFields.jsx';
 import ShareWithClientDialog from './ShareWithClientDialog.jsx';
 import TaskCollaboration from '../lib/clientPortal/TaskCollaboration.jsx';
 import { auth } from '../firebase.js';
-import { sharingFields, isNewlyShared, sharingConfirmMessage, isRealClientId, normalizeVisibility, planClientShare, applyClientShare, createPortalApi, isCollaborationEligible, previewPortalApi } from '../lib/clientPortal/core.js';
+import { sharingFields, isNewlyShared, sharingConfirmMessage, isRealClientId, normalizeVisibility, planClientShare, applyClientShare, createPortalApi, isCollaborationEligible, previewPortalApi, clientSafeTask } from '../lib/clientPortal/core.js';
 import ClientTasks from '../lib/clientPortal/ClientTasks.jsx';
 
 const CROSS_DEPT_ROLES = ['Super Admin', 'Admin', 'Business Head'];
@@ -498,10 +498,73 @@ const ClientView = ({
     getToken: async () => (auth.currentUser ? auth.currentUser.getIdToken() : null),
   }), []);
   // Staff "Client preview": real portal ClientTasks over the server's client projection, read-only.
-  const previewTaskApi = useMemo(() => previewPortalApi(collabApi), [collabApi]);
-  // ---- Share with client (bulk toolbar + task detail). Permission = canFullyEditTask.
+  // In DEV Test Mode (no Firebase Auth session), fall back to clientSafeTask over local clientLogs so preview still loads.
+  const clientLogsRef = useRef(clientLogs);
+  clientLogsRef.current = clientLogs;
+  const previewTaskApi = useMemo(() => {
+    const serverPreview = previewPortalApi(collabApi);
+    if (!import.meta.env.DEV) return serverPreview;
+    return {
+      listTasks: async (clientId) => {
+        if (auth.currentUser) return serverPreview.listTasks(clientId);
+        const list = (clientLogsRef.current?.[clientId] || [])
+          .filter(t => t && !t.taskGroupId && t.taskType !== 'checklist' && !t.archived && normalizeVisibility(t.visibility) === 'client')
+          .map(clientSafeTask);
+        return { tasks: list };
+      },
+      getTaskCollaboration: async (clientId, taskId) => {
+        if (auth.currentUser) return serverPreview.getTaskCollaboration(clientId, taskId);
+        return { entries: [], subtasks: [], links: [], readOnly: true };
+      },
+    };
+  }, [collabApi]);
+  // ---- Share / Unshare with client (bulk toolbar + task row + task detail). Permission = canFullyEditTask.
   const [shareDialog, setShareDialog] = useState(null); // { ids: string[], source: 'bulk' | 'detail', plan }
   const [shareError, setShareError] = useState('');
+  const handleRemoveClientVisibility = async (ids, source = 'row') => {
+    const cid = selectedClient?.id;
+    const idSet = new Set((ids || []).map(String));
+    if (!cid || idSet.size === 0 || savingRef.current) return;
+    const currentLogs = clientLogs[cid] || [];
+    let removedCount = 0;
+    const updated = currentLogs.map(t => {
+      if (!t || !idSet.has(String(t.id))) return t;
+      if (normalizeVisibility(t.visibility) !== 'client' || !canFullyEditTask(t)) return t;
+      removedCount += 1;
+      return { ...t, visibility: 'internal', clientDescription: null };
+    });
+    if (removedCount === 0) return;
+    savingRef.current = true;
+    setSaving(true);
+    setShareError('');
+    try {
+      await setClientLogs({ ...clientLogs, [cid]: updated });
+      if (source === 'bulk') setSelectedTaskIds(new Set());
+      if (detailTask && idSet.has(String(detailTask.id))) {
+        const fresh = updated.find(t => String(t.id) === String(detailTask.id));
+        if (fresh) setDetailTask(fresh);
+      }
+      if (shareDialog) {
+        const remainingIds = shareDialog.ids.filter(id => !idSet.has(String(id)));
+        if (remainingIds.length === 0 || source === 'dialog-all') setShareDialog(null);
+        else setShareDialog({
+          ...shareDialog,
+          ids: remainingIds,
+          plan: planClientShare(updated, remainingIds, { clientId: cid, canEdit: canFullyEditTask }),
+        });
+      }
+      toast({
+        title: `Removed client visibility for ${removedCount} task${removedCount > 1 ? 's' : ''}`,
+        description: `${selectedClient.name} can no longer see ${removedCount > 1 ? 'these tasks' : 'this task'} in the client portal.`,
+      });
+    } catch (err) {
+      console.error('[PMT] remove client visibility failed', err);
+      toast({ title: 'Could not remove client visibility', description: err?.message || 'Please try again.', variant: 'destructive' });
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  };
   const openShareDialog = (ids, source) => {
     const cid = selectedClient?.id;
     setShareError('');
@@ -1858,14 +1921,33 @@ const ClientView = ({
               ))}
             </div>
             {isRealClientId(selectedClient?.id) && (
-              <button
-                data-testid="button-bulk-share-client"
-                onClick={() => openShareDialog([...selectedTaskIds], 'bulk')}
-                disabled={saving}
-                className="flex items-center gap-1 px-3 py-1 rounded-lg text-xs font-semibold bg-indigo-500 hover:bg-indigo-400 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <Eye size={11} /> Share with client
-              </button>
+              <>
+                <button
+                  data-testid="button-bulk-share-client"
+                  onClick={() => openShareDialog([...selectedTaskIds], 'bulk')}
+                  disabled={saving}
+                  className="flex items-center gap-1 px-3 py-1 rounded-lg text-xs font-semibold bg-indigo-500 hover:bg-indigo-400 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <Eye size={11} /> Share with client
+                </button>
+                {(() => {
+                  const selectedSharedIds = (clientLogs[selectedClient.id] || [])
+                    .filter(t => t && selectedTaskIds.has(t.id) && normalizeVisibility(t.visibility) === 'client' && canFullyEditTask(t))
+                    .map(t => t.id);
+                  if (selectedSharedIds.length === 0) return null;
+                  return (
+                    <button
+                      data-testid="button-bulk-unshare-client"
+                      onClick={() => handleRemoveClientVisibility(selectedSharedIds, 'bulk')}
+                      disabled={saving}
+                      className="flex items-center gap-1 px-3 py-1 rounded-lg text-xs font-semibold bg-rose-500 hover:bg-rose-400 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                      title="Hide selected tasks from the client portal"
+                    >
+                      <EyeOff size={11} /> Remove client visibility
+                    </button>
+                  );
+                })()}
+              </>
             )}
             <button
               onClick={() => handleBatchArchive(selectedClient.id)}
@@ -2127,7 +2209,23 @@ const ClientView = ({
                       {/* Task name */}
                       <td className="px-1.5 py-2">
                         <p className="text-xs font-semibold text-slate-800 leading-4 break-words line-clamp-2">{log.name || '—'}</p>
-                        {log.visibility === 'client' && <span data-testid={`badge-client-shared-${log.id}`} className="inline-flex items-center gap-1 mt-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-600 border border-indigo-100"><Eye size={8}/> Client</span>}
+                        {log.visibility === 'client' && (
+                          <span className="inline-flex items-center gap-1 mt-0.5">
+                            <span data-testid={`badge-client-shared-${log.id}`} className="inline-flex items-center gap-1 text-[9px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-600 border border-indigo-100"><Eye size={8}/> Client</span>
+                            {canFullyEditTask(log) && (
+                              <button
+                                type="button"
+                                data-testid={`button-row-unshare-${log.id}`}
+                                disabled={saving}
+                                onClick={(e) => { e.stopPropagation(); handleRemoveClientVisibility([log.id], 'row'); }}
+                                className="inline-flex items-center gap-0.5 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-100 transition-colors disabled:opacity-50"
+                                title="Remove client visibility (make internal only)"
+                              >
+                                <EyeOff size={8}/> Hide
+                              </button>
+                            )}
+                          </span>
+                        )}
                         {Array.isArray(log.departments) && log.departments.length > 0 && (
                           <div className="flex flex-wrap gap-0.5 mt-0.5">
                             {log.departments.map(dept => (
@@ -3712,6 +3810,8 @@ const ClientView = ({
             setNotifications={setNotifications}
             onShare={isRealClientId(selectedClient?.id) && canFullyEditTask(detailTask) && !detailTask.taskGroupId && detailTask.taskType !== 'checklist' && !detailTask.archived
               ? () => openShareDialog([detailTask.id], 'detail') : undefined}
+            onUnshare={isRealClientId(selectedClient?.id) && canFullyEditTask(detailTask) && normalizeVisibility(detailTask.visibility) === 'client'
+              ? () => handleRemoveClientVisibility([detailTask.id], 'detail') : undefined}
             collaboration={isCollaborationEligible(detailTask, selectedClient?.id) && (clientLogs[selectedClient.id] || []).some(t => String(t.id) === String(detailTask.id)) ? (
               <TaskCollaboration
                 key={`${selectedClient.id}:${detailTask.id}`}
@@ -3740,6 +3840,7 @@ const ClientView = ({
             saving={saving}
             error={shareError}
             onConfirm={handleConfirmShare}
+            onUnshare={(ids, all) => handleRemoveClientVisibility(ids, all ? 'dialog-all' : 'dialog')}
             onCancel={() => { setShareDialog(null); setShareError(''); }}
           />
         )}

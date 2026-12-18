@@ -1,12 +1,13 @@
 // Focused confirmation for sharing selected Clients-view tasks with the client portal.
 // Pre-fills ONLY the existing clientDescription; the internal comment is never read.
 import React, { useState } from 'react';
-import { Eye, X, Lock, AlertTriangle, Loader2, Check, RotateCcw } from 'lucide-react';
+import { Eye, EyeOff, X, Lock, AlertTriangle, Loader2, Check, RotateCcw } from 'lucide-react';
 
-export default function ShareWithClientDialog({ clientName, plan, saving = false, error = '', onConfirm, onCancel }) {
+export default function ShareWithClientDialog({ clientName, plan, saving = false, error = '', onConfirm, onUnshare, onCancel }) {
   const { eligible = [], skipped = [] } = plan || {};
   const [drafts, setDrafts] = useState(() => Object.fromEntries(eligible.map(e => [e.id, e.clientDescription || ''])));
   const newCount = eligible.filter(e => !e.alreadyShared).length;
+  const alreadySharedIds = eligible.filter(e => e.alreadyShared).map(e => e.id);
   const close = () => { if (!saving) onCancel(); };
 
   return (
@@ -43,7 +44,23 @@ export default function ShareWithClientDialog({ clientName, plan, saving = false
                 <li key={id} data-testid={`share-row-${id}`} className="rounded-xl border border-slate-200 p-3 space-y-2">
                   <div className="flex items-start gap-2 flex-wrap">
                     <p className="text-sm font-semibold text-slate-900 flex-1 min-w-0 break-words">{task.name || task.title || 'Untitled task'}</p>
-                    {alreadyShared && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-100">Already shared</span>}
+                    {alreadyShared && (
+                      <div className="flex items-center gap-1.5 flex-shrink-0">
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-100">Already shared</span>
+                        {onUnshare && (
+                          <button
+                            type="button"
+                            data-testid={`button-dialog-unshare-${id}`}
+                            disabled={saving}
+                            onClick={() => onUnshare([id], false)}
+                            className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 disabled:opacity-50"
+                            title="Remove client visibility for this task"
+                          >
+                            <EyeOff size={10} /> Remove visibility
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                   <div className="flex flex-wrap gap-1.5 text-[11px]">
                     {task.category && <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 font-semibold">{task.category}</span>}
@@ -79,15 +96,30 @@ export default function ShareWithClientDialog({ clientName, plan, saving = false
 
         <div className="px-5 py-3 border-t border-slate-100 space-y-2">
           {error && <p data-testid="text-share-error" role="alert" className="text-xs font-semibold text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2 flex items-center gap-1.5"><AlertTriangle size={12} /> {error}</p>}
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={close} disabled={saving} className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50">Cancel</button>
-            {eligible.length > 0 && (
-              <button type="button" data-testid="button-share-confirm" onClick={() => onConfirm(drafts)} disabled={saving}
-                className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-bold hover:bg-indigo-700 disabled:opacity-50 flex items-center gap-1.5">
-                {saving ? <Loader2 size={14} className="animate-spin" /> : error ? <RotateCcw size={14} /> : <Check size={14} />}
-                {saving ? 'Sharing…' : error ? 'Retry' : `Share ${eligible.length} task${eligible.length > 1 ? 's' : ''}`}
-              </button>
-            )}
+          <div className="flex justify-between items-center gap-2 flex-wrap">
+            <div>
+              {onUnshare && alreadySharedIds.length > 0 && (
+                <button
+                  type="button"
+                  data-testid="button-dialog-unshare-all"
+                  onClick={() => onUnshare(alreadySharedIds, true)}
+                  disabled={saving}
+                  className="px-3 py-2 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 text-xs font-semibold hover:bg-rose-100 disabled:opacity-50 flex items-center gap-1.5"
+                >
+                  <EyeOff size={13} /> Remove client visibility{alreadySharedIds.length > 1 ? ` (${alreadySharedIds.length})` : ''}
+                </button>
+              )}
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={close} disabled={saving} className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50">Cancel</button>
+              {eligible.length > 0 && (
+                <button type="button" data-testid="button-share-confirm" onClick={() => onConfirm(drafts)} disabled={saving}
+                  className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-bold hover:bg-indigo-700 disabled:opacity-50 flex items-center gap-1.5">
+                  {saving ? <Loader2 size={14} className="animate-spin" /> : error ? <RotateCcw size={14} /> : <Check size={14} />}
+                  {saving ? 'Sharing…' : error ? 'Retry' : `Share ${eligible.length} task${eligible.length > 1 ? 's' : ''}`}
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>

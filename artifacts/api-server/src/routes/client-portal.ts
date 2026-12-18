@@ -145,8 +145,9 @@ async function allowStaffPreview(req: Request, res: Response, clientId: string):
   const staff = values(await read("users")).find(u => String(u.email).toLowerCase() === actor.email!.toLowerCase()
     && u.disabled !== true && u.active !== false && !u.archived);
   const client = values(await read("clients")).find(c => String(c.id) === clientId && !c.deleted && !c.archived);
+  const isExecutive = ["Admin", "Super Admin", "Director"].includes(String(staff?.role || ""));
   if (!staff || !client || clientId.startsWith("__") ||
-    (!permissions(staff, client, {}).manager && !ids(staff.assignedProjects).includes(client.name))) {
+    (!isExecutive && !permissions(staff, client, {}).manager && !ids(staff.assignedProjects).includes(client.name))) {
     res.status(403).json({ error: "Active staff client access required." }); return false;
   }
   return true;
