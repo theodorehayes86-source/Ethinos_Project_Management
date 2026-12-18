@@ -49,16 +49,20 @@ const shiftMonth = (m, d) => { const [y, mo] = m.split('-').map(Number); const t
 const monthTitle = (m) => { const [y, mo] = m.split('-').map(Number); return new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(Date.UTC(y, mo - 1, 1))); };
 const dayTitle = (k) => { const [y, m, d] = k.split('-').map(Number); return new Intl.DateTimeFormat('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(Date.UTC(y, m - 1, d))); };
 const PREF_KEY = 'flowpro_creative_studio_view_v2';
+// In-memory stale-while-revalidate snapshot per signed-in user so returning to Creative Studio renders instantly.
+const STUDIO_SNAPSHOT_CACHE = new Map();
 
 function loadPrefs() { try { return JSON.parse(sessionStorage.getItem(PREF_KEY) || '{}'); } catch { return {}; } }
 
 export default function StudioWorkspace({ auth, apiBase, currentUser, api: injectedApi }) {
   const realApi = useMemo(() => (injectedApi ? null : createStudioApi({ base: apiBase, getToken: async () => (auth.currentUser ? auth.currentUser.getIdToken() : null) })), [auth, apiBase, injectedApi]);
   const api = injectedApi || realApi;
+  const cacheKey = `${currentUser?.id || 'anon'}:${injectedApi ? 'dev' : 'live'}`;
+  const initialSnap = STUDIO_SNAPSHOT_CACHE.get(cacheKey);
   const prefs = useRef(loadPrefs()).current;
-  const [boot, setBoot] = useState(null);
+  const [boot, setBoot] = useState(() => initialSnap?.boot ?? null);
   const [bootError, setBootError] = useState('');
-  const [items, setItems] = useState(null);
+  const [items, setItems] = useState(() => initialSnap?.items ?? null);
   const [loadError, setLoadError] = useState('');
   const [view, setView] = useState(prefs.view || 'client_page');
   const [workstream, setWorkstream] = useState(prefs.workstream === 'campaigns' ? 'campaigns' : 'bau');
@@ -231,13 +235,15 @@ export default function StudioWorkspace({ auth, apiBase, currentUser, api: injec
       const b = await api.bootstrap();
       if (seq !== bootSeq.current) return;
       setBoot(b); setBootError('');
+      const prev = STUDIO_SNAPSHOT_CACHE.get(cacheKey) || {};
+      STUDIO_SNAPSHOT_CACHE.set(cacheKey, { ...prev, boot: b });
     } catch (e) {
       if (seq !== bootSeq.current) return;
       setBootError(e.message);
       // Scope lost: drop every cached record rather than showing stale private data.
-      if (e.status === 401 || e.status === 403) { setBoot(null); setItems(null); setSelectedId(null); }
+      if (e.status === 401 || e.status === 403) { STUDIO_SNAPSHOT_CACHE.delete(cacheKey); setBoot(null); setItems(null); setSelectedId(null); }
     }
-  }, [api]);
+  }, [api, cacheKey]);
   useEffect(() => {
     loadBoot();
     const t = setInterval(loadBoot, 45000);
@@ -259,7 +265,10 @@ export default function StudioWorkspace({ auth, apiBase, currentUser, api: injec
       // Keep previous rows only for clients whose failure was a transient network error.
       const transient = new Set(enabledClients.filter((c, idx) => results[idx].status === 'rejected' && results[idx].reason?.status === 0).map(c => c.id));
       const kept = (prev || []).filter(i => transient.has(i.clientId) && !okIds.has(i.clientId));
-      return [...fresh, ...kept];
+      const merged = [...fresh, ...kept];
+      const snap = STUDIO_SNAPSHOT_CACHE.get(cacheKey) || {};
+      STUDIO_SNAPSHOT_CACHE.set(cacheKey, { ...snap, items: merged });
+      return merged;
     });
     setLoadError(failed.length ? failed[0].reason?.message || 'Some clients could not be loaded.' : '');
     if (failed.some(r => r.reason?.status === 401 || r.reason?.status === 403)) loadBoot();

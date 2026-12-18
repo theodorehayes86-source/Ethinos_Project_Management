@@ -75,29 +75,41 @@ router.use((req, _res, next) => { (async () => {
   let identity;
   try { identity = await getAdminAuth().verifyIdToken(token!.slice(7), true); } catch { fail(401, "Your session has expired."); }
   if (!identity!.email || !safeKey(identity!.uid)) fail(403, "Access denied.");
-  const membership = normalizeMembership(await read(`clientPortalUsers/${identity!.uid}`));
+  const [rawMembership, rawUsers, rawClients, rawConfigs] = await Promise.all([
+    read(`clientPortalUsers/${identity!.uid}`),
+    isStaffEmail(identity!.email) ? read("users") : Promise.resolve(null),
+    read("clients"),
+    read("creativeStudio/configs"),
+  ]);
+  const membership = normalizeMembership(rawMembership);
   const external = !isStaffEmail(identity!.email) || !!membership;
   if (external && (identity!.email_verified !== true || !membershipAllows(membership, identity!.email!))) fail(403, "Verified active client membership required.");
-  const users = external ? [] : values(await read("users"));
+  const users = external ? [] : values(rawUsers);
   const user = external ? {} : users.find(u => String(u.email).toLowerCase() === identity!.email!.toLowerCase() && u.disabled !== true && u.active !== false && !u.archived);
   if (!external && !user) fail(403, "Active staff account required.");
-  const clients = values(await read("clients")).filter(c => safeKey(c.id) && !c.id.startsWith("__") && !c.deleted && !c.archived);
-  (req as any).studio = { uid: identity!.uid, email: identity!.email!, external, user, clients, users, configs: await read("creativeStudio/configs") ?? {} };
+  const clients = values(rawClients).filter(c => safeKey(c.id) && !c.id.startsWith("__") && !c.deleted && !c.archived);
+  (req as any).studio = { uid: identity!.uid, email: identity!.email!, external, user, clients, users, configs: rawConfigs ?? {} };
   next();
 })().catch(next); });
 
 async function scope(req: Request, manage = false) {
   const c = ctx(req), clientId = String(req.params.clientId);
   if (!safeKey(clientId)) fail(400, "Invalid client.");
-  const client = values(await read("clients")).find(x => x.id === clientId && !x.deleted && !x.archived);
+  const [rawClients, rawConfig, rawPortalUser, rawUsers] = await Promise.all([
+    read("clients"),
+    read(`creativeStudio/configs/${clientId}`),
+    read(`clientPortalUsers/${c.uid}`),
+    c.external ? Promise.resolve(null) : read("users"),
+  ]);
+  const client = values(rawClients).find(x => x.id === clientId && !x.deleted && !x.archived);
   if (!client) fail(403, "Client unavailable.");
-  const config = await read(`creativeStudio/configs/${clientId}`) ?? {};
+  const config = rawConfig ?? {};
   if (c.external) {
-    if (manage || !config.enabled || !membershipAllows(normalizeMembership(await read(`clientPortalUsers/${c.uid}`)), c.email, clientId)) fail(403, "Client unavailable.");
+    if (manage || !config.enabled || !membershipAllows(normalizeMembership(rawPortalUser), c.email, clientId)) fail(403, "Client unavailable.");
   } else {
     // Recheck live staff status/project membership, not just the middleware snapshot.
-    const liveUser = values(await read("users")).find(u => String(u.email).toLowerCase() === c.email.toLowerCase() && u.disabled !== true && u.active !== false && !u.archived);
-    if (!liveUser || await read(`clientPortalUsers/${c.uid}`)) fail(403, "Staff access is no longer available.");
+    const liveUser = values(rawUsers).find(u => String(u.email).toLowerCase() === c.email.toLowerCase() && u.disabled !== true && u.active !== false && !u.archived);
+    if (!liveUser || rawPortalUser) fail(403, "Staff access is no longer available.");
     c.user = liveUser!;
     const permission = permissions(c.user, client!, config);
     if (manage ? !permission.manager : !permission.editor || !config.enabled) fail(403, "Creative Studio access denied.");
@@ -116,11 +128,17 @@ async function staffScope(req: Request, requireManager = false, allowDisabledFor
   staff(req);
   const c = ctx(req), clientId = String(req.params.clientId);
   if (!safeKey(clientId)) fail(400, "Invalid client.");
-  const client = values(await read("clients")).find(x => x.id === clientId && !x.deleted && !x.archived);
+  const [rawClients, rawConfig, rawUsers, rawPortalUser] = await Promise.all([
+    read("clients"),
+    read(`creativeStudio/configs/${clientId}`),
+    read("users"),
+    read(`clientPortalUsers/${c.uid}`),
+  ]);
+  const client = values(rawClients).find(x => x.id === clientId && !x.deleted && !x.archived);
   if (!client) fail(403, "Client unavailable.");
-  const config = await read(`creativeStudio/configs/${clientId}`) ?? {};
-  const liveUser = values(await read("users")).find(u => String(u.email).toLowerCase() === c.email.toLowerCase() && u.disabled !== true && u.active !== false && !u.archived);
-  if (!liveUser || await read(`clientPortalUsers/${c.uid}`)) fail(403, "Staff access is no longer available.");
+  const config = rawConfig ?? {};
+  const liveUser = values(rawUsers).find(u => String(u.email).toLowerCase() === c.email.toLowerCase() && u.disabled !== true && u.active !== false && !u.archived);
+  if (!liveUser || rawPortalUser) fail(403, "Staff access is no longer available.");
   c.user = liveUser!;
   const permission = permissions(c.user, client!, config);
   if (requireManager) {
@@ -214,7 +232,15 @@ router.get("/bootstrap", route(async (req, res) => {
     return p.manager || (p.editor && config.enabled);
   }).map(({ id, name }) => ({ id, name }));
   const authorized = new Set(clients.map(c => c.id));
-  const defaults = c.external ? null : automationSettings(await read("creativeStudio/defaults"));
+  const [rawDefaults, rawPortalUsers, rawTax, campaignEntries] = await Promise.all([
+    c.external ? Promise.resolve(null) : read("creativeStudio/defaults"),
+    c.external ? Promise.resolve(null) : read("clientPortalUsers"),
+    read("creativeStudio/feedbackTaxonomy"),
+    c.external
+      ? Promise.resolve(null)
+      : Promise.all(clients.map(async client => [client.id, sortCampaigns(values(await read(`creativeStudio/campaigns/${client.id}`)))] as const)),
+  ]);
+  const defaults = c.external ? null : automationSettings(rawDefaults);
   const configs = Object.fromEntries(clients.map(client => {
     const config = c.configs[client.id] ?? {};
     const portalTaskTrackerEnabled = config.portalTaskTrackerEnabled !== false;
@@ -222,16 +248,25 @@ router.get("/bootstrap", route(async (req, res) => {
   }));
   const owners = c.external ? [] : c.users.filter(u => u.disabled !== true && u.active !== false && !u.archived).map(u => ({ id: String(u.id), name: u.name ?? "Staff", clientIds: c.clients.filter(cl => authorized.has(cl.id) && permissions(u, cl, c.configs[cl.id] ?? {}).editor).map(cl => cl.id) })).filter(u => u.clientIds.length);
   const staffCandidates = c.external ? [] : c.users.filter(u => u.disabled !== true && u.active !== false && !u.archived).map(u => ({ id: String(u.id), name: u.name ?? "Staff", clientIds: c.clients.filter(cl => manageableClientIds.includes(cl.id) && (ids(u.assignedProjects).includes(cl.name) || permissions(u, cl, c.configs[cl.id] ?? {}).manager)).map(cl => cl.id) })).filter(u => u.clientIds.length);
-  const approvers: RecordData[] = [];
-  if (!c.external) for (const [uid, raw] of Object.entries(await read("clientPortalUsers") ?? {})) {
-    const m = normalizeMembership(raw), clientIds = m?.clientIds.filter(id => authorized.has(id)) ?? [];
-    if (!m || !membershipAllows(m, m.email) || !clientIds.length || isStaffEmail(m.email)) continue;
-    try { const u = await getAdminAuth().getUser(uid); if (u.emailVerified && !u.disabled && u.email?.toLowerCase() === m.email.toLowerCase()) approvers.push({ uid, name: u.displayName ?? m.email, clientIds }); } catch { /* unavailable auth accounts are not eligible */ }
+  const candidateApprovers: Array<{ uid: string; email: string; clientIds: string[] }> = [];
+  if (!c.external) {
+    for (const [uid, raw] of Object.entries(rawPortalUsers ?? {})) {
+      const m = normalizeMembership(raw), clientIds = m?.clientIds.filter(id => authorized.has(id)) ?? [];
+      if (!m || !membershipAllows(m, m.email) || !clientIds.length || isStaffEmail(m.email)) continue;
+      candidateApprovers.push({ uid, email: m.email, clientIds });
+    }
   }
-  const campaigns: Record<string, RecordData[]> | undefined = c.external ? undefined : Object.fromEntries(
-    await Promise.all(clients.map(async client => [client.id, sortCampaigns(values(await read(`creativeStudio/campaigns/${client.id}`)))]))
-  );
-  const rawTax = await read("creativeStudio/feedbackTaxonomy");
+  const approverResults = await Promise.all(candidateApprovers.map(async ({ uid, email, clientIds }) => {
+    try {
+      const u = await getAdminAuth().getUser(uid);
+      if (u.emailVerified && !u.disabled && u.email?.toLowerCase() === email.toLowerCase()) {
+        return { uid, name: u.displayName ?? email, clientIds } as RecordData;
+      }
+    } catch { /* unavailable auth accounts are not eligible */ }
+    return null;
+  }));
+  const approvers: RecordData[] = approverResults.filter((a): a is RecordData => a !== null);
+  const campaigns: Record<string, RecordData[]> | undefined = campaignEntries ? Object.fromEntries(campaignEntries) : undefined;
   const feedbackTaxonomy = {
     global: rawTax?.global || null,
     clients: Object.fromEntries(
