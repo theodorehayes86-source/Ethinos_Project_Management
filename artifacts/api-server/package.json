@@ -12,6 +12,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@types/node-cron": "^3.0.11",
     "@workspace/api-zod": "workspace:*",
     "@workspace/db": "workspace:*",
@@ -27,7 +28,8 @@
     "jose": "^6.2.2",
     "node-cron": "^4.2.1",
     "pino": "^9",
-    "pino-http": "^10"
+    "pino-http": "^10",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@types/busboy": "^1.5.5",

@@ -3,6 +3,8 @@ import cors from "cors";
 import pinoHttp from "pino-http";
 import router from "./routes";
 import { logger } from "./lib/logger";
+import { createFirebaseOAuthStore, createMcpOAuthRouter } from "./mcp/oauth";
+import { createMcpTransportRouter } from "./mcp/transport";
 
 const app: Express = express();
 
@@ -80,6 +82,10 @@ app.use((_req, res, next) => {
 
 app.use(express.json({ limit: "256kb" }));
 app.use(express.urlencoded({ extended: true, limit: "64kb" }));
+
+const mcpOAuthStore = createFirebaseOAuthStore();
+app.use(createMcpOAuthRouter({ store: mcpOAuthStore }));
+app.use(createMcpTransportRouter({ store: mcpOAuthStore }));
 
 app.use("/api", router);
 
