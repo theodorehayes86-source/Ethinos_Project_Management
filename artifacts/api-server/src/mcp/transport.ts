@@ -1,14 +1,27 @@
 import { Router, type IRouter, type Request, type Response } from "express";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { readFirebasePath } from "../lib/firebase-admin";
+import { getAdminAuth, readFirebasePath } from "../lib/firebase-admin";
 import {
   McpAuthError,
   authenticateMcpRequest,
   sendMcpAuthChallenge,
 } from "./authentication";
 import { createEthinosMcpServer } from "./server";
-import type { McpOAuthStore } from "./oauth";
-import type { McpDataReader } from "./types";
+import { resolvePublicOrigin, type McpOAuthStore } from "./oauth";
+import {
+  createFirebaseDraftStore,
+  issueDraftConfirmationToken,
+  loadOwnedDraft,
+  type McpDraftStore,
+} from "./services/draftService";
+import { validateTaskDraft } from "./services/validationService";
+import {
+  createFirebaseTaskWriter,
+  createTasksFromConfirmedDraft,
+  type McpTaskWriter,
+} from "./services/taskCreationService";
+import { isActiveStaff, normalizeCollection } from "./services/permissionService";
+import { ALL_MCP_SCOPES, type AuthenticatedMcpContext, type McpDataReader, type PmtUser } from "./types";
 
 const MAX_REQUESTS_PER_MINUTE = 60;
 const WINDOW_MS = 60_000;
@@ -16,6 +29,9 @@ const WINDOW_MS = 60_000;
 export interface McpTransportDeps {
   store: McpOAuthStore;
   reader?: McpDataReader;
+  draftStore?: McpDraftStore;
+  taskWriter?: McpTaskWriter;
+  verifyFirebaseIdToken?: (idToken: string) => Promise<{ uid: string; email?: string }>;
   expectedResource?: string;
   now?: () => number;
   maxRequestsPerMinute?: number;
@@ -28,6 +44,11 @@ const defaultReader: McpDataReader = {
 export function createMcpTransportRouter(deps: McpTransportDeps): IRouter {
   const router: IRouter = Router();
   const reader = deps.reader ?? defaultReader;
+  const draftStore = deps.draftStore ?? createFirebaseDraftStore();
+  const taskWriter = deps.taskWriter ?? createFirebaseTaskWriter();
+  const verifyFirebaseIdToken =
+    deps.verifyFirebaseIdToken ??
+    (async (idToken: string) => getAdminAuth().verifyIdToken(idToken, true));
   const now = deps.now ?? (() => Date.now());
   const limit = deps.maxRequestsPerMinute ?? MAX_REQUESTS_PER_MINUTE;
   const rateBuckets = new Map<string, { count: number; resetAt: number }>();
@@ -42,6 +63,42 @@ export function createMcpTransportRouter(deps: McpTransportDeps): IRouter {
     if (bucket.count >= limit) return false;
     bucket.count += 1;
     return true;
+  }
+
+  async function authenticateReviewRequest(req: Request): Promise<AuthenticatedMcpContext> {
+    const authHeader = req.headers.authorization;
+    if (!authHeader?.startsWith("Bearer ")) {
+      throw new McpAuthError(401, "unauthorized", "Firebase staff ID token required.");
+    }
+    let decoded: { uid: string; email?: string };
+    try {
+      decoded = await verifyFirebaseIdToken(authHeader.slice(7).trim());
+    } catch {
+      throw new McpAuthError(401, "invalid_token", "Invalid or expired Firebase session.");
+    }
+    const email = (decoded.email || "").toLowerCase();
+    const [rawUsers, portalUser] = await Promise.all([
+      reader.read("users"),
+      reader.read(`clientPortalUsers/${decoded.uid}`),
+    ]);
+    if (portalUser) {
+      throw new McpAuthError(403, "access_denied", "External client accounts cannot review staff drafts.");
+    }
+    const staff = normalizeCollection<PmtUser>(rawUsers).find(
+      (u) => String(u.email || "").toLowerCase() === email,
+    );
+    if (!isActiveStaff(staff)) {
+      throw new McpAuthError(403, "access_denied", "Active Ethinos staff account required.");
+    }
+    return {
+      uid: decoded.uid,
+      email,
+      user: staff,
+      scopes: new Set(ALL_MCP_SCOPES),
+      tokenId: "pmt-review",
+      clientId: "pmt-web",
+      audience: resolvePublicOrigin(req),
+    };
   }
 
   const handleMcpPost = async (req: Request, res: Response): Promise<void> => {
@@ -71,7 +128,12 @@ export function createMcpTransportRouter(deps: McpTransportDeps): IRouter {
       return;
     }
 
-    const server = createEthinosMcpServer(ctx, reader);
+    const server = createEthinosMcpServer(ctx, reader, {
+      draftStore,
+      taskWriter,
+      publicOrigin: resolvePublicOrigin(req),
+      now,
+    });
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,
@@ -101,6 +163,104 @@ export function createMcpTransportRouter(deps: McpTransportDeps): IRouter {
 
   router.post("/mcp", handleMcpPost);
   router.post("/api/mcp", handleMcpPost);
+
+  // Authenticated PMT review fallback endpoints when platform confirmation is unavailable.
+  router.get("/api/mcp/drafts/:draftId/review", async (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      const ctx = await authenticateReviewRequest(req);
+      const draft = await loadOwnedDraft(draftStore, ctx, String(req.params.draftId), now);
+      const validation = await validateTaskDraft(reader, ctx, draft, now);
+      res.json({
+        draftId: draft.draftId,
+        revision: draft.revision,
+        status: draft.status,
+        sourceType: draft.sourceType,
+        sourceSummary: draft.sourceSummary,
+        expiresAt: draft.expiresAt,
+        validation,
+      });
+    } catch (err) {
+      if (err instanceof McpAuthError) {
+        res.status(err.status).json({ error: err.code, message: err.message });
+        return;
+      }
+      res.status(400).json({ error: "review_failed", message: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  router.post("/api/mcp/drafts/:draftId/confirm", async (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      const ctx = await authenticateReviewRequest(req);
+      const draft = await loadOwnedDraft(draftStore, ctx, String(req.params.draftId), now);
+      if (draft.status === "cancelled" || draft.status === "created" || draft.status === "expired") {
+        res.status(409).json({
+          error: "draft_terminal_state",
+          message: `Cannot confirm draft '${draft.draftId}' because it is already ${draft.status}.`,
+        });
+        return;
+      }
+      const body = (req.body || {}) as {
+        revision?: number;
+        createImmediately?: boolean;
+        idempotencyKey?: string;
+      };
+      if (typeof body.revision === "number" && body.revision !== draft.revision) {
+        res.status(409).json({
+          error: "revision_mismatch",
+          message: `Draft is at revision ${draft.revision}, not ${body.revision}.`,
+        });
+        return;
+      }
+      const validation = await validateTaskDraft(reader, ctx, draft, now);
+      if (!validation.valid) {
+        res.status(422).json({
+          error: "validation_failed",
+          validation,
+        });
+        return;
+      }
+      const selectedTempIds = validation.resolvedTasks.map((t) => t.tempId);
+      const { confirmationToken, expiresAt } = await issueDraftConfirmationToken(
+        draftStore,
+        draft,
+        selectedTempIds,
+        "pmt_review_page",
+        now,
+      );
+
+      if (body.createImmediately) {
+        const created = await createTasksFromConfirmedDraft(
+          { store: draftStore, reader, writer: taskWriter, now },
+          ctx,
+          {
+            draftId: draft.draftId,
+            revision: draft.revision,
+            confirmationToken,
+            employeeConfirmed: true,
+            idempotencyKey: body.idempotencyKey,
+          },
+        );
+        res.json({ confirmed: true, confirmationExpiresAt: expiresAt, ...created });
+        return;
+      }
+
+      res.json({
+        confirmed: true,
+        draftId: draft.draftId,
+        revision: draft.revision,
+        confirmationToken,
+        confirmationExpiresAt: expiresAt,
+      });
+    } catch (err) {
+      if (err instanceof McpAuthError) {
+        res.status(err.status).json({ error: err.code, message: err.message });
+        return;
+      }
+      res.status(400).json({ error: "confirm_failed", message: err instanceof Error ? err.message : String(err) });
+    }
+  });
 
   const methodNotAllowed = (_req: Request, res: Response): void => {
     res.setHeader("Allow", "POST");

@@ -2,6 +2,9 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { registerReadOnlyTools } from "./tools/readOnlyTools";
+import { registerTaskDraftTools, type TaskDraftToolsDeps } from "./tools/taskDraftTools";
+import { createFirebaseDraftStore } from "./services/draftService";
+import { createFirebaseTaskWriter } from "./services/taskCreationService";
 import type { AuthenticatedMcpContext, McpDataReader } from "./types";
 
 const FALLBACK_INSTRUCTIONS = [
@@ -53,6 +56,7 @@ export function loadCreateTaskSkill(): string {
 export function createEthinosMcpServer(
   ctx: AuthenticatedMcpContext,
   reader: McpDataReader,
+  draftDeps?: Partial<TaskDraftToolsDeps>,
 ): McpServer {
   const instructions = loadMcpInstructions();
   const skillMarkdown = loadCreateTaskSkill();
@@ -68,6 +72,12 @@ export function createEthinosMcpServer(
   );
 
   registerReadOnlyTools(server, ctx, reader);
+  registerTaskDraftTools(server, ctx, reader, {
+    draftStore: draftDeps?.draftStore ?? createFirebaseDraftStore(),
+    taskWriter: draftDeps?.taskWriter ?? createFirebaseTaskWriter(),
+    publicOrigin: draftDeps?.publicOrigin,
+    now: draftDeps?.now,
+  });
 
   // Expose the packaged create-pmt-tasks Skill as an MCP resource and prompt for clients
   // that do not natively load OpenAI packaged Skill files.

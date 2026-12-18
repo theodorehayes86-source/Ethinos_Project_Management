@@ -467,8 +467,19 @@ describe("MCP Connector Release 1 — OAuth 2.1, Schema, Permissions & Read-Only
         "search_tasks",
       ]),
     );
-    for (const tool of tools.body.result.tools as Array<{ annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean } }>) {
-      expect(tool.annotations?.readOnlyHint).toBe(true);
+    const readOnlySet = new Set([
+      "get_current_user",
+      "search_clients",
+      "search_users",
+      "get_departments",
+      "get_task_categories",
+      "get_task_schema",
+      "search_tasks",
+    ]);
+    for (const tool of tools.body.result.tools as Array<{ name: string; annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean } }>) {
+      if (readOnlySet.has(tool.name)) {
+        expect(tool.annotations?.readOnlyHint).toBe(true);
+      }
       expect(tool.annotations?.destructiveHint).toBe(false);
     }
 
