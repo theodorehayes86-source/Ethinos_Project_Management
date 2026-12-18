@@ -3,6 +3,7 @@ import { Router, type IRouter, type Request, type Response } from "express";
 import { getAdminAuth, getAdminDatabase } from "../lib/firebase-admin";
 import { ALL_MCP_SCOPES, DEFAULT_MCP_SCOPES, type McpScope, type PmtUser } from "./types";
 import { isActiveStaff, normalizeCollection } from "./services/permissionService";
+import { REVIEWER_SANDBOX_EMAIL, REVIEWER_SANDBOX_UID } from "./services/reviewerSandbox";
 
 export const ACCESS_TOKEN_TTL_MS = 60 * 60 * 1000; // 1 hour
 export const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
@@ -474,10 +475,16 @@ export function createMcpOAuthRouter(deps: OAuthRouterDeps): IRouter {
       res.status(403).json({ error: "access_denied", error_description: "Active @ethinos.com staff account required." });
       return;
     }
-    const staff = await findStaff(email, decoded.uid);
-    if (!staff) {
-      res.status(403).json({ error: "access_denied", error_description: "Active PMT staff account not found." });
-      return;
+
+    // Isolated synthetic reviewer account: never touches live Firebase `users`
+    // and always normalizes the issued auth code's UID to REVIEWER_SANDBOX_UID.
+    const isReviewer = email === REVIEWER_SANDBOX_EMAIL;
+    if (!isReviewer) {
+      const staff = await findStaff(email, decoded.uid);
+      if (!staff) {
+        res.status(403).json({ error: "access_denied", error_description: "Active PMT staff account not found." });
+        return;
+      }
     }
 
     const rawCode = randomBytes(32).toString("base64url");
@@ -485,7 +492,7 @@ export function createMcpOAuthRouter(deps: OAuthRouterDeps): IRouter {
     const resource = (body.resource || resolveMcpResourceUrl(req)).trim();
     await deps.store.saveAuthCode({
       codeHash,
-      uid: decoded.uid,
+      uid: isReviewer ? REVIEWER_SANDBOX_UID : decoded.uid,
       email,
       clientId: client.clientId,
       redirectUri: body.redirect_uri,

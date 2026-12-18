@@ -1,34 +1,72 @@
 {
-  "schemaVersion": "1.0.0",
+  "schemaVersion": "1.1",
   "name": "ethinos-flow-pro",
   "displayName": "Ethinos Flow Pro",
-  "description": "Convert emails, messages, meeting notes, and briefs into validated Ethinos Flow Pro tasks and query authorised PMT records.",
+  "shortDescription": "Convert emails, notes, transcripts, and briefs into validated Ethinos Flow Pro PMT tasks.",
+  "description": "Connect your Ethinos Flow Pro Project Management Tool (PMT) account via OAuth 2.1 to extract actionable deliverables from unstructured work inputs, validate them against live PMT rules, check for duplicates, preview in an interactive Apps SDK component, and create tasks atomically after explicit employee confirmation.",
+  "version": "1.1.0",
+  "publisher": {
+    "name": "Ethinos Digital Marketing Pvt. Ltd.",
+    "websiteUrl": "https://project.ethinos.com",
+    "supportEmail": "pmt-support@ethinos.com",
+    "supportUrl": "https://project.ethinos.com/legal/support"
+  },
+  "branding": {
+    "iconLight": "artifacts/pmt-app/public/ethinos-logo.png",
+    "iconDark": "artifacts/pmt-app/public/ethinos-logo-yellow.png",
+    "accentColor": "#3C77F9"
+  },
+  "legal": {
+    "privacyPolicyUrl": "https://project.ethinos.com/legal/privacy",
+    "termsOfServiceUrl": "https://project.ethinos.com/legal/terms"
+  },
   "mcp": {
     "transport": "streamable-http",
     "endpointPath": "/mcp",
+    "oauthProtectedResourceMetadata": "/.well-known/oauth-protected-resource",
+    "oauthAuthorizationServerMetadata": "/.well-known/oauth-authorization-server",
     "auth": {
-      "type": "oauth2.1",
-      "pkce": "S256",
-      "protectedResourceMetadata": "/.well-known/oauth-protected-resource",
-      "authorizationServerMetadata": "/.well-known/oauth-authorization-server",
+      "type": "oauth2",
+      "pkceRequired": true,
       "scopes": [
         "pmt:profile:read",
         "pmt:clients:read",
         "pmt:users:read",
         "pmt:tasks:read",
-        "pmt:tasks:create",
-        "pmt:checklists:read",
-        "pmt:checklists:create",
-        "pmt:templates:read",
-        "pmt:templates:create"
+        "pmt:tasks:create"
       ]
-    }
+    },
+    "appsSdkResources": [
+      {
+        "uri": "ui://widget/ethinos-task-preview.html",
+        "mimeType": "text/html+skybridge",
+        "boundTool": "validate_task_draft",
+        "fallback": "markdown_text_preview"
+      }
+    ]
   },
   "skills": [
     {
       "name": "create-pmt-tasks",
-      "path": "skills/create-task/SKILL.md",
-      "resourceUri": "pmt://skills/create-pmt-tasks"
+      "path": "plugin/skills/create-task/SKILL.md",
+      "mcpResourceUri": "pmt://skills/create-pmt-tasks",
+      "mcpPromptName": "create-pmt-tasks",
+      "status": "active"
     }
-  ]
+  ],
+  "examplePrompts": [
+    "Turn this client email into Ethinos Flow Pro tasks and ask me for anything missing before creating them.",
+    "Extract all action items from these meeting notes for Northstar Outdoor Gear and check for duplicates first.",
+    "Show my pending tasks for this week in Ethinos Flow Pro."
+  ],
+  "reviewerSandbox": {
+    "isolated": true,
+    "accountEmail": "reviewer.sandbox@ethinos.com",
+    "syntheticClients": [
+      "Northstar Outdoor Gear",
+      "Harborline Coffee Roasters"
+    ],
+    "liveFirebaseAccess": false
+  },
+  "publicationStatus": "pending_external_review"
 }

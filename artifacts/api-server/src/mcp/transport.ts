@@ -28,6 +28,11 @@ import {
   createFirebaseActivityStore,
   type McpActivityStore,
 } from "./services/activityService";
+import {
+  REVIEWER_SANDBOX_UID,
+  createReviewerSandboxRuntime,
+  type ReviewerSandboxRuntime,
+} from "./services/reviewerSandbox";
 import { isActiveStaff, normalizeCollection } from "./services/permissionService";
 import { ALL_MCP_SCOPES, type AuthenticatedMcpContext, type McpDataReader, type PmtUser } from "./types";
 
@@ -41,6 +46,7 @@ export interface McpTransportDeps {
   taskWriter?: McpTaskWriter;
   configStore?: McpConfigStore;
   activityStore?: McpActivityStore;
+  reviewerSandbox?: ReviewerSandboxRuntime;
   verifyFirebaseIdToken?: (idToken: string) => Promise<{ uid: string; email?: string }>;
   expectedResource?: string;
   now?: () => number;
@@ -58,6 +64,7 @@ export function createMcpTransportRouter(deps: McpTransportDeps): IRouter {
   const taskWriter = deps.taskWriter ?? createFirebaseTaskWriter();
   const configStore = deps.configStore ?? createFirebaseConfigStore();
   const activityStore = deps.activityStore ?? createFirebaseActivityStore();
+  const reviewerSandbox = deps.reviewerSandbox ?? createReviewerSandboxRuntime();
   const verifyFirebaseIdToken =
     deps.verifyFirebaseIdToken ??
     (async (idToken: string) => getAdminAuth().verifyIdToken(idToken, true));
@@ -120,6 +127,7 @@ export function createMcpTransportRouter(deps: McpTransportDeps): IRouter {
       ctx = await authenticateMcpRequest(req, {
         store: deps.store,
         reader,
+        reviewerSandbox,
         expectedResource: deps.expectedResource,
         now,
       });
@@ -162,14 +170,19 @@ export function createMcpTransportRouter(deps: McpTransportDeps): IRouter {
       return;
     }
 
-    const server = createEthinosMcpServer(ctx, reader, {
-      draftStore,
-      taskWriter,
-      config: liveConfig,
-      activityStore,
-      publicOrigin: resolvePublicOrigin(req),
-      now,
-    });
+    const isReviewerSandbox = ctx.uid === REVIEWER_SANDBOX_UID;
+    const server = createEthinosMcpServer(
+      ctx,
+      isReviewerSandbox ? reviewerSandbox.reader : reader,
+      {
+        draftStore: isReviewerSandbox ? reviewerSandbox.draftStore : draftStore,
+        taskWriter: isReviewerSandbox ? reviewerSandbox.taskWriter : taskWriter,
+        config: liveConfig,
+        activityStore: isReviewerSandbox ? reviewerSandbox.activityStore : activityStore,
+        publicOrigin: resolvePublicOrigin(req),
+        now,
+      },
+    );
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,

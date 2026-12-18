@@ -5,6 +5,7 @@ import router from "./routes";
 import { logger } from "./lib/logger";
 import { createFirebaseOAuthStore, createMcpOAuthRouter } from "./mcp/oauth";
 import { createMcpTransportRouter } from "./mcp/transport";
+import { createMcpLegalRouter } from "./mcp/legal";
 
 const app: Express = express();
 
@@ -84,6 +85,7 @@ app.use(express.json({ limit: "256kb" }));
 app.use(express.urlencoded({ extended: true, limit: "64kb" }));
 
 const mcpOAuthStore = createFirebaseOAuthStore();
+app.use(createMcpLegalRouter());
 app.use(createMcpOAuthRouter({ store: mcpOAuthStore }));
 app.use(createMcpTransportRouter({ store: mcpOAuthStore }));
 

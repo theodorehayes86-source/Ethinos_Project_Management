@@ -5,6 +5,11 @@ import { registerReadOnlyTools } from "./tools/readOnlyTools";
 import { registerTaskDraftTools, type TaskDraftToolsDeps } from "./tools/taskDraftTools";
 import { createFirebaseDraftStore } from "./services/draftService";
 import { createFirebaseTaskWriter } from "./services/taskCreationService";
+import {
+  TASK_PREVIEW_MIME_TYPE,
+  TASK_PREVIEW_RESOURCE_URI,
+  buildTaskPreviewWidgetHtml,
+} from "./resources/taskPreview";
 import type { AuthenticatedMcpContext, McpDataReader } from "./types";
 
 const FALLBACK_INSTRUCTIONS = [
@@ -80,6 +85,32 @@ export function createEthinosMcpServer(
     publicOrigin: draftDeps?.publicOrigin,
     now: draftDeps?.now,
   });
+
+  // Expose the OpenAI Apps SDK interactive task preview component (with text fallback in tool content).
+  server.registerResource(
+    "ethinos-task-preview",
+    TASK_PREVIEW_RESOURCE_URI,
+    {
+      title: "Ethinos Flow Pro Interactive Task Preview",
+      description:
+        "Interactive OpenAI Apps SDK task preview component bound to draft revisions, populated strictly from authorised PMT records.",
+      mimeType: TASK_PREVIEW_MIME_TYPE,
+    },
+    async () => ({
+      contents: [
+        {
+          uri: TASK_PREVIEW_RESOURCE_URI,
+          mimeType: TASK_PREVIEW_MIME_TYPE,
+          text: buildTaskPreviewWidgetHtml(),
+          _meta: {
+            "openai/widgetDescription":
+              "Interactive Ethinos Flow Pro task preview with authorised client/assignee/category selectors, duplicate warnings, Cancel, and Create Selected Tasks.",
+            "openai/widgetPrefersBorder": true,
+          },
+        },
+      ],
+    }),
+  );
 
   // Expose the packaged create-pmt-tasks Skill as an MCP resource and prompt for clients
   // that do not natively load OpenAI packaged Skill files.

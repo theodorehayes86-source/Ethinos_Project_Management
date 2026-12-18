@@ -6,6 +6,11 @@ import {
   type McpOAuthStore,
 } from "./oauth";
 import { isActiveStaff, normalizeCollection } from "./services/permissionService";
+import {
+  REVIEWER_SANDBOX_EMAIL,
+  REVIEWER_SANDBOX_UID,
+  type ReviewerSandboxRuntime,
+} from "./services/reviewerSandbox";
 import type { AuthenticatedMcpContext, McpDataReader, McpScope, PmtUser } from "./types";
 
 export class McpAuthError extends Error {
@@ -36,6 +41,7 @@ export function sendMcpAuthChallenge(req: Request, res: Response, err: McpAuthEr
 export interface AuthenticateMcpOptions {
   store: McpOAuthStore;
   reader: McpDataReader;
+  reviewerSandbox?: ReviewerSandboxRuntime;
   expectedResource?: string;
   now?: () => number;
 }
@@ -77,6 +83,27 @@ export async function authenticateMcpRequest(
   const tokenResource = String(stored.resource || "").replace(/\/$/, "");
   if (tokenResource && expectedResource && tokenResource !== expectedResource) {
     throw new McpAuthError(403, "invalid_audience", "Token audience does not match this MCP resource.");
+  }
+
+  // Fail-closed isolation for the synthetic reviewer account: ANY token matching
+  // REVIEWER_SANDBOX_EMAIL or REVIEWER_SANDBOX_UID MUST route strictly to reviewerSandbox
+  // and can NEVER fall through to live Firebase users/clients.
+  const isReviewerToken =
+    stored.email.toLowerCase() === REVIEWER_SANDBOX_EMAIL ||
+    stored.uid === REVIEWER_SANDBOX_UID;
+  if (isReviewerToken) {
+    if (!options.reviewerSandbox) {
+      throw new McpAuthError(403, "sandbox_unavailable", "Reviewer sandbox is not configured.");
+    }
+    return {
+      uid: REVIEWER_SANDBOX_UID,
+      email: REVIEWER_SANDBOX_EMAIL,
+      user: options.reviewerSandbox.reviewerUser,
+      scopes: new Set(stored.scopes as McpScope[]),
+      tokenId: tokenHash.slice(0, 16),
+      clientId: stored.clientId,
+      audience: expectedResource,
+    };
   }
 
   // Re-check live staff status and ensure account is not an external Client Portal user.

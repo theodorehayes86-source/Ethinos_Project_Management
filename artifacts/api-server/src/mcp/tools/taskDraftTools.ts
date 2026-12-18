@@ -21,8 +21,19 @@ import {
 } from "../services/taskCreationService";
 import type { AiConnectorConfig } from "../services/configService";
 import { logMcpActivity, type McpActivityStore } from "../services/activityService";
+import {
+  TASK_PREVIEW_RESOURCE_URI,
+  renderTextTaskPreview,
+} from "../resources/taskPreview";
+import {
+  filterCategoriesForDepartment,
+  getAssignableUsers,
+  getAuthorisedClients,
+  normalizeCategories,
+  normalizeCollection,
+} from "../services/permissionService";
 import { sha256Hex } from "../oauth";
-import type { AuthenticatedMcpContext, McpDataReader } from "../types";
+import type { AuthenticatedMcpContext, McpDataReader, PmtClient, PmtUser } from "../types";
 
 const DRAFT_WRITE_ANNOTATIONS = {
   readOnlyHint: false,
@@ -200,6 +211,7 @@ export function registerTaskDraftTools(
           .describe("tempIds of tasks the employee wants removed from the draft."),
       },
       annotations: DRAFT_WRITE_ANNOTATIONS,
+      _meta: { "openai/widgetAccessible": true },
     },
     async ({
       draftId,
@@ -242,11 +254,17 @@ export function registerTaskDraftTools(
     {
       title: "Validate Task Draft & Prepare Confirmation",
       description:
-        "Validate all tasks in a draft against live PMT rules and check for duplicates. When valid, issues a short-lived revision-bound confirmationToken for explicit employee confirmation.",
+        "Validate all tasks in a draft against live PMT rules and check for duplicates. When valid, issues a short-lived revision-bound confirmationToken for explicit employee confirmation and returns interactive Apps SDK preview data plus a text fallback.",
       inputSchema: {
         draftId: z.string().min(1).max(80).describe("Draft ID to validate."),
       },
       annotations: DRAFT_WRITE_ANNOTATIONS,
+      _meta: {
+        "openai/outputTemplate": TASK_PREVIEW_RESOURCE_URI,
+        "openai/toolInvocation/invoking": "Preparing PMT task preview...",
+        "openai/toolInvocation/invoked": "Task preview ready",
+        "openai/widgetAccessible": true,
+      },
     },
     async ({ draftId }) => {
       requireMcpScope(ctx, "pmt:tasks:create");
@@ -255,14 +273,42 @@ export function registerTaskDraftTools(
         throw new Error(`Draft '${draftId}' is already ${draft.status}.`);
       }
 
-      const validation = await validateTaskDraft(reader, ctx, draft, now, deps.config);
+      const [validation, rawClients, rawUsers, rawCategories] = await Promise.all([
+        validateTaskDraft(reader, ctx, draft, now, deps.config),
+        reader.read("clients"),
+        reader.read("users"),
+        reader.read("taskCategories"),
+      ]);
+
+      const options = {
+        clients: getAuthorisedClients(ctx.user, normalizeCollection<PmtClient>(rawClients), true)
+          .slice(0, 60)
+          .map((c) => ({ id: c.id, name: c.name })),
+        users: getAssignableUsers(ctx.user, normalizeCollection<PmtUser>(rawUsers), null)
+          .slice(0, 60)
+          .map((u) => ({ id: u.id, name: u.name })),
+        categories: filterCategoriesForDepartment(
+          normalizeCategories(rawCategories),
+          ctx.user.department || null,
+        ).map((c) => c.name),
+      };
+
+      const textPreview = renderTextTaskPreview(validation);
+
       if (!validation.valid) {
-        return jsonToolResult({
+        const payload = {
           draftId: draft.draftId,
           revision: draft.revision,
           readyForConfirmation: false,
+          tasks: draft.tasks.filter((t) => !t.removed),
+          options,
           validation,
-        });
+          textPreview,
+        };
+        return {
+          content: [{ type: "text" as const, text: JSON.stringify(payload, null, 2) }],
+          structuredContent: payload,
+        };
       }
 
       const selectedTempIds = validation.resolvedTasks.map((t) => t.tempId);
@@ -275,7 +321,7 @@ export function registerTaskDraftTools(
       );
 
       const reviewFallbackPath = `/api/mcp/drafts/${draft.draftId}/review`;
-      return jsonToolResult({
+      const payload = {
         draftId: draft.draftId,
         revision: draft.revision,
         readyForConfirmation: true,
@@ -283,10 +329,16 @@ export function registerTaskDraftTools(
         confirmationExpiresAt: expiresAt,
         selectedTempIds,
         reviewFallbackUrl: origin ? `${origin}${reviewFallbackPath}` : reviewFallbackPath,
+        options,
         validation,
+        textPreview,
         previewInstructions:
           "Present every resolved task (name, description, client, assignee, start/due dates, category, defaults applied, and any duplicate warnings) to the employee. Call create_tasks ONLY after explicit confirmation.",
-      });
+      };
+      return {
+        content: [{ type: "text" as const, text: JSON.stringify(payload, null, 2) }],
+        structuredContent: payload,
+      };
     },
   );
 
@@ -300,6 +352,7 @@ export function registerTaskDraftTools(
         draftId: z.string().min(1).max(80).describe("Draft ID to cancel."),
       },
       annotations: DRAFT_WRITE_ANNOTATIONS,
+      _meta: { "openai/widgetAccessible": true },
     },
     async ({ draftId }) => {
       requireMcpScope(ctx, "pmt:tasks:create");
@@ -337,6 +390,7 @@ export function registerTaskDraftTools(
           .describe("Optional durable idempotency key to prevent duplicate task creation on retries."),
       },
       annotations: CREATE_TASK_ANNOTATIONS,
+      _meta: { "openai/widgetAccessible": true },
     },
     async ({ draftId, revision, confirmationToken, employeeConfirmed, idempotencyKey }) => {
       requireMcpScope(ctx, "pmt:tasks:create");
