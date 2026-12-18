@@ -33,6 +33,14 @@ import {
   createReviewerSandboxRuntime,
   type ReviewerSandboxRuntime,
 } from "./services/reviewerSandbox";
+import {
+  createInMemoryChecklistDraftStore,
+  type ChecklistDraftStore,
+} from "./tools/checklistTools";
+import {
+  createInMemoryTemplateDraftStore,
+  type TemplateDraftStore,
+} from "./tools/templateTools";
 import { isActiveStaff, normalizeCollection } from "./services/permissionService";
 import { ALL_MCP_SCOPES, type AuthenticatedMcpContext, type McpDataReader, type PmtUser } from "./types";
 
@@ -65,6 +73,8 @@ export function createMcpTransportRouter(deps: McpTransportDeps): IRouter {
   const configStore = deps.configStore ?? createFirebaseConfigStore();
   const activityStore = deps.activityStore ?? createFirebaseActivityStore();
   const reviewerSandbox = deps.reviewerSandbox ?? createReviewerSandboxRuntime();
+  const checklistDraftStore: ChecklistDraftStore = createInMemoryChecklistDraftStore();
+  const templateDraftStore: TemplateDraftStore = createInMemoryTemplateDraftStore();
   const verifyFirebaseIdToken =
     deps.verifyFirebaseIdToken ??
     (async (idToken: string) => getAdminAuth().verifyIdToken(idToken, true));
@@ -177,6 +187,8 @@ export function createMcpTransportRouter(deps: McpTransportDeps): IRouter {
       {
         draftStore: isReviewerSandbox ? reviewerSandbox.draftStore : draftStore,
         taskWriter: isReviewerSandbox ? reviewerSandbox.taskWriter : taskWriter,
+        checklistDraftStore: isReviewerSandbox ? reviewerSandbox.checklistDraftStore : checklistDraftStore,
+        templateDraftStore: isReviewerSandbox ? reviewerSandbox.templateDraftStore : templateDraftStore,
         config: liveConfig,
         activityStore: isReviewerSandbox ? reviewerSandbox.activityStore : activityStore,
         publicOrigin: resolvePublicOrigin(req),

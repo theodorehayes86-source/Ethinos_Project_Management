@@ -1,5 +1,13 @@
 import { createInMemoryDraftStore, type McpDraftStore } from "./draftService";
 import { createInMemoryActivityStore, type McpActivityStore } from "./activityService";
+import {
+  createInMemoryChecklistDraftStore,
+  type ChecklistDraftStore,
+} from "../tools/checklistTools";
+import {
+  createInMemoryTemplateDraftStore,
+  type TemplateDraftStore,
+} from "../tools/templateTools";
 import type { McpTaskWriter } from "./taskCreationService";
 import type { McpDataReader, PmtClient, PmtUser } from "../types";
 
@@ -9,6 +17,8 @@ export const REVIEWER_SANDBOX_EMAIL = "reviewer.sandbox@ethinos.com";
 export interface ReviewerSandboxRuntime {
   reader: McpDataReader;
   draftStore: McpDraftStore;
+  checklistDraftStore: ChecklistDraftStore;
+  templateDraftStore: TemplateDraftStore;
   taskWriter: McpTaskWriter;
   activityStore: McpActivityStore;
   reviewerUser: PmtUser;
@@ -107,6 +117,8 @@ export function createReviewerSandboxRuntime(): ReviewerSandboxRuntime {
   let db = buildInitialSyntheticDb();
   let keySeq = 0;
   const draftStore = createInMemoryDraftStore();
+  const checklistDraftStore = createInMemoryChecklistDraftStore();
+  const templateDraftStore = createInMemoryTemplateDraftStore();
   const activityStore = createInMemoryActivityStore();
 
   const reader: McpDataReader = {
@@ -137,6 +149,8 @@ export function createReviewerSandboxRuntime(): ReviewerSandboxRuntime {
   return {
     reader,
     draftStore,
+    checklistDraftStore,
+    templateDraftStore,
     taskWriter,
     activityStore,
     reviewerUser,

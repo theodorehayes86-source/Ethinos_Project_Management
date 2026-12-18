@@ -3,6 +3,17 @@ import { resolve } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { registerReadOnlyTools } from "./tools/readOnlyTools";
 import { registerTaskDraftTools, type TaskDraftToolsDeps } from "./tools/taskDraftTools";
+import {
+  createInMemoryChecklistDraftStore,
+  registerChecklistTools,
+  type ChecklistDraftStore,
+} from "./tools/checklistTools";
+import {
+  createInMemoryTemplateDraftStore,
+  registerTemplateTools,
+  type TemplateDraftStore,
+} from "./tools/templateTools";
+import { registerOperationalQueryTools } from "./tools/queryTools";
 import { createFirebaseDraftStore } from "./services/draftService";
 import { createFirebaseTaskWriter } from "./services/taskCreationService";
 import {
@@ -48,41 +59,77 @@ export function loadMcpInstructions(): string {
   );
 }
 
-export function loadCreateTaskSkill(): string {
+export function loadSkillFile(folder: string, fallback: string): string {
   return loadTextFile(
     [
-      resolve(process.cwd(), "../../plugin/skills/create-task/SKILL.md"),
-      resolve(process.cwd(), "plugin/skills/create-task/SKILL.md"),
+      resolve(process.cwd(), `../../plugin/skills/${folder}/SKILL.md`),
+      resolve(process.cwd(), `plugin/skills/${folder}/SKILL.md`),
     ],
-    FALLBACK_CREATE_TASK_SKILL,
+    fallback,
   );
+}
+
+export function loadCreateTaskSkill(): string {
+  return loadSkillFile("create-task", FALLBACK_CREATE_TASK_SKILL);
+}
+
+export interface EthinosMcpServerDeps extends Partial<TaskDraftToolsDeps> {
+  checklistDraftStore?: ChecklistDraftStore;
+  templateDraftStore?: TemplateDraftStore;
 }
 
 export function createEthinosMcpServer(
   ctx: AuthenticatedMcpContext,
   reader: McpDataReader,
-  draftDeps?: Partial<TaskDraftToolsDeps>,
+  draftDeps?: EthinosMcpServerDeps,
 ): McpServer {
   const instructions = loadMcpInstructions();
   const skillMarkdown = loadCreateTaskSkill();
+  const checklistSkill = loadSkillFile(
+    "create-checklist",
+    "Call get_checklist_schema, prepare_checklist_draft, validate_checklist_draft, preview, and create_checklist after explicit confirmation.",
+  );
+  const templateSkill = loadSkillFile(
+    "create-template",
+    "Call get_template_schema, prepare_template_draft, validate_template_draft, preview, and create_template after explicit confirmation.",
+  );
+  const querySkill = loadSkillFile(
+    "query-pmt",
+    "Use read-only operational tools (get_overdue_tasks, get_due_tasks, get_workload_summary, get_qc_pending_tasks, get_client_operational_summary) scoped to authorised clients.",
+  );
 
   const server = new McpServer(
     {
       name: "ethinos-flow-pro",
-      version: "1.0.0",
+      version: "1.1.0",
     },
     {
       instructions,
     },
   );
 
+  const taskWriter = draftDeps?.taskWriter ?? createFirebaseTaskWriter();
+
   registerReadOnlyTools(server, ctx, reader, draftDeps?.config);
+  registerOperationalQueryTools(server, ctx, reader, draftDeps?.now);
   registerTaskDraftTools(server, ctx, reader, {
     draftStore: draftDeps?.draftStore ?? createFirebaseDraftStore(),
-    taskWriter: draftDeps?.taskWriter ?? createFirebaseTaskWriter(),
+    taskWriter,
     config: draftDeps?.config,
     activityStore: draftDeps?.activityStore,
     publicOrigin: draftDeps?.publicOrigin,
+    now: draftDeps?.now,
+  });
+  registerChecklistTools(server, ctx, reader, {
+    store: draftDeps?.checklistDraftStore ?? createInMemoryChecklistDraftStore(),
+    writer: taskWriter,
+    activityStore: draftDeps?.activityStore,
+    now: draftDeps?.now,
+  });
+  registerTemplateTools(server, ctx, reader, {
+    store: draftDeps?.templateDraftStore ?? createInMemoryTemplateDraftStore(),
+    writer: taskWriter,
+    activityStore: draftDeps?.activityStore,
     now: draftDeps?.now,
   });
 
@@ -112,45 +159,73 @@ export function createEthinosMcpServer(
     }),
   );
 
-  // Expose the packaged create-pmt-tasks Skill as an MCP resource and prompt for clients
-  // that do not natively load OpenAI packaged Skill files.
-  server.registerResource(
-    "create-pmt-tasks-skill",
-    "pmt://skills/create-pmt-tasks",
+  const packagedSkills = [
     {
+      name: "create-pmt-tasks",
       title: "Ethinos Flow Pro Task Creation Skill",
       description: "Workflow instructions for turning unstructured input into validated PMT tasks.",
-      mimeType: "text/markdown",
+      markdown: skillMarkdown,
     },
-    async () => ({
-      contents: [
-        {
-          uri: "pmt://skills/create-pmt-tasks",
-          mimeType: "text/markdown",
-          text: skillMarkdown,
-        },
-      ],
-    }),
-  );
-
-  server.registerPrompt(
-    "create-pmt-tasks",
     {
-      title: "Create Ethinos Flow Pro Tasks",
-      description: "Guide the AI assistant through retrieving the live PMT schema, resolving records, and clarifying missing fields.",
+      name: "create-pmt-checklists",
+      title: "Ethinos Flow Pro Checklist Creation Skill",
+      description: "Workflow instructions for converting SOPs and briefs into validated PMT checklists.",
+      markdown: checklistSkill,
     },
-    async () => ({
-      messages: [
-        {
-          role: "user",
-          content: {
-            type: "text",
-            text: skillMarkdown,
+    {
+      name: "create-pmt-templates",
+      title: "Ethinos Flow Pro Task Template Creation Skill",
+      description: "Workflow instructions for creating validated task and recurring deliverable templates.",
+      markdown: templateSkill,
+    },
+    {
+      name: "query-pmt",
+      title: "Ethinos Flow Pro Operational Query Skill",
+      description: "Workflow instructions for deterministic overdue, workload, QC, and client operational queries.",
+      markdown: querySkill,
+    },
+  ];
+
+  for (const sk of packagedSkills) {
+    const uri = `pmt://skills/${sk.name}`;
+    server.registerResource(
+      `${sk.name}-skill`,
+      uri,
+      {
+        title: sk.title,
+        description: sk.description,
+        mimeType: "text/markdown",
+      },
+      async () => ({
+        contents: [
+          {
+            uri,
+            mimeType: "text/markdown",
+            text: sk.markdown,
           },
-        },
-      ],
-    }),
-  );
+        ],
+      }),
+    );
+
+    server.registerPrompt(
+      sk.name,
+      {
+        title: sk.title,
+        description: sk.description,
+      },
+      async () => ({
+        messages: [
+          {
+            role: "user",
+            content: {
+              type: "text",
+              text: sk.markdown,
+            },
+          },
+        ],
+      }),
+    );
+  }
 
   return server;
 }

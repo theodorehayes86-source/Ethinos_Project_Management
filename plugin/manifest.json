@@ -33,7 +33,11 @@
         "pmt:clients:read",
         "pmt:users:read",
         "pmt:tasks:read",
-        "pmt:tasks:create"
+        "pmt:tasks:create",
+        "pmt:checklists:read",
+        "pmt:checklists:create",
+        "pmt:templates:read",
+        "pmt:templates:create"
       ]
     },
     "appsSdkResources": [
@@ -51,6 +55,27 @@
       "path": "plugin/skills/create-task/SKILL.md",
       "mcpResourceUri": "pmt://skills/create-pmt-tasks",
       "mcpPromptName": "create-pmt-tasks",
+      "status": "active"
+    },
+    {
+      "name": "create-pmt-checklists",
+      "path": "plugin/skills/create-checklist/SKILL.md",
+      "mcpResourceUri": "pmt://skills/create-pmt-checklists",
+      "mcpPromptName": "create-pmt-checklists",
+      "status": "active"
+    },
+    {
+      "name": "create-pmt-templates",
+      "path": "plugin/skills/create-template/SKILL.md",
+      "mcpResourceUri": "pmt://skills/create-pmt-templates",
+      "mcpPromptName": "create-pmt-templates",
+      "status": "active"
+    },
+    {
+      "name": "query-pmt",
+      "path": "plugin/skills/query-pmt/SKILL.md",
+      "mcpResourceUri": "pmt://skills/query-pmt",
+      "mcpPromptName": "query-pmt",
       "status": "active"
     }
   ],
