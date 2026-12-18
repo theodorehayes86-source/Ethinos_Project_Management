@@ -1248,7 +1248,7 @@ const MemberCard = ({ member, isSelected, onClick, leaveStatus, attendanceStatus
                 );
               }
               return as.isInOffice ? (
-                <span className={`inline-flex items-center gap-1 text-[9px] font-black px-2 py-0.5 rounded-full ${isSelected ? 'bg-emerald-400/80 text-white' : 'bg-emerald-500 text-white'}`}>
+                <span className={`sunrise-keka-in inline-flex items-center gap-1 text-[9px] font-black px-2 py-0.5 rounded-full ${isSelected ? 'bg-emerald-400/80 text-white' : 'bg-emerald-500 text-white'}`}>
                   ● IN {fmt(as.clockIn)}
                 </span>
               ) : (

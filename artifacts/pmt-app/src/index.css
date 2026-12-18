@@ -747,3 +747,10 @@
 [data-theme="dark"] header .sunrise-header-pill:hover {
   background-color: #333333 !important;
 }
+
+/* Calmer Keka "IN" attendance pill in Team view (less bright than solid neon green) */
+[data-theme="dark"] .sunrise-keka-in {
+  background-color: #16301D !important;
+  color: #7FD88A !important;
+  border: 1px solid #2A5B36 !important;
+}
