@@ -697,3 +697,44 @@
   color: var(--yellow) !important;
   letter-spacing: 0.2em;
 }
+
+/* Sidebar Timer Pro & Powered-by Footer (placed last with higher specificity so indigo utility overrides cannot win) */
+[data-theme="dark"] aside .sunrise-timer-card {
+  background: #16161B !important;
+  background-color: #16161B !important;
+  border: 1px solid #3C77F9 !important;
+}
+[data-theme="dark"] aside .sunrise-timer-icon {
+  background: #101010 !important;
+  background-color: #101010 !important;
+  border: 1px solid #F1DD55 !important;
+}
+[data-theme="dark"] aside .sunrise-timer-title {
+  color: #E8E8E8 !important;
+}
+[data-theme="dark"] aside .sunrise-timer-sub {
+  color: #A5AECF !important;
+}
+[data-theme="dark"] aside .sunrise-timer-card a,
+[data-theme="dark"] aside .sunrise-timer-info {
+  background-color: #24242C !important;
+  border-color: #3E3E4A !important;
+  color: #E8E8E8 !important;
+}
+[data-theme="dark"] aside .sunrise-timer-card a:hover,
+[data-theme="dark"] aside .sunrise-timer-info:hover {
+  background-color: #33333E !important;
+  border-color: #3C77F9 !important;
+  color: #FFFFFF !important;
+}
+[data-theme="dark"] aside .sunrise-timer-info svg {
+  color: #F1DD55 !important;
+}
+[data-theme="dark"] aside .sunrise-footer-card {
+  background: #16161C !important;
+  background-color: #16161C !important;
+  border: 1px solid #2A2A34 !important;
+}
+[data-theme="dark"] aside .sunrise-footer-brand {
+  color: #E8E8E8 !important;
+}
