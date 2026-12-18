@@ -834,6 +834,7 @@ export default function StudioWorkspace({ auth, apiBase, currentUser, api: injec
                     clientId={activeClientPageClient.id}
                     clientName={activeClientPageClient.name}
                     tz={boot?.configs?.[activeClientPageClient.id]?.timezone || 'Asia/Kolkata'}
+                    canArchive={editable.has(activeClientPageClient.id)}
                   />
                 ) : workstream === 'bau' ? (
                   <BauWorkstreamPanel

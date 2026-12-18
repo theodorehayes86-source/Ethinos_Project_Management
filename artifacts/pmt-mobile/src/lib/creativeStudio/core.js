@@ -271,6 +271,7 @@ export function createStudioApi({ base, getToken }) {
     getWorkflow: (clientId, workflowId, { previewClient = false } = {}) => call(`/clients/${enc(clientId)}/workflows/${enc(workflowId)}${previewClient ? '?preview=client' : ''}`),
     workflowTracker: (clientId, workflowId, { previewClient = false } = {}) => call(`/clients/${enc(clientId)}/workflows/${enc(workflowId)}/tracker${previewClient ? '?preview=client' : ''}`),
     clientChangelog: (clientId, { previewClient = false } = {}) => call(`/clients/${enc(clientId)}/changelog${previewClient ? '?preview=client' : ''}`),
+    archiveChangelogEvents: (clientId, eventIds, archived = true) => call(`/clients/${enc(clientId)}/changelog/archive`, { method: 'POST', body: { eventIds, archived } }),
     workflowAction: (clientId, workflowId, body) => call(`/clients/${enc(clientId)}/workflows/${enc(workflowId)}/actions`, { method: 'POST', body }),
     deleteWorkflow: (clientId, workflowId, { deleteAssets = false } = {}) => call(`/clients/${enc(clientId)}/workflows/${enc(workflowId)}`, { method: 'DELETE', body: { deleteAssets: !!deleteAssets } }),
     addWorkflowInputLink: (clientId, workflowId, body) => call(`/clients/${enc(clientId)}/workflows/${enc(workflowId)}/inputs/links`, { method: 'POST', body }),

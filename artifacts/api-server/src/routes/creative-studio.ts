@@ -1685,9 +1685,15 @@ router.get("/clients/:clientId/workflows/:workflowId/tracker", route(async (req,
 router.get("/clients/:clientId/changelog", route(async (req, res) => {
   const { clientId } = await scope(req);
   const externalView = ctx(req).external || req.query.preview === "client";
-  const allWorkflows = values(await read(`creativeStudio/campaigns/${clientId}`))
+  const [rawWorkflows, rawItems, rawArchived] = await Promise.all([
+    read(`creativeStudio/campaigns/${clientId}`),
+    read(`creativeStudio/items/${clientId}`),
+    read(`creativeStudio/changelogArchived/${clientId}`),
+  ]);
+  const archivedMap = (rawArchived && typeof rawArchived === "object" ? rawArchived : {}) as Record<string, RecordData>;
+  const allWorkflows = values(rawWorkflows)
     .filter(w => !externalView || !w.archived);
-  const allItems = values(await read(`creativeStudio/items/${clientId}`))
+  const allItems = values(rawItems)
     .filter(i => !externalView || (i.shared && !i.archived));
   const wfNameById = new Map(allWorkflows.map(w => [String(w.id), String(w.name || "Track")]));
 
@@ -1696,8 +1702,11 @@ router.get("/clients/:clientId/changelog", route(async (req, res) => {
     if (!ev || typeof ev !== "object" || !ev.id) return;
     const id = String(ev.id);
     if (!eventsById.has(id)) {
+      const arch = archivedMap[id];
       eventsById.set(id, {
         ...ev,
+        archived: Boolean(arch),
+        archivedAt: arch?.archivedAt ?? null,
         ...(contextLabel && !ev.contextLabel ? { contextLabel } : {}),
       });
     }
@@ -1715,6 +1724,27 @@ router.get("/clients/:clientId/changelog", route(async (req, res) => {
   await scope(req);
   const events = [...eventsById.values()].sort((a, b) => Number(b.at ?? 0) - Number(a.at ?? 0));
   res.json({ events });
+}));
+
+router.post("/clients/:clientId/changelog/archive", route(async (req, res) => {
+  const { clientId } = await staffScope(req, false, false);
+  const body = req.body && typeof req.body === "object" ? req.body : {};
+  strict(body, ["eventIds", "archived"]);
+  const rawIds = Array.isArray(body.eventIds) ? body.eventIds : [];
+  const ids = rawIds.map(String).filter((id: string) => safeKey(id));
+  if (ids.length === 0) fail(400, "Select at least one change log entry.");
+  if (ids.length > 500) fail(400, "Too many entries in one request.");
+  const archived = body.archived !== false;
+  const now = Date.now();
+  const actor = ctx(req).email || ctx(req).uid || "Staff";
+  const updates: Record<string, unknown> = {};
+  for (const id of ids) {
+    updates[`creativeStudio/changelogArchived/${clientId}/${id}`] = archived
+      ? { archivedAt: now, archivedBy: actor }
+      : null;
+  }
+  await db().ref().update(updates);
+  res.json({ updated: ids.length, archived });
 }));
 
 // Ensure a client has a default BAU workflow (allows both agency staff and assigned external clients to share client inputs immediately)

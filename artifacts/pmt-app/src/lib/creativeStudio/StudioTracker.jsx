@@ -1,7 +1,7 @@
 // Shared Creative Studio explicit date/time attribution badges & chronological Change Log timeline.
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Clock, RefreshCw, Upload, CheckCircle2, Layers, XCircle, Share2, Search, ExternalLink, Mail,
+  Clock, RefreshCw, Upload, CheckCircle2, Layers, XCircle, Share2, Search, ExternalLink, Mail, Archive, ArchiveRestore,
 } from 'lucide-react';
 import { isHttps } from './core.js';
 import { fmtDateTime, formatTrackerAction } from './workflows.js';
@@ -102,18 +102,38 @@ export function TrackerTable({
   loading = false,
   error = '',
   onRetry = null,
+  onToggleArchive = null,
+  archivingId = '',
+  canArchive = false,
   title = 'Change Log & Timeline',
   emptyText = 'No approvals, rejections, uploads, or client shares recorded yet.',
   tz,
   testid = 'table-studio-tracker',
 }) {
   const [catFilter, setCatFilter] = useState('all'); // 'all' | 'approval' | 'rejection' | 'upload' | 'share'
+  const [archiveTab, setArchiveTab] = useState('active'); // 'active' | 'archived'
   const [query, setQuery] = useState('');
+
+  const { activeCount, archivedCount } = useMemo(() => {
+    const list = Array.isArray(events) ? events : [];
+    let active = 0;
+    let archived = 0;
+    for (const ev of list) {
+      if (ev?.archived) archived += 1;
+      else active += 1;
+    }
+    return { activeCount: active, archivedCount: archived };
+  }, [events]);
 
   const filtered = useMemo(() => {
     const list = Array.isArray(events) ? events : [];
     const q = query.trim().toLowerCase();
     const matched = list.filter(ev => {
+      if (canArchive || archivedCount > 0) {
+        const isArch = Boolean(ev?.archived);
+        if (archiveTab === 'active' && isArch) return false;
+        if (archiveTab === 'archived' && !isArch) return false;
+      }
       if (catFilter !== 'all') {
         const bucket = classifyChangelogEvent(ev);
         if (bucket !== catFilter) return false;
@@ -132,7 +152,7 @@ export function TrackerTable({
       return true;
     });
     return [...matched].sort((a, b) => Number(b.at || 0) - Number(a.at || 0));
-  }, [events, catFilter, query]);
+  }, [events, catFilter, archiveTab, query, canArchive, archivedCount]);
 
   return (
     <section data-testid={testid} className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
@@ -145,6 +165,26 @@ export function TrackerTable({
           )}
         </div>
         <div className="flex items-center gap-2 flex-wrap">
+          {(canArchive || archivedCount > 0) && (
+            <div className="flex p-0.5 rounded-lg bg-slate-100 text-[11px] font-bold">
+              <button
+                type="button"
+                data-testid="button-tracker-tab-active"
+                onClick={() => setArchiveTab('active')}
+                className={`px-2 py-0.5 rounded-md transition-colors ${archiveTab === 'active' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+              >
+                Active ({activeCount})
+              </button>
+              <button
+                type="button"
+                data-testid="button-tracker-tab-archived"
+                onClick={() => setArchiveTab('archived')}
+                className={`px-2 py-0.5 rounded-md transition-colors ${archiveTab === 'archived' ? 'bg-white text-amber-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+              >
+                Archived ({archivedCount})
+              </button>
+            </div>
+          )}
           <div className="relative">
             <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
@@ -175,6 +215,17 @@ export function TrackerTable({
               </button>
             ))}
           </div>
+          {canArchive && onToggleArchive && archiveTab === 'active' && filtered.length > 0 && (
+            <button
+              type="button"
+              data-testid="button-archive-all-changelog"
+              disabled={archivingId === '__bulk__'}
+              onClick={() => onToggleArchive(filtered.map(ev => ev.id).filter(Boolean), true, '__bulk__')}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-[11px] font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              <Archive size={11} /> {archivingId === '__bulk__' ? 'Archiving...' : 'Archive All'}
+            </button>
+          )}
           {onRetry && (
             <button
               type="button"
@@ -193,7 +244,9 @@ export function TrackerTable({
       ) : loading || events === null ? (
         <div className="p-3"><SkeletonList rows={3} /></div>
       ) : filtered.length === 0 ? (
-        <p className="p-6 text-xs text-slate-400 text-center">{emptyText}</p>
+        <p className="p-6 text-xs text-slate-400 text-center">
+          {archiveTab === 'archived' ? 'No archived change log entries.' : emptyText}
+        </p>
       ) : (
         <ol className="p-4 space-y-0">
           {filtered.map((ev, idx) => {
@@ -203,6 +256,7 @@ export function TrackerTable({
             const isLast = idx === filtered.length - 1;
             const noteText = ev.details?.feedback || ev.details?.note || '';
             const emailLink = ev.details?.emailLink && isHttps(ev.details.emailLink) ? ev.details.emailLink : null;
+            const isArch = Boolean(ev.archived);
             return (
               <li
                 key={ev.id || idx}
@@ -232,9 +286,24 @@ export function TrackerTable({
                         </span>
                       )}
                     </div>
-                    <span className="text-[11px] font-semibold text-slate-600 tabular-nums shrink-0">
-                      {fmtDateTime(ev.at || ev.atIso, tz)}
-                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-[11px] font-semibold text-slate-600 tabular-nums">
+                        {fmtDateTime(ev.at || ev.atIso, tz)}
+                      </span>
+                      {canArchive && onToggleArchive && ev.id && (
+                        <button
+                          type="button"
+                          data-testid={`button-archive-event-${ev.id}`}
+                          disabled={archivingId === ev.id}
+                          onClick={() => onToggleArchive([ev.id], !isArch, ev.id)}
+                          title={isArch ? 'Restore to Active Change Log' : 'Archive entry'}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-slate-200 bg-slate-50 text-[10px] font-bold text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+                        >
+                          {isArch ? <ArchiveRestore size={10} /> : <Archive size={10} />}
+                          {archivingId === ev.id ? '...' : isArch ? 'Restore' : 'Archive'}
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
@@ -275,10 +344,11 @@ export function TrackerTable({
 }
 
 /** Full client-wide Change Log timeline panel for the Client Page. */
-export function ClientChangeLog({ api, clientId, clientName, tz }) {
+export function ClientChangeLog({ api, clientId, clientName, tz, canArchive = false }) {
   const [events, setEvents] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [archivingId, setArchivingId] = useState('');
 
   const load = useCallback(async () => {
     if (!clientId) return;
@@ -296,12 +366,30 @@ export function ClientChangeLog({ api, clientId, clientName, tz }) {
 
   useEffect(() => { load(); }, [load]);
 
+  const handleToggleArchive = useCallback(async (eventIds, archived, busyKey) => {
+    if (!clientId || !eventIds?.length) return;
+    setArchivingId(busyKey);
+    setError('');
+    try {
+      await api.archiveChangelogEvents(clientId, eventIds, archived);
+      const idSet = new Set(eventIds);
+      setEvents(prev => (Array.isArray(prev) ? prev.map(ev => (idSet.has(ev.id) ? { ...ev, archived } : ev)) : prev));
+    } catch (e) {
+      setError(e?.message || 'Could not update archive status.');
+    } finally {
+      setArchivingId('');
+    }
+  }, [api, clientId]);
+
   return (
     <TrackerTable
       events={events}
       loading={loading}
       error={error}
       onRetry={load}
+      canArchive={canArchive}
+      onToggleArchive={handleToggleArchive}
+      archivingId={archivingId}
       title={`${clientName || 'Client'} — Change Log & Timeline`}
       emptyText="No approvals, rejections, uploads, or client shares have been logged for this client yet."
       tz={tz}

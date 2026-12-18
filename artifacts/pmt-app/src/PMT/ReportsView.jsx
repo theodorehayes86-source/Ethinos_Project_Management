@@ -8,13 +8,61 @@ import {
   buildEmployeeSummary,
 } from './shared/reportingAggregation';
 
+const formatIsoLocal = (d) => {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+
+export const getReportPresetRange = (preset, now = new Date()) => {
+  const y = now.getFullYear();
+  const m = now.getMonth();
+  const qStartMonth = Math.floor(m / 3) * 3;
+  switch (preset) {
+    case 'thisMonth':
+      return { from: formatIsoLocal(new Date(y, m, 1)), to: formatIsoLocal(new Date(y, m + 1, 0)) };
+    case 'lastMonth':
+      return { from: formatIsoLocal(new Date(y, m - 1, 1)), to: formatIsoLocal(new Date(y, m, 0)) };
+    case 'thisQuarter':
+      return { from: formatIsoLocal(new Date(y, qStartMonth, 1)), to: formatIsoLocal(new Date(y, qStartMonth + 3, 0)) };
+    case 'lastQuarter':
+      return { from: formatIsoLocal(new Date(y, qStartMonth - 3, 1)), to: formatIsoLocal(new Date(y, qStartMonth, 0)) };
+    case 'last7': {
+      const start = new Date(now);
+      start.setDate(start.getDate() - 6);
+      return { from: formatIsoLocal(start), to: formatIsoLocal(now) };
+    }
+    case 'last30': {
+      const start = new Date(now);
+      start.setDate(start.getDate() - 29);
+      return { from: formatIsoLocal(start), to: formatIsoLocal(now) };
+    }
+    case 'thisYear':
+      return { from: formatIsoLocal(new Date(y, 0, 1)), to: formatIsoLocal(new Date(y, 11, 31)) };
+    case 'allTime':
+    default:
+      return { from: '', to: '' };
+  }
+};
+
 const ReportsView = ({ users = [], clients = [], clientLogs = {}, currentUser = null, departments = [], canSeeAllData = false }) => {
+  const initialRange = useMemo(() => getReportPresetRange('lastMonth'), []);
   const [activeView, setActiveView] = useState('client');
   const [selectedDepts, setSelectedDepts] = useState([]);
   const [deptPickerOpen, setDeptPickerOpen] = useState(false);
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
+  const [datePreset, setDatePreset] = useState('lastMonth');
+  const [dateFrom, setDateFrom] = useState(initialRange.from);
+  const [dateTo, setDateTo] = useState(initialRange.to);
   const [selectedClientId, setSelectedClientId] = useState(''); // '' = all permitted clients (owner-scoped roles only)
+
+  const handlePresetChange = (nextPreset) => {
+    setDatePreset(nextPreset);
+    if (nextPreset === 'custom') return;
+    const { from, to } = getReportPresetRange(nextPreset);
+    setDateFrom(from);
+    setDateTo(to);
+  };
 
   const toggleDept = (dept) => {
     setSelectedDepts(prev => prev.includes(dept) ? prev.filter(d => d !== dept) : [...prev, dept]);
@@ -176,13 +224,32 @@ const ReportsView = ({ users = [], clients = [], clientLogs = {}, currentUser = 
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
+          {/* Date range preset selector (defaults to Last Month) */}
+          <select
+            aria-label="Report date range"
+            data-testid="select-report-date-preset"
+            value={datePreset}
+            onChange={(e) => handlePresetChange(e.target.value)}
+            className="bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-700 outline-none cursor-pointer"
+          >
+            <option value="lastMonth">Last Month</option>
+            <option value="thisMonth">This Month</option>
+            <option value="lastQuarter">Last Quarter</option>
+            <option value="thisQuarter">This Quarter</option>
+            <option value="last7">Last 7 Days</option>
+            <option value="last30">Last 30 Days</option>
+            <option value="thisYear">This Year</option>
+            <option value="allTime">All Time</option>
+            <option value="custom">Custom Range</option>
+          </select>
+
           {/* Date range pickers */}
           <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1">
             <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wide">From</span>
             <input
               type="date"
               value={dateFrom}
-              onChange={e => setDateFrom(e.target.value)}
+              onChange={e => { setDateFrom(e.target.value); setDatePreset('custom'); }}
               className="bg-transparent text-xs font-medium text-slate-700 outline-none cursor-pointer"
             />
           </div>
@@ -191,18 +258,18 @@ const ReportsView = ({ users = [], clients = [], clientLogs = {}, currentUser = 
             <input
               type="date"
               value={dateTo}
-              onChange={e => setDateTo(e.target.value)}
+              onChange={e => { setDateTo(e.target.value); setDatePreset('custom'); }}
               className="bg-transparent text-xs font-medium text-slate-700 outline-none cursor-pointer"
             />
           </div>
           {(dateFrom || dateTo) && (
             <button
               type="button"
-              onClick={() => { setDateFrom(''); setDateTo(''); }}
+              onClick={() => { setDateFrom(''); setDateTo(''); setDatePreset('allTime'); }}
               className="flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-slate-500 bg-slate-100 hover:bg-slate-200 border border-slate-200 transition-all"
               title="Clear date filter"
             >
-              <X size={11} /> Clear dates
+              <X size={11} /> All Time
             </button>
           )}
 
