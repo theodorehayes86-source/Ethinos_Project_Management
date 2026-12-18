@@ -15,6 +15,14 @@
 - [x] Isolated synthetic reviewer environment (`reviewer.sandbox@ethinos.com`) verified with zero access to live Firebase client or employee data
 - [x] Automated test suites passing (`mcp-foundation.test.ts`, `mcp-task-creation.test.ts`, `mcp-universal-access.test.ts`, `mcp-publication.test.ts`)
 
+## 1b. Production Reverse-Proxy Requirements (`https://project.ethinos.com`)
+Before running live ChatGPT / Claude verification against `https://project.ethinos.com`, ensure the Apache reverse proxy forwards these paths to the Express API server (in addition to `/api`) rather than falling back to the SPA `index.html`:
+- `/mcp`
+- `/.well-known/oauth-protected-resource`
+- `/.well-known/oauth-authorization-server`
+- `/oauth/`
+- `/legal/`
+
 ## 2. Branding & Directory Listing Assets
 - **Display Name:** Ethinos Flow Pro
 - **Short Description:** Convert emails, notes, transcripts, and briefs into validated Ethinos Flow Pro PMT tasks.

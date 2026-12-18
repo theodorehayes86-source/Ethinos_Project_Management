@@ -70,8 +70,13 @@ export function buildTaskPreviewWidgetHtml(): string {
       body { background: #101010; color: #e8e8e8; }
       .card { background: #262626 !important; border-color: #404040 !important; }
       .subcard { background: #1a1a20 !important; border-color: #333333 !important; }
+      .header, .footer { border-color: #404040 !important; }
       input, select, textarea { background: #2c2c34 !important; color: #f2f2f5 !important; border-color: #4a4a58 !important; }
-      .muted { color: #a5aecf !important; }
+      .muted, .defaults { color: #a5aecf !important; }
+      .badge-ok { background: #14331c !important; color: #5ee03e !important; border-color: #4ec32e !important; }
+      .badge-warn, .banner-warn { background: #362f12 !important; color: #f1dd55 !important; border-color: #c9b53e !important; }
+      .banner-err { background: #3a1918 !important; color: #ff847a !important; border-color: #e65144 !important; }
+      .btn-secondary { background: #33333e !important; color: #e8e8e8 !important; }
     }
     .card { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 16px; max-width: 780px; margin: 0 auto; }
     .header { display: flex; justify-content: space-between; align-items: center; gap: 10px; border-bottom: 1px solid #e2e8f0; padding-bottom: 10px; margin-bottom: 12px; }

@@ -311,6 +311,7 @@
 
 [data-theme="dark"] .hover\:bg-slate-50:hover,
 [data-theme="dark"] .hover\:bg-slate-100:hover,
+[data-theme="dark"] .hover\:bg-slate-200:hover,
 [data-theme="dark"] .hover\:bg-white:hover,
 [data-theme="dark"] [class*="hover:bg-white/"]:hover,
 [data-theme="dark"] .hover\:bg-indigo-50:hover {
