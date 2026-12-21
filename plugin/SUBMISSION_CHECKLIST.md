@@ -6,7 +6,7 @@
 - [x] Remote MCP Streamable HTTP endpoint exposed at `POST /mcp` (and `/api/mcp`)
 - [x] OAuth 2.1 + PKCE discovery metadata at `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`
 - [x] All tool annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) set accurately
-- [x] OpenAI Apps SDK interactive task preview resource registered at `ui://widget/ethinos-task-preview.html` (`text/html+skybridge`) with Markdown text fallback
+- [x] OpenAI Apps SDK / MCP Apps interactive task preview resource registered at `ui://widget/ethinos-task-preview.html` (`text/html;profile=mcp-app`) with Markdown text fallback
 - [x] Packaged Skill `plugin/skills/create-task/SKILL.md` exposed via `pmt://skills/create-pmt-tasks` and MCP prompt `create-pmt-tasks`
 - [x] Public legal & support pages live with zero auth required:
   - `/legal/privacy`

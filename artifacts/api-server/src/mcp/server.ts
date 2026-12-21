@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { registerAppResource } from "@modelcontextprotocol/ext-apps/server";
 import { registerReadOnlyTools } from "./tools/readOnlyTools";
 import { registerTaskDraftTools, type TaskDraftToolsDeps } from "./tools/taskDraftTools";
 import {
@@ -133,14 +134,15 @@ export function createEthinosMcpServer(
     now: draftDeps?.now,
   });
 
-  // Expose the OpenAI Apps SDK interactive task preview component (with text fallback in tool content).
-  server.registerResource(
+  // Expose the MCP Apps / OpenAI Apps SDK interactive task preview component (with conversational text fallback).
+  registerAppResource(
+    server,
     "ethinos-task-preview",
     TASK_PREVIEW_RESOURCE_URI,
     {
       title: "Ethinos Flow Pro Interactive Task Preview",
       description:
-        "Interactive OpenAI Apps SDK task preview component bound to draft revisions, populated strictly from authorised PMT records.",
+        "Interactive MCP Apps / OpenAI Apps SDK task preview component bound to draft revisions, populated strictly from authorised PMT records.",
       mimeType: TASK_PREVIEW_MIME_TYPE,
     },
     async () => ({
@@ -150,8 +152,16 @@ export function createEthinosMcpServer(
           mimeType: TASK_PREVIEW_MIME_TYPE,
           text: buildTaskPreviewWidgetHtml(),
           _meta: {
+            ui: {
+              prefersBorder: true,
+              csp: {
+                connectDomains: [],
+                resourceDomains: [],
+                frameDomains: [],
+              },
+            },
             "openai/widgetDescription":
-              "Interactive Ethinos Flow Pro task preview with authorised client/assignee/category selectors, duplicate warnings, Cancel, and Create Selected Tasks.",
+              "Interactive Ethinos Flow Pro task preview with authorised client/assignee/category selectors, field-level validation errors, duplicate warnings, Cancel, and Create Selected Tasks.",
             "openai/widgetPrefersBorder": true,
           },
         },

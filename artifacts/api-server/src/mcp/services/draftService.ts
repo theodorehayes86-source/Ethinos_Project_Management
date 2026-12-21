@@ -293,6 +293,7 @@ export async function markDraftCreated(
   now = () => Date.now(),
 ): Promise<TaskDraftRecord> {
   draft.status = "created";
+  draft.confirmation = null;
   draft.createdTasks = createdTasks;
   draft.updatedAt = now();
   await store.saveDraft(draft);

@@ -43,7 +43,7 @@
     "appsSdkResources": [
       {
         "uri": "ui://widget/ethinos-task-preview.html",
-        "mimeType": "text/html+skybridge",
+        "mimeType": "text/html;profile=mcp-app",
         "boundTool": "validate_task_draft",
         "fallback": "markdown_text_preview"
       }
