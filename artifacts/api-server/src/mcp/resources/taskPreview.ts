@@ -51,8 +51,9 @@ export function renderTextTaskPreview(validation: DraftValidationResult): string
       const repeatEndDisp =
         t.repeatFrequency !== "Once" && t.repeatEnd ? ` until ${formatDisplayDateText(t.repeatEnd)}` : "";
       const deptDisp = t.departments && t.departments.length > 0 ? ` | Dept: ${t.departments.join(", ")}` : "";
+      const qcDisp = t.qcEnabled ? (t.qcAssigneeName ? `Required (${t.qcAssigneeName})` : "Required") : "No";
       lines.push(
-        `${idx + 1}. **${t.name}** [${t.clientName}] — Assignee: ${t.assigneeName} | Category: ${t.category}${deptDisp} | Start: ${startDisp} | Due: ${dueDisp} | Repeat: ${t.repeatFrequency}${repeatEndDisp} | Billable: ${t.billable ? "Yes" : "No"} | QC: ${t.qcEnabled ? "Required" : "No"}`,
+        `${idx + 1}. **${t.name}** [${t.clientName}] — Assignee: ${t.assigneeName} | Category: ${t.category}${deptDisp} | Start: ${startDisp} | Due: ${dueDisp} | Repeat: ${t.repeatFrequency}${repeatEndDisp} | Billable: ${t.billable ? "Yes" : "No"} | QC: ${qcDisp}`,
       );
       lines.push(`   Description: ${t.comment}`);
       if (t.appliedDefaults.length > 0) {
@@ -197,6 +198,7 @@ export function buildTaskPreviewWidgetHtml(): string {
           category: "",
           billable: "",
           qcEnabled: "",
+          qcAssigneeId: "",
           repeatFrequency: "",
           repeatEnd: "",
           clearRepeatEnd: false
@@ -264,6 +266,14 @@ export function buildTaskPreviewWidgetHtml(): string {
           errs.repeatEnd = "Recurrence end date cannot be earlier than the task start date.";
         }
         return errs;
+      }
+
+      function getQcReviewers(opts, clientId) {
+        if (!opts) return [];
+        if (clientId && opts.qcReviewersByClient && Array.isArray(opts.qcReviewersByClient[clientId])) {
+          return opts.qcReviewersByClient[clientId];
+        }
+        return Array.isArray(opts.qcReviewers) ? opts.qcReviewers : [];
       }
 
       function safeParseJson(text) {
@@ -403,6 +413,7 @@ export function buildTaskPreviewWidgetHtml(): string {
             repeatEnd: pmtDateToIso(t.repeatEnd),
             billable: t.billable === false ? false : true,
             qcEnabled: t.qcEnabled === true,
+            qcAssigneeId: t.qcAssigneeId == null ? "" : String(t.qcAssigneeId),
             name: t.name || "",
             comment: t.comment || ""
           };
@@ -567,6 +578,16 @@ export function buildTaskPreviewWidgetHtml(): string {
         html += "<option value='false' " + (b.qcEnabled === "false" ? "selected" : "") + ">No QC</option>";
         html += "</select></label>";
 
+        if (b.qcEnabled === "true") {
+          var bulkReviewers = getQcReviewers(opts, b.clientId);
+          html += "<label class='field'>QC Reviewer<select class='bulk-field' data-bulk='qcAssigneeId'" + (state.busy ? " disabled" : "") + "><option value=''>Select QC reviewer (optional)</option>";
+          bulkReviewers.forEach(function (r) {
+            var label = r.name + (r.role ? " (" + r.role + ")" : "");
+            html += "<option value='" + esc(r.id) + "' " + (String(b.qcAssigneeId) === String(r.id) ? "selected" : "") + ">" + esc(label) + "</option>";
+          });
+          html += "</select></label>";
+        }
+
         html += "<label class='field'>Recurrence<select class='bulk-field' data-bulk='repeatFrequency'" + (state.busy ? " disabled" : "") + ">";
         html += "<option value='' " + (b.repeatFrequency === "" ? "selected" : "") + ">— No change —</option>";
         REPEAT_OPTIONS.forEach(function (rf) {
@@ -718,6 +739,16 @@ export function buildTaskPreviewWidgetHtml(): string {
             html += "<option value='true' " + (ed.qcEnabled ? "selected" : "") + ">QC Required</option>";
             html += "</select></label>";
 
+            if (ed.qcEnabled) {
+              var taskReviewers = getQcReviewers(opts, ed.clientId);
+              html += "<label class='field'>QC Reviewer<select class='ed-field' data-id='" + esc(t.tempId) + "' data-field='qcAssigneeId'" + (state.busy ? " disabled" : "") + "><option value=''>Select QC reviewer (optional)</option>";
+              taskReviewers.forEach(function (r) {
+                var rLabel = r.name + (r.role ? " (" + r.role + ")" : "");
+                html += "<option value='" + esc(r.id) + "' " + (String(ed.qcAssigneeId) === String(r.id) ? "selected" : "") + ">" + esc(rLabel) + "</option>";
+              });
+              html += "</select>" + fieldErrHtml(t.tempId, "qcAssigneeId") + "</label>";
+            }
+
             html += "<label class='field'>Recurrence<select class='ed-field' data-id='" + esc(t.tempId) + "' data-field='repeatFrequency'" + (state.busy ? " disabled" : "") + ">";
             REPEAT_OPTIONS.forEach(function (rf) {
               html += "<option value='" + esc(rf) + "' " + ((ed.repeatFrequency || "Once") === rf ? "selected" : "") + ">" + esc(rf) + "</option>";
@@ -762,6 +793,9 @@ export function buildTaskPreviewWidgetHtml(): string {
               if (key === "repeatFrequency" && e.target.value === "Once") {
                 state.bulk.repeatEnd = "";
                 state.bulk.clearRepeatEnd = false;
+              }
+              if (key === "qcEnabled" && e.target.value !== "true") {
+                state.bulk.qcAssigneeId = "";
               }
               state.bulkErr = "";
               render();
@@ -809,7 +843,12 @@ export function buildTaskPreviewWidgetHtml(): string {
               if (b.department) { ed.department = b.department; changed = true; }
               if (b.category) { ed.category = b.category; changed = true; }
               if (b.billable === "true" || b.billable === "false") { ed.billable = b.billable === "true"; changed = true; }
-              if (b.qcEnabled === "true" || b.qcEnabled === "false") { ed.qcEnabled = b.qcEnabled === "true"; changed = true; }
+              if (b.qcEnabled === "true" || b.qcEnabled === "false") {
+                ed.qcEnabled = b.qcEnabled === "true";
+                if (!ed.qcEnabled) ed.qcAssigneeId = "";
+                changed = true;
+              }
+              if (b.qcAssigneeId && ed.qcEnabled) { ed.qcAssigneeId = b.qcAssigneeId; changed = true; }
               if (b.repeatFrequency) {
                 ed.repeatFrequency = b.repeatFrequency;
                 if (b.repeatFrequency === "Once") ed.repeatEnd = "";
@@ -854,10 +893,18 @@ export function buildTaskPreviewWidgetHtml(): string {
               if (!state.edits[id]) state.edits[id] = {};
               if (f === "billable" || f === "qcEnabled") {
                 state.edits[id][f] = e.target.value === "true";
+                if (f === "qcEnabled" && !state.edits[id].qcEnabled) {
+                  state.edits[id].qcAssigneeId = "";
+                }
               } else {
                 state.edits[id][f] = e.target.value;
                 if (f === "repeatFrequency" && e.target.value === "Once") {
                   state.edits[id].repeatEnd = "";
+                }
+                if (f === "clientId" && state.edits[id].qcAssigneeId) {
+                  var nextReviewers = getQcReviewers(opts, e.target.value);
+                  var stillEligible = nextReviewers.some(function (r) { return String(r.id) === String(state.edits[id].qcAssigneeId); });
+                  if (!stillEligible) state.edits[id].qcAssigneeId = "";
                 }
               }
               if (!state.dirty) {
@@ -904,6 +951,7 @@ export function buildTaskPreviewWidgetHtml(): string {
                 repeatEnd: (ed.repeatFrequency || "Once") !== "Once" && ed.repeatEnd ? ed.repeatEnd : null,
                 billable: ed.billable !== false,
                 qcEnabled: Boolean(ed.qcEnabled),
+                qcAssigneeId: ed.qcEnabled && ed.qcAssigneeId ? ed.qcAssigneeId : null,
                 name: ed.name || "",
                 comment: ed.comment || ""
               };

@@ -873,4 +873,74 @@ describe("MCP Apps Widget & Test Client End-to-End Acceptance Suite", () => {
     expect(saVal.structuredContent.options.clients.map((c: { id: string }) => c.id)).toContain("c-other-client");
     expect(saVal.structuredContent.options.departments).toEqual(["Growth", "SEO", "Content"]);
   });
+
+  it("Live QC Reviewers: Shows available client QC reviewers when QC is selected and reflects live PMT user changes without reconnect or refresh", async () => {
+    const h = createTestClientHarness();
+    const employeeToken = await h.mintToken("fb-exec", "rohan@ethinos.com");
+
+    // 1. Confirm widget HTML contains QC Reviewer selectors for both individual tasks and bulk edit, and parses cleanly
+    const res = await h.callRpc(employeeToken, "resources/read", { uri: "ui://widget/ethinos-task-preview.html" });
+    const html: string = res.result.contents[0].text;
+    expect(html).toContain("data-field='qcAssigneeId'");
+    expect(html).toContain("data-bulk='qcAssigneeId'");
+    expect(html).toContain("getQcReviewers");
+    const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+    expect(scriptMatch).not.toBeNull();
+    expect(() => new Function(scriptMatch![1])).not.toThrow();
+
+    // 2. Initial validate_task_draft shows Priya Manager (management role assigned to Test Client),
+    //    not Rohan Executive (non-management) and not Other Director (not assigned to Test Client)
+    const prep = await h.callTool(employeeToken, "prepare_task_draft", {
+      sourceType: "instruction",
+      tasks: [
+        {
+          tempId: "qc1",
+          clientName: "Test Client",
+          name: "QC Review Task",
+          comment: "Deliverable requiring Quality Check.",
+          category: "Campaign Setup",
+          qcEnabled: true,
+        },
+      ],
+    });
+    const draftId = JSON.parse(prep.content[0].text).draftId;
+    const val1 = await h.callTool(employeeToken, "validate_task_draft", { draftId });
+    const initialReviewers = val1.structuredContent.options.qcReviewersByClient["c-test-client"] as Array<{ id: string; name: string }>;
+    expect(initialReviewers.map((r) => r.id)).toEqual(["u-mgr"]);
+
+    // 3. Simulate an admin adding a new QC reviewer for Test Client directly in PMT (Firebase) — NO reconnect or refresh
+    (h.db.users as Array<Record<string, unknown>>).push({
+      id: "u-qc-new",
+      name: "Meera SnrManager",
+      email: "meera@ethinos.com",
+      role: "Snr Manager",
+      department: "Growth",
+      assignedProjects: ["Test Client"],
+    });
+
+    // 4. Same OAuth token immediately sees the newly added QC reviewer live and can assign & create the task
+    await h.callTool(employeeToken, "update_task_draft", {
+      draftId,
+      taskUpdates: [{ tempId: "qc1", qcEnabled: true, qcAssigneeId: "u-qc-new" }],
+    });
+    const val2 = await h.callTool(employeeToken, "validate_task_draft", { draftId });
+    expect(val2.structuredContent.readyForConfirmation).toBe(true);
+    const liveReviewers = val2.structuredContent.options.qcReviewersByClient["c-test-client"] as Array<{ id: string; name: string }>;
+    expect(liveReviewers.map((r) => r.id)).toEqual(["u-mgr", "u-qc-new"]);
+    expect(val2.structuredContent.validation.resolvedTasks[0].qcAssigneeName).toBe("Meera SnrManager");
+    expect(val2.structuredContent.textPreview).toContain("QC: Required (Meera SnrManager)");
+
+    const created = await h.callTool(employeeToken, "create_tasks", {
+      draftId,
+      revision: val2.structuredContent.revision,
+      confirmationToken: val2.structuredContent.confirmationToken,
+      employeeConfirmed: true,
+    });
+    expect(created.structuredContent.created).toBe(true);
+    const taskId = created.structuredContent.createdTasks[0].id;
+    const stored = (h.db.clientLogs as Record<string, Record<string, Record<string, unknown>>>)["c-test-client"][taskId];
+    expect(stored.qcEnabled).toBe(true);
+    expect(stored.qcAssigneeId).toBe("u-qc-new");
+    expect(stored.qcAssigneeName).toBe("Meera SnrManager");
+  });
 });

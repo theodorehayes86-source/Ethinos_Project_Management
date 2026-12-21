@@ -17,8 +17,8 @@ import type {
 import {
   filterCategoriesForDepartment,
   getAssignableUsers,
+  getQcReviewersForClient,
   getWritableClients,
-  isActiveStaff,
   isManagementRole,
   normalizeCategories,
   normalizeCollection,
@@ -643,9 +643,10 @@ export async function validateTaskDraft(
     if (!item.visibility) appliedDefaults.push("visibility: internal");
 
     let qcAssignee: PmtUser | null = null;
-    if (qcEnabled && item.qcAssigneeId !== null && item.qcAssigneeId !== undefined) {
+    if (qcEnabled && item.qcAssigneeId !== null && item.qcAssigneeId !== undefined && String(item.qcAssigneeId).trim() !== "") {
+      const eligibleReviewers = getQcReviewersForClient(allUsers, resolvedClient);
       qcAssignee =
-        allUsers.find((u) => isActiveStaff(u) && String(u.id) === String(item.qcAssigneeId)) ?? null;
+        eligibleReviewers.find((u) => String(u.id) === String(item.qcAssigneeId)) ?? null;
       if (!qcAssignee) {
         issues.push({
           tempId: item.tempId,
@@ -653,7 +654,8 @@ export async function validateTaskDraft(
           field: "qcAssigneeId",
           dependencyOrder: 6,
           kind: "invalid",
-          message: `QC reviewer '${item.qcAssigneeId}' was not found.`,
+          message: `QC reviewer '${item.qcAssigneeId}' is not an eligible QC reviewer for this client.`,
+          candidates: eligibleReviewers.slice(0, 12).map((u) => ({ id: u.id, name: u.name, extra: u.role })),
         });
         continue;
       }

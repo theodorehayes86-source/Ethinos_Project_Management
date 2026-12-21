@@ -33,6 +33,7 @@ import {
 import {
   filterCategoriesForDepartment,
   getAssignableUsers,
+  getQcReviewersForClient,
   getWritableClients,
   isManagementRole,
   normalizeCategories,
@@ -101,9 +102,17 @@ const ValidationResultOutputSchema = z.object({
   resolvedTasks: z.array(z.record(z.string(), z.unknown())),
 });
 
+const QcReviewerOptionSchema = z.object({
+  id: z.union([z.string(), z.number()]),
+  name: z.string(),
+  role: z.string().optional(),
+});
+
 const PreviewOptionsOutputSchema = z.object({
   clients: z.array(z.object({ id: z.string(), name: z.string() })),
   users: z.array(z.object({ id: z.union([z.string(), z.number()]), name: z.string() })),
+  qcReviewers: z.array(QcReviewerOptionSchema).optional(),
+  qcReviewersByClient: z.record(z.string(), z.array(QcReviewerOptionSchema)).optional(),
   categories: z.array(z.string()),
   departments: z.array(z.string()),
   timezone: z.string(),
@@ -446,13 +455,35 @@ export function registerTaskDraftTools(
         const timezone = ctx.user.timezone || DEFAULT_TIMEZONE;
         const todayIso = format(toZonedTime(new Date(now()), timezone), "yyyy-MM-dd");
 
-        const options = {
-          clients: getWritableClients(ctx.user, normalizeCollection<PmtClient>(rawClients), true)
+        const allUsersList = normalizeCollection<PmtUser>(rawUsers);
+        const writableClientsList = getWritableClients(
+          ctx.user,
+          normalizeCollection<PmtClient>(rawClients),
+          true,
+        ).slice(0, 60);
+
+        const formatReviewer = (u: PmtUser) => ({
+          id: u.id,
+          name: u.name,
+          ...(u.role ? { role: u.role } : {}),
+        });
+        const qcReviewers = getQcReviewersForClient(allUsersList, null)
+          .slice(0, 60)
+          .map(formatReviewer);
+        const qcReviewersByClient: Record<string, Array<{ id: string | number; name: string; role?: string }>> = {};
+        for (const client of writableClientsList) {
+          qcReviewersByClient[client.id] = getQcReviewersForClient(allUsersList, client)
             .slice(0, 60)
-            .map((c) => ({ id: c.id, name: c.name })),
-          users: getAssignableUsers(ctx.user, normalizeCollection<PmtUser>(rawUsers), null)
+            .map(formatReviewer);
+        }
+
+        const options = {
+          clients: writableClientsList.map((c) => ({ id: c.id, name: c.name })),
+          users: getAssignableUsers(ctx.user, allUsersList, null)
             .slice(0, 60)
             .map((u) => ({ id: u.id, name: u.name })),
+          qcReviewers,
+          qcReviewersByClient,
           categories: filterCategoriesForDepartment(
             normalizeCategories(rawCategories),
             ctx.user.department || null,

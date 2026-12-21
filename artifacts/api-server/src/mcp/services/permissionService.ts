@@ -139,6 +139,32 @@ export function getAssignableUsers(
 }
 
 /**
+ * Determine which active staff members are eligible to act as QC reviewers for a client.
+ * Mirrors ClientView.jsx: management-role staff assigned to the client, falling back to
+ * all active management-role staff when no management staff are explicitly assigned.
+ */
+export function getQcReviewersForClient(
+  allUsers: PmtUser[],
+  targetClient?: PmtClient | null,
+): PmtUser[] {
+  const activeManagers = allUsers.filter(
+    (u) => isActiveStaff(u) && isManagementRole(u.role),
+  );
+  if (
+    !targetClient ||
+    targetClient.synthetic ||
+    targetClient.id === "__personal__" ||
+    targetClient.id === "__ethinos__"
+  ) {
+    return activeManagers;
+  }
+  const clientManagers = activeManagers.filter(
+    (u) => Array.isArray(u.assignedProjects) && u.assignedProjects.includes(targetClient.name),
+  );
+  return clientManagers.length > 0 ? clientManagers : activeManagers;
+}
+
+/**
  * Determine whether an employee can see a specific task record inside an authorised client bucket.
  */
 export function isTaskVisibleToUser(
