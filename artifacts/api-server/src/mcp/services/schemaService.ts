@@ -10,7 +10,7 @@ import {
   isSyntheticClientId,
 } from "../schemas/taskSchema";
 import {
-  canUserAccessClient,
+  canUserUpdateClient,
   filterCategoriesForDepartment,
   isManagementRole,
   normalizeCategories,
@@ -59,8 +59,8 @@ export async function getEffectiveTaskSchema(
     } else {
       const clients = normalizeCollection<PmtClient>(rawClients);
       const found = clients.find((c) => String(c.id) === String(options.clientId));
-      if (!found || !canUserAccessClient(user, found)) {
-        throw new Error("Requested client is unavailable or not authorised for this employee.");
+      if (!found || !canUserUpdateClient(user, found)) {
+        throw new Error("Requested client is unavailable or not authorised for updates by this employee.");
       }
       resolvedClient = found;
     }

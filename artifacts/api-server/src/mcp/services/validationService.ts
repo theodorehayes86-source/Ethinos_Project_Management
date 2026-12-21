@@ -16,7 +16,7 @@ import type {
 import {
   filterCategoriesForDepartment,
   getAssignableUsers,
-  getAuthorisedClients,
+  getWritableClients,
   isActiveStaff,
   isManagementRole,
   normalizeCategories,
@@ -177,7 +177,7 @@ export async function validateTaskDraft(
   ]);
 
   const allClients = normalizeCollection<PmtClient>(rawClients);
-  const authorisedClients = getAuthorisedClients(ctx.user, allClients, true);
+  const authorisedClients = getWritableClients(ctx.user, allClients, true);
   const allUsers = normalizeCollection<PmtUser>(rawUsers);
   const allDepartments = Array.isArray(rawDepartments)
     ? rawDepartments.map((d) => String(d).trim()).filter(Boolean)

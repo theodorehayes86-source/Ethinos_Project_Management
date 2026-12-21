@@ -88,6 +88,33 @@ export function getAuthorisedClients(user: PmtUser, allClients: PmtClient[], inc
 }
 
 /**
+ * Determine whether an employee can create or update tasks/records on a given client workspace.
+ * Only Super Admins may update unassigned clients; all other roles (including Director and Admin)
+ * are restricted to their own assigned or owned clients (plus Personal / Ethinos Internal).
+ */
+export function canUserUpdateClient(user: PmtUser, client: PmtClient): boolean {
+  if (!isActiveStaff(user)) return false;
+  if (client.id === "__personal__" || client.id === "__ethinos__") return true;
+  if (!isActiveClient(client)) return false;
+
+  if (user.role === "Super Admin") return true;
+
+  const assignedProjects = Array.isArray(user.assignedProjects) ? user.assignedProjects : [];
+  if (assignedProjects.includes(client.name)) return true;
+
+  if (CLIENT_OWNER_ROLES.has(user.role) && Array.isArray(client.ownerIds)) {
+    if (client.ownerIds.some((id) => String(id) === String(user.id))) return true;
+  }
+
+  return false;
+}
+
+export function getWritableClients(user: PmtUser, allClients: PmtClient[], includeSynthetic = true): PmtClient[] {
+  const active = allClients.filter((c) => isActiveClient(c) && canUserUpdateClient(user, c));
+  return includeSynthetic ? [...getSyntheticClients(), ...active] : active;
+}
+
+/**
  * Determine which active staff members the authenticated employee is permitted to assign tasks to,
  * optionally scoped to a specific client workspace.
  */

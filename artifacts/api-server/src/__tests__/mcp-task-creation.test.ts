@@ -528,4 +528,32 @@ describe("MCP Connector Release 2 — Drafts, Clarification, Confirmation & Atom
       .set("Authorization", "Bearer fb-rohan")
       .expect(404);
   });
+
+  it("restricts client updates to assigned/owned clients unless the user is a Super Admin", async () => {
+    const { canUserUpdateClient, getWritableClients } = await import(
+      "../mcp/services/permissionService"
+    );
+    const acme = { id: "c-acme", name: "Acme Retail", ownerIds: ["u-bh"] };
+    const beta = { id: "c-beta", name: "Beta Finance" };
+
+    const superAdmin = { id: "u-sa", name: "SA", email: "sa@ethinos.com", role: "Super Admin", assignedProjects: [] };
+    const director = { id: "u-dir", name: "Dir", email: "dir@ethinos.com", role: "Director", assignedProjects: ["Acme Retail"] };
+    const admin = { id: "u-adm", name: "Adm", email: "adm@ethinos.com", role: "Admin", assignedProjects: ["Acme Retail"] };
+    const businessHead = { id: "u-bh", name: "BH", email: "bh@ethinos.com", role: "Business Head", assignedProjects: [] };
+
+    expect(canUserUpdateClient(superAdmin, acme)).toBe(true);
+    expect(canUserUpdateClient(superAdmin, beta)).toBe(true);
+
+    expect(canUserUpdateClient(director, acme)).toBe(true);
+    expect(canUserUpdateClient(director, beta)).toBe(false);
+
+    expect(canUserUpdateClient(admin, acme)).toBe(true);
+    expect(canUserUpdateClient(admin, beta)).toBe(false);
+
+    expect(canUserUpdateClient(businessHead, acme)).toBe(true);
+    expect(canUserUpdateClient(businessHead, beta)).toBe(false);
+
+    expect(getWritableClients(director, [acme, beta], false).map((c) => c.id)).toEqual(["c-acme"]);
+    expect(getWritableClients(superAdmin, [acme, beta], false).map((c) => c.id)).toEqual(["c-acme", "c-beta"]);
+  });
 });

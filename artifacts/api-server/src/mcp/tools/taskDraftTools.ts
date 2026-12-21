@@ -28,7 +28,7 @@ import {
 import {
   filterCategoriesForDepartment,
   getAssignableUsers,
-  getAuthorisedClients,
+  getWritableClients,
   normalizeCategories,
   normalizeCollection,
 } from "../services/permissionService";
@@ -281,7 +281,7 @@ export function registerTaskDraftTools(
       ]);
 
       const options = {
-        clients: getAuthorisedClients(ctx.user, normalizeCollection<PmtClient>(rawClients), true)
+        clients: getWritableClients(ctx.user, normalizeCollection<PmtClient>(rawClients), true)
           .slice(0, 60)
           .map((c) => ({ id: c.id, name: c.name })),
         users: getAssignableUsers(ctx.user, normalizeCollection<PmtUser>(rawUsers), null)
