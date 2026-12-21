@@ -10,3 +10,4 @@
 - [Mobile At Risk groups](mobile-at-risk-scope.md) — per-person groups must default to collapsed, keeping names and pending counts visible.
 - [Mobile team-card layout](mobile-team-card-layout.md) — show full names; compact avatars, badges and actions rather than truncating names.
 - [Dual-theme UI rules](dual-theme-ui-rules.md) — every UI or content change must be built and checked for both Light View and Black View (Ethinos Sunrise Dark).
+- [MCP client write scope](mcp-client-write-scope.md) — only Super Admins can create/update tasks on unassigned clients; all other roles (including Director and Admin) are restricted to their own clients.
