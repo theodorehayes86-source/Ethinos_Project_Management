@@ -740,6 +740,79 @@
   color: #E8E8E8 !important;
 }
 
+/* Sidebar Connect ChatGPT widget card & modal (Black View) */
+[data-theme="dark"] aside .sunrise-chatgpt-card,
+[data-theme="dark"] aside .sunrise-chatgpt-mini {
+  background: #16161B !important;
+  background-color: #16161B !important;
+  border: 1px solid #2A2A34 !important;
+  color: #E8E8E8 !important;
+}
+[data-theme="dark"] aside .sunrise-chatgpt-card:hover,
+[data-theme="dark"] aside .sunrise-chatgpt-mini:hover {
+  background: #202028 !important;
+  background-color: #202028 !important;
+  border-color: #3C77F9 !important;
+}
+[data-theme="dark"] aside .sunrise-chatgpt-icon {
+  background: #FFFFFF !important;
+  color: #101010 !important;
+}
+[data-theme="dark"] aside .sunrise-chatgpt-title {
+  color: #E8E8E8 !important;
+}
+[data-theme="dark"] aside .sunrise-chatgpt-sub {
+  color: #A5AECF !important;
+}
+[data-theme="dark"] .sunrise-chatgpt-modal {
+  background: #18181B !important;
+  background-color: #18181B !important;
+  border-color: #2E2E36 !important;
+  color: #F4F4F5 !important;
+}
+[data-theme="dark"] .sunrise-chatgpt-modal-header,
+[data-theme="dark"] .sunrise-chatgpt-modal-section {
+  border-color: #2E2E36 !important;
+}
+[data-theme="dark"] .sunrise-chatgpt-modal-logo {
+  background: #FFFFFF !important;
+  color: #101010 !important;
+}
+[data-theme="dark"] .sunrise-chatgpt-modal h2,
+[data-theme="dark"] .sunrise-chatgpt-modal h3,
+[data-theme="dark"] .sunrise-chatgpt-modal strong {
+  color: #F4F4F5 !important;
+}
+[data-theme="dark"] .sunrise-chatgpt-modal p,
+[data-theme="dark"] .sunrise-chatgpt-modal ol,
+[data-theme="dark"] .sunrise-chatgpt-modal li,
+[data-theme="dark"] .sunrise-chatgpt-modal span {
+  color: #D4D4D8;
+}
+[data-theme="dark"] .sunrise-chatgpt-url-pill {
+  background: #27272A !important;
+  border-color: #3F3F46 !important;
+  color: #F4F4F5 !important;
+}
+[data-theme="dark"] .sunrise-chatgpt-cta {
+  background: #FFFFFF !important;
+  color: #111111 !important;
+}
+[data-theme="dark"] .sunrise-chatgpt-cta span,
+[data-theme="dark"] .sunrise-chatgpt-cta svg {
+  color: #111111 !important;
+}
+[data-theme="dark"] .sunrise-chatgpt-cta:hover {
+  background: #E4E4E7 !important;
+}
+[data-theme="dark"] .sunrise-chatgpt-prompt-row:hover {
+  background: #27272A !important;
+}
+[data-theme="dark"] .sunrise-chatgpt-close:hover {
+  background: #27272A !important;
+  color: #FFFFFF !important;
+}
+
 /* Header pill buttons (Activity bell) placed last so bg-slate-50 cannot override */
 [data-theme="dark"] header .sunrise-header-pill {
   background-color: #262626 !important;

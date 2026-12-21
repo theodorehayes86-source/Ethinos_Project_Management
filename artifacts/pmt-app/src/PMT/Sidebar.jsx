@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Home, Briefcase, Network, SlidersHorizontal, BarChart3, FileSpreadsheet, ChevronLeft, ChevronRight, ClipboardCheck, Download, Monitor, Apple, Info, X, Users, Loader2, ClipboardList, Palette } from 'lucide-react';
+import ConnectChatGptModal, { ChatGptIcon } from './ConnectChatGptModal';
 
 const REPO = 'theodorehayes86-source/Ethinos_Project_Management';
 const RELEASES_URL = `https://github.com/${REPO}/releases/latest`;
@@ -50,6 +51,7 @@ function useLatestRelease() {
 const Sidebar = ({ activeTab, setActiveTab, setSelectedClient, isMinimized, setIsMinimized, isDark = false, canSeeControlCenter = false, canSeeEmployeeView = true, canSeeMetrics = true, canSeeReports = true, canSeeApprovals = false, canSeeTeam = false, canSeeChecklist = false, canSeeStudio = false, pendingApprovalsCount = 0 }) => {
   const [logoError, setLogoError] = useState(false);
   const [showMacInfo, setShowMacInfo] = useState(false);
+  const [showChatGptModal, setShowChatGptModal] = useState(false);
   const { winUrl, macUrl, linuxUrl, winVersion, macVersion, version, loading } = useLatestRelease();
 
   const menuItems = [
@@ -176,6 +178,32 @@ const Sidebar = ({ activeTab, setActiveTab, setSelectedClient, isMinimized, setI
       {/* Sidebar Footer */}
       <div className="flex-shrink-0 p-4 space-y-3">
 
+        {/* Connect ChatGPT Widget card */}
+        {!isMinimized ? (
+          <button
+            type="button"
+            onClick={() => setShowChatGptModal(true)}
+            className="sunrise-chatgpt-card w-full text-left px-3 py-2.5 bg-slate-50/90 hover:bg-slate-100/90 rounded-2xl border border-slate-200/80 shadow-sm backdrop-blur-sm transition-all flex items-center gap-2.5 group"
+          >
+            <div className="sunrise-chatgpt-icon w-6 h-6 rounded-lg bg-slate-900 text-white flex items-center justify-center flex-shrink-0">
+              <ChatGptIcon className="w-3.5 h-3.5" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="sunrise-chatgpt-title text-[9px] font-black text-slate-800 uppercase tracking-widest leading-none">Connect ChatGPT</p>
+              <p className="sunrise-chatgpt-sub text-[8px] text-slate-400 leading-none mt-0.5 truncate">Manage work via AI · Setup</p>
+            </div>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setShowChatGptModal(true)}
+            title="Connect Ethinos Flow Pro to ChatGPT"
+            className="sunrise-chatgpt-mini w-full flex items-center justify-center py-2.5 rounded-xl bg-slate-50/90 border border-slate-200/80 hover:bg-slate-100/90 transition-all text-slate-700"
+          >
+            <ChatGptIcon className="w-3.5 h-3.5" />
+          </button>
+        )}
+
         {/* Download Timer Widget card */}
         {!isMinimized ? (
           <div className="sunrise-timer-card px-3 py-3 bg-indigo-50/80 rounded-2xl border border-indigo-200/60 shadow-sm backdrop-blur-sm">
@@ -254,6 +282,10 @@ const Sidebar = ({ activeTab, setActiveTab, setSelectedClient, isMinimized, setI
         )}
 
       </div>
+      <ConnectChatGptModal
+        open={showChatGptModal}
+        onClose={() => setShowChatGptModal(false)}
+      />
     </aside>
   );
 };
