@@ -111,14 +111,24 @@ export const PmtTaskInputSchema = z
     steps: z.array(stepSchema).max(50).optional(),
   })
   .superRefine((data, ctx) => {
-    const startDate = data.date ? parsePmtDate(data.date) : new Date();
+    const startIso = data.date ? toIsoDateKey(data.date) : format(new Date(), "yyyy-MM-dd");
+    if (data.dueDate) {
+      const dueIso = toIsoDateKey(data.dueDate);
+      if (startIso && dueIso && dueIso < startIso) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["dueDate"],
+          message: "Due date cannot be earlier than the task start date.",
+        });
+      }
+    }
     if (data.repeatFrequency !== "Once" && data.repeatEnd) {
-      const endDate = parsePmtDate(data.repeatEnd);
-      if (startDate && endDate && endDate.getTime() < startDate.getTime()) {
+      const endIso = toIsoDateKey(data.repeatEnd);
+      if (startIso && endIso && endIso < startIso) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["repeatEnd"],
-          message: "Repeat end date must be on or after the task start date.",
+          message: "Recurrence end date cannot be earlier than the task start date.",
         });
       }
     }
@@ -208,8 +218,10 @@ export const PMT_TASK_FIELD_DESCRIPTORS: TaskFieldDescriptor[] = [
     label: "Assignee",
     type: "string | number",
     required: true,
-    behaviour: "resolve_from_pmt",
-    description: "Active staff member eligible for assignment to the selected client (resolved via search_users).",
+    behaviour: "apply_approved_default",
+    defaultValue: "authenticated employee",
+    description:
+      "Active staff member eligible for assignment to the selected client (resolved via search_users). Defaults to the authenticated employee when unspecified.",
     dependencies: ["clientId"],
   },
   {

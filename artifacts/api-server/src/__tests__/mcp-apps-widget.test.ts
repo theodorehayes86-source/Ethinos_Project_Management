@@ -566,4 +566,311 @@ describe("MCP Apps Widget & Test Client End-to-End Acceptance Suite", () => {
     expect(created.structuredContent.created).toBe(true);
     expect(created.structuredContent.createdTasks[0].name).toBe("Conversational Fallback Task");
   });
+
+  it("Standardisation 1 & 4: Simple prompt automatically opens interactive preview with defaulted assignee, today start date, blank due date for BOTH Super Admin and standard employee", async () => {
+    const h = createTestClientHarness();
+    const superAdminToken = await h.mintToken("fb-sa", "theo@ethinos.com");
+    const employeeToken = await h.mintToken("fb-exec", "rohan@ethinos.com");
+
+    // Verify server instructions & tool descriptions enforce automatic interactive preview as default
+    const toolsRes = await h.callRpc(employeeToken, "tools/list", {});
+    const validateTool = toolsRes.result.tools.find((t: { name: string }) => t.name === "validate_task_draft");
+    const prepareTool = toolsRes.result.tools.find((t: { name: string }) => t.name === "prepare_task_draft");
+    expect(validateTool.description).toContain("REQUIRED default step");
+    expect(validateTool._meta?.ui?.resourceUri).toBe("ui://widget/ethinos-task-preview.html");
+    expect(prepareTool.description).toContain("validate_task_draft");
+
+    // Test simple prompt: "Create a task for Test Client to review campaign performance"
+    for (const actor of [
+      { label: "Super Admin", token: superAdminToken, expectedAssigneeId: "u-sa", expectedAssigneeName: "Theo SuperAdmin" },
+      { label: "Standard Employee", token: employeeToken, expectedAssigneeId: "u-exec", expectedAssigneeName: "Rohan Executive" },
+    ]) {
+      const prep = await h.callTool(actor.token, "prepare_task_draft", {
+        sourceType: "instruction",
+        tasks: [
+          {
+            clientName: "Test Client",
+            name: "Review campaign performance",
+            comment: "Review campaign performance metrics for Test Client.",
+            category: "Reporting & Analysis",
+          },
+        ],
+      });
+      const prepJson = JSON.parse(prep.content[0].text);
+      expect(prepJson.validation.valid).toBe(true);
+      expect(prepJson.nextStep).toContain("IMMEDIATELY call validate_task_draft");
+
+      const val = await h.callTool(actor.token, "validate_task_draft", { draftId: prepJson.draftId });
+      expect(val.isError).toBeUndefined();
+      expect(val.structuredContent.readyForConfirmation).toBe(true);
+      expect(val.structuredContent.options.timezone).toBe("Asia/Kolkata");
+      expect(val.structuredContent.options.todayIso).toBe("2026-12-21");
+
+      const resolved = val.structuredContent.validation.resolvedTasks[0];
+      // Assignee defaults to authenticated employee for both Super Admin and standard employee
+      expect(resolved.assigneeId).toBe(actor.expectedAssigneeId);
+      expect(resolved.assigneeName).toBe(actor.expectedAssigneeName);
+      // Start date defaults to today in employee's timezone; due date stays blank
+      expect(resolved.date).toBe("21st Dec 2026");
+      expect(resolved.dueDate).toBeNull();
+
+      // Confirm and persist cleanly
+      const created = await h.callTool(actor.token, "create_tasks", {
+        draftId: prepJson.draftId,
+        revision: val.structuredContent.revision,
+        confirmationToken: val.structuredContent.confirmationToken,
+        employeeConfirmed: true,
+      });
+      expect(created.structuredContent.created).toBe(true);
+      expect(created.structuredContent.createdTasks).toHaveLength(1);
+      expect(created.structuredContent.createdTasks[0].assigneeName).toBe(actor.expectedAssigneeName);
+    }
+  });
+
+  it("Standardisation 2: Calendar date selectors in widget HTML + backend date validation (dueDate >= date, repeatEnd >= date, clearing optional dates, zero timezone shift)", async () => {
+    const h = createTestClientHarness();
+    const token = await h.mintToken("fb-mgr", "priya@ethinos.com");
+
+    // 1. Inspect widget HTML for calendar selectors, DD MMM YYYY display, Clear buttons, min constraints, and valid JS syntax
+    const res = await h.callRpc(token, "resources/read", { uri: "ui://widget/ethinos-task-preview.html" });
+    const html: string = res.result.contents[0].text;
+    expect(html).toContain("type='date'");
+    expect(html).toContain("isoToDisplayDate");
+    expect(html).toContain("pmtDateToIso");
+    expect(html).toContain("clear-date-btn");
+    expect(html).toContain("Recurrence End Date");
+    expect(html).toContain("color-scheme: light dark");
+    expect(html).toContain("@media (max-width: 520px)");
+
+    // Ensure the embedded <script> parses cleanly as valid JavaScript
+    const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+    expect(scriptMatch).not.toBeNull();
+    expect(() => new Function(scriptMatch![1])).not.toThrow();
+
+    // 2. Reject dueDate earlier than start date
+    const prep = await h.callTool(token, "prepare_task_draft", {
+      sourceType: "instruction",
+      tasks: [
+        {
+          tempId: "t-date",
+          clientName: "Test Client",
+          name: "Date Validation Task",
+          comment: "Verify start, due, and recurrence end dates.",
+          category: "Campaign Setup",
+          date: "2026-12-25",
+          dueDate: "2026-12-22",
+          repeatFrequency: "Weekly",
+          repeatEnd: "2026-12-20",
+        },
+      ],
+    });
+    const draftId = JSON.parse(prep.content[0].text).draftId;
+    const badVal = await h.callTool(token, "validate_task_draft", { draftId });
+    expect(badVal.structuredContent.readyForConfirmation).toBe(false);
+    const invalidFields = badVal.structuredContent.validation.invalidFields as Array<{ field: string; message: string }>;
+    expect(invalidFields.some((i) => i.field === "dueDate" && i.message.includes("earlier than the task start date"))).toBe(true);
+    expect(invalidFields.some((i) => i.field === "repeatEnd" && i.message.includes("earlier than the task start date"))).toBe(true);
+
+    // 3. Fix dates (same-day due date allowed, valid recurrence end date) -> valid with zero timezone shift
+    await h.callTool(token, "update_task_draft", {
+      draftId,
+      taskUpdates: [
+        {
+          tempId: "t-date",
+          date: "2026-12-25",
+          dueDate: "2026-12-25",
+          repeatFrequency: "Weekly",
+          repeatEnd: "2027-01-15",
+        },
+      ],
+    });
+    const okVal = await h.callTool(token, "validate_task_draft", { draftId });
+    expect(okVal.structuredContent.readyForConfirmation).toBe(true);
+    expect(okVal.structuredContent.validation.resolvedTasks[0].date).toBe("25th Dec 2026");
+    expect(okVal.structuredContent.validation.resolvedTasks[0].dueDate).toBe("25th Dec 2026");
+    expect(okVal.structuredContent.validation.resolvedTasks[0].repeatEnd).toBe("15th Jan 2027");
+    expect(okVal.structuredContent.textPreview).toContain("25 Dec 2026");
+
+    // 4. Clear optional dueDate and repeatEnd back to null -> valid
+    await h.callTool(token, "update_task_draft", {
+      draftId,
+      taskUpdates: [
+        {
+          tempId: "t-date",
+          dueDate: null,
+          repeatEnd: null,
+        },
+      ],
+    });
+    const clearedVal = await h.callTool(token, "validate_task_draft", { draftId });
+    expect(clearedVal.structuredContent.readyForConfirmation).toBe(true);
+    expect(clearedVal.structuredContent.validation.resolvedTasks[0].dueDate).toBeNull();
+    expect(clearedVal.structuredContent.validation.resolvedTasks[0].repeatEnd).toBeNull();
+  });
+
+  it("Standardisation 3: Bulk task editing applies shared fields while keeping individual tasks independently editable and invalidating confirmation", async () => {
+    const h = createTestClientHarness();
+    const token = await h.mintToken("fb-mgr", "priya@ethinos.com");
+
+    // Confirm widget HTML contains bulk-edit panel with all 9 shared fields
+    const res = await h.callRpc(token, "resources/read", { uri: "ui://widget/ethinos-task-preview.html" });
+    const html: string = res.result.contents[0].text;
+    expect(html).toContain("bulk-edit-panel");
+    expect(html).toContain("btn-bulk-apply");
+    for (const bulkField of [
+      "data-bulk='clientId'",
+      "data-bulk='assigneeId'",
+      "data-bulk='date'",
+      "data-bulk='dueDate'",
+      "data-bulk='department'",
+      "data-bulk='category'",
+      "data-bulk='billable'",
+      "data-bulk='qcEnabled'",
+      "data-bulk='repeatFrequency'",
+    ]) {
+      expect(html).toContain(bulkField);
+    }
+
+    // Prepare 2 tasks and validate (rev 1)
+    const prep = await h.callTool(token, "prepare_task_draft", {
+      sourceType: "transcript",
+      tasks: [
+        {
+          tempId: "b1",
+          clientName: "Test Client",
+          name: "Bulk Task 1",
+          comment: "First campaign deliverable",
+          category: "Campaign Setup",
+        },
+        {
+          tempId: "b2",
+          clientName: "Test Client",
+          name: "Bulk Task 2",
+          comment: "Second campaign deliverable",
+          category: "Campaign Setup",
+        },
+      ],
+    });
+    const draftId = JSON.parse(prep.content[0].text).draftId;
+    const val1 = await h.callTool(token, "validate_task_draft", { draftId });
+    expect(val1.structuredContent.readyForConfirmation).toBe(true);
+    const oldToken = val1.structuredContent.confirmationToken;
+
+    // Apply shared bulk fields across both tasks AND explicit bulk taskUpdates (as the widget's Apply to Selected does),
+    // with an independent override on b2 for dueDate and billable
+    await h.callTool(token, "update_task_draft", {
+      draftId,
+      sharedFields: {
+        clientId: "c-test-client",
+        assigneeId: "u-exec",
+        date: "2026-12-22",
+        dueDate: "2026-12-28",
+        department: "SEO",
+        billable: false,
+        qcEnabled: true,
+        repeatFrequency: "Weekly",
+        repeatEnd: "2027-01-31",
+      },
+      taskUpdates: [
+        {
+          tempId: "b1",
+          category: "Reporting & Analysis",
+        },
+        {
+          tempId: "b2",
+          category: "Reporting & Analysis",
+          dueDate: "2026-12-30",
+          billable: true,
+        },
+      ],
+    });
+
+    // Stale confirmation token from rev 1 MUST be rejected
+    const staleCreate = await h.callTool(token, "create_tasks", {
+      draftId,
+      revision: 1,
+      confirmationToken: oldToken,
+      employeeConfirmed: true,
+    });
+    expect(staleCreate.isError).toBe(true);
+
+    // Revalidate rev 2 and verify shared fields + independent b2 override
+    const val2 = await h.callTool(token, "validate_task_draft", { draftId });
+    expect(val2.structuredContent.readyForConfirmation).toBe(true);
+    const t1 = val2.structuredContent.validation.resolvedTasks.find((t: { tempId: string }) => t.tempId === "b1");
+    const t2 = val2.structuredContent.validation.resolvedTasks.find((t: { tempId: string }) => t.tempId === "b2");
+
+    expect(t1.assigneeId).toBe("u-exec");
+    expect(t1.date).toBe("22nd Dec 2026");
+    expect(t1.dueDate).toBe("28th Dec 2026");
+    expect(t1.departments).toEqual(["SEO"]);
+    expect(t1.category).toBe("Reporting & Analysis");
+    expect(t1.billable).toBe(false);
+    expect(t1.qcEnabled).toBe(true);
+    expect(t1.repeatFrequency).toBe("Weekly");
+    expect(t1.repeatEnd).toBe("31st Jan 2027");
+
+    // b2 inherits shared fields but keeps its independent overrides
+    expect(t2.assigneeId).toBe("u-exec");
+    expect(t2.dueDate).toBe("30th Dec 2026");
+    expect(t2.billable).toBe(true);
+    expect(t2.qcEnabled).toBe(true);
+  });
+
+  it("Standardisation 4: Standard employee permissions restrict clients/assignees/departments and return clear unauthorised errors without exposing Super Admin privileges", async () => {
+    const h = createTestClientHarness();
+    const employeeToken = await h.mintToken("fb-exec", "rohan@ethinos.com");
+    const superAdminToken = await h.mintToken("fb-sa", "theo@ethinos.com");
+
+    // 1. Standard employee attempts unassigned client ("Other Client") and assigning to another staff member ("Priya Manager")
+    const badPrep = await h.callTool(employeeToken, "prepare_task_draft", {
+      sourceType: "instruction",
+      tasks: [
+        {
+          tempId: "u1",
+          clientId: "c-other-client",
+          name: "Unauthorised Client Task",
+          comment: "Attempt on unassigned client",
+          category: "Campaign Setup",
+          assigneeId: "u-mgr",
+        },
+      ],
+    });
+    const badDraftId = JSON.parse(badPrep.content[0].text).draftId;
+    const badVal = await h.callTool(employeeToken, "validate_task_draft", { draftId: badDraftId });
+    expect(badVal.structuredContent.readyForConfirmation).toBe(false);
+
+    // Clear unauthorised error messages
+    const invalidFields = badVal.structuredContent.validation.invalidFields as Array<{ field: string; message: string }>;
+    expect(invalidFields.some((i) => i.field === "clientId" && i.message.includes("not authorised"))).toBe(true);
+    expect(
+      invalidFields.some((i) => i.field === "assigneeId" && i.message.includes("do not have permission to assign tasks to other employees")),
+    ).toBe(true);
+
+    // Dropdown options for standard employee NEVER expose unassigned clients, other assignees, or other departments
+    const empOpts = badVal.structuredContent.options;
+    expect(empOpts.clients.map((c: { id: string }) => c.id)).not.toContain("c-other-client");
+    expect(empOpts.clients.map((c: { id: string }) => c.id)).toContain("c-test-client");
+    expect(empOpts.users).toEqual([{ id: "u-exec", name: "Rohan Executive" }]);
+    expect(empOpts.departments).toEqual(["Growth"]);
+
+    // 2. Super Admin retains full cross-client/cross-department/assignable access
+    const saPrep = await h.callTool(superAdminToken, "prepare_task_draft", {
+      sourceType: "instruction",
+      tasks: [
+        {
+          clientId: "c-other-client",
+          name: "Super Admin Cross-Client Task",
+          comment: "Permitted for Super Admin",
+          category: "Campaign Setup",
+          assigneeId: "u-other",
+        },
+      ],
+    });
+    const saDraftId = JSON.parse(saPrep.content[0].text).draftId;
+    const saVal = await h.callTool(superAdminToken, "validate_task_draft", { draftId: saDraftId });
+    expect(saVal.structuredContent.readyForConfirmation).toBe(true);
+    expect(saVal.structuredContent.options.clients.map((c: { id: string }) => c.id)).toContain("c-other-client");
+    expect(saVal.structuredContent.options.departments).toEqual(["Growth", "SEO", "Content"]);
+  });
 });

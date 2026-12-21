@@ -1,8 +1,11 @@
 import { z } from "zod";
+import { format } from "date-fns";
+import { toZonedTime } from "date-fns-tz";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import { logger } from "../../lib/logger";
 import { requireMcpScope } from "../authentication";
+import { DEFAULT_TIMEZONE } from "../schemas/taskSchema";
 import {
   DRAFT_SOURCE_TYPES,
   DraftSharedFieldsSchema,
@@ -31,6 +34,7 @@ import {
   filterCategoriesForDepartment,
   getAssignableUsers,
   getWritableClients,
+  isManagementRole,
   normalizeCategories,
   normalizeCollection,
 } from "../services/permissionService";
@@ -101,6 +105,9 @@ const PreviewOptionsOutputSchema = z.object({
   clients: z.array(z.object({ id: z.string(), name: z.string() })),
   users: z.array(z.object({ id: z.union([z.string(), z.number()]), name: z.string() })),
   categories: z.array(z.string()),
+  departments: z.array(z.string()),
+  timezone: z.string(),
+  todayIso: z.string(),
 });
 
 const ValidateTaskDraftOutputSchema = {
@@ -195,7 +202,7 @@ export function registerTaskDraftTools(
     {
       title: "Prepare Task Draft",
       description:
-        "Create a new per-employee PMT task draft from extracted candidate tasks (incomplete fields allowed) and immediately return structured missing, invalid, ambiguous, and duplicate findings.",
+        "Create a new per-employee PMT task draft from extracted candidate tasks (single or multiple, from emails, transcripts, documents, messages, or direct instructions). Immediately follow with validate_task_draft to automatically open the interactive task preview for employee confirmation.",
       inputSchema: {
         sourceType: z.enum(DRAFT_SOURCE_TYPES).optional().describe("Type of source content."),
         sourceSummary: z
@@ -241,8 +248,8 @@ export function registerTaskDraftTools(
         expiresAt: draft.expiresAt,
         validation,
         nextStep: validation.valid
-          ? "Call validate_task_draft to prepare the interactive preview and confirmation, present the full preview to the employee, and call create_tasks only after explicit confirmation."
-          : "Ask the employee only for the missing, invalid, or ambiguous fields listed in validation, then call update_task_draft.",
+          ? "IMMEDIATELY call validate_task_draft now to automatically open the interactive task preview widget for explicit employee confirmation (do not wait for the employee to request a preview). Call create_tasks only after explicit confirmation."
+          : "Ask the employee only for the missing, invalid, or ambiguous fields listed in validation (or call validate_task_draft to let them complete fields in the interactive preview), then call update_task_draft and validate_task_draft.",
       });
     },
   );
@@ -391,7 +398,7 @@ export function registerTaskDraftTools(
     {
       title: "Validate Task Draft & Prepare Confirmation",
       description:
-        "Validate all tasks in a draft against live PMT rules and check for duplicates. When valid, issues a short-lived revision-bound confirmationToken for explicit employee confirmation and returns interactive MCP Apps / Apps SDK preview data plus a conversational text fallback.",
+        "REQUIRED default step for every task creation request (single or multiple, for all authenticated employees). Validates all tasks in a draft against live PMT rules, checks duplicates, automatically opens the interactive MCP Apps / Apps SDK task preview widget (with conversational text fallback), and issues a short-lived revision-bound confirmationToken when valid.",
       inputSchema: {
         draftId: z.string().min(1).max(80).describe("Draft ID to validate."),
       },
@@ -416,12 +423,28 @@ export function registerTaskDraftTools(
           throw new Error(`Draft '${draftId}' is already ${draft.status}.`);
         }
 
-        const [validation, rawClients, rawUsers, rawCategories] = await Promise.all([
+        const [validation, rawClients, rawUsers, rawDepartments, rawCategories] = await Promise.all([
           validateTaskDraft(reader, ctx, draft, now, deps.config),
           reader.read("clients"),
           reader.read("users"),
+          reader.read("departments"),
           reader.read("taskCategories"),
         ]);
+
+        const allDepartments = Array.isArray(rawDepartments)
+          ? rawDepartments.map((d) => String(d).trim()).filter(Boolean)
+          : rawDepartments && typeof rawDepartments === "object"
+            ? Object.values(rawDepartments as Record<string, unknown>)
+                .map((d) => String(d).trim())
+                .filter(Boolean)
+            : [];
+        const visibleDepartments = isManagementRole(ctx.user.role)
+          ? allDepartments
+          : ctx.user.department
+            ? [ctx.user.department]
+            : allDepartments;
+        const timezone = ctx.user.timezone || DEFAULT_TIMEZONE;
+        const todayIso = format(toZonedTime(new Date(now()), timezone), "yyyy-MM-dd");
 
         const options = {
           clients: getWritableClients(ctx.user, normalizeCollection<PmtClient>(rawClients), true)
@@ -434,6 +457,9 @@ export function registerTaskDraftTools(
             normalizeCategories(rawCategories),
             ctx.user.department || null,
           ).map((c) => c.name),
+          departments: visibleDepartments,
+          timezone,
+          todayIso,
         };
 
         const textPreview = renderTextTaskPreview(validation);

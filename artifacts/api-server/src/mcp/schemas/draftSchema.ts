@@ -81,8 +81,11 @@ export const DraftSharedFieldsSchema = z.object({
   assigneeName: z.string().trim().max(200).nullable().optional(),
   date: z.string().trim().max(64).nullable().optional(),
   dueDate: z.string().trim().max(64).nullable().optional(),
+  repeatFrequency: z.enum(PMT_REPEAT_FREQUENCIES).nullable().optional(),
+  repeatEnd: z.string().trim().max(64).nullable().optional(),
   billable: z.boolean().nullable().optional(),
   qcEnabled: z.boolean().nullable().optional(),
+  qcAssigneeId: z.union([z.string().trim().max(120), z.number()]).nullable().optional(),
   visibility: z.enum(PMT_VISIBILITIES).nullable().optional(),
 });
 

@@ -6,6 +6,7 @@ import {
   isSyntheticClientId,
   normalizePmtDate,
   parsePmtDate,
+  toIsoDateKey,
 } from "../schemas/taskSchema";
 import type {
   DraftTaskItem,
@@ -155,8 +156,11 @@ function mergeWithShared(item: DraftTaskItem, shared: TaskDraftRecord["sharedFie
     assigneeName: item.assigneeName ?? shared.assigneeName ?? null,
     date: item.date ?? shared.date ?? null,
     dueDate: item.dueDate ?? shared.dueDate ?? null,
+    repeatFrequency: item.repeatFrequency ?? shared.repeatFrequency ?? null,
+    repeatEnd: item.repeatEnd ?? shared.repeatEnd ?? null,
     billable: item.billable ?? shared.billable ?? null,
     qcEnabled: item.qcEnabled ?? shared.qcEnabled ?? null,
+    qcAssigneeId: item.qcAssigneeId ?? shared.qcAssigneeId ?? null,
     visibility: item.visibility ?? shared.visibility ?? null,
   };
 }
@@ -234,7 +238,7 @@ export async function validateTaskDraft(
           field: "clientId",
           dependencyOrder: 1,
           kind: "invalid",
-          message: `Client '${item.clientId}' does not exist or is not authorised for your account.`,
+          message: `You are not authorised to create tasks for client '${item.clientId}'. Only clients assigned to your account are permitted.`,
         });
       }
     } else if (item.clientName?.trim()) {
@@ -366,7 +370,9 @@ export async function validateTaskDraft(
           field: "assigneeId",
           dependencyOrder: 4,
           kind: "invalid",
-          message: `Assignee '${item.assigneeId}' is not eligible for assignment on this client.`,
+          message: !canAssignOthers && String(item.assigneeId) !== String(ctx.user.id)
+            ? "You do not have permission to assign tasks to other employees. Your role can only assign tasks to yourself."
+            : `Assignee '${item.assigneeId}' is not eligible for assignment on this client.`,
           candidates: assignableUsers.slice(0, 8).map((u) => ({ id: u.id, name: u.name, extra: u.role })),
         });
       }
@@ -400,25 +406,16 @@ export async function validateTaskDraft(
             field: "assigneeId",
             dependencyOrder: 4,
             kind: "invalid",
-            message: `No assignable employee matched '${item.assigneeName}' for this client.`,
+            message: !canAssignOthers
+              ? `You do not have permission to assign tasks to '${item.assigneeName}'. Your role can only assign tasks to yourself.`
+              : `No assignable employee matched '${item.assigneeName}' for this client.`,
             candidates: assignableUsers.slice(0, 8).map((u) => ({ id: u.id, name: u.name, extra: u.role })),
           });
         }
       }
-    } else if (!canAssignOthers) {
-      resolvedAssignee = ctx.user;
-      appliedDefaults.push(`assignee: ${ctx.user.name} (self-assigned)`);
     } else {
-      hasTaskErrors = true;
-      issues.push({
-        tempId: item.tempId,
-        taskName: taskLabel,
-        field: "assigneeId",
-        dependencyOrder: 4,
-        kind: "missing",
-        message: "Who should this task be assigned to?",
-        candidates: assignableUsers.slice(0, 10).map((u) => ({ id: u.id, name: u.name, extra: u.role })),
-      });
+      resolvedAssignee = ctx.user;
+      appliedDefaults.push(`assignee: ${ctx.user.name} (defaulted to authenticated employee)`);
     }
 
     // ── Dependency 5: Remaining fields (name, comment, dates, defaults) ─────
@@ -521,6 +518,37 @@ export async function validateTaskDraft(
         });
       } else {
         resolvedRepeatEnd = r.formatted;
+      }
+    }
+
+    const startIso = toIsoDateKey(resolvedDate);
+    if (resolvedDueDate) {
+      const dueIso = toIsoDateKey(resolvedDueDate);
+      if (startIso && dueIso && dueIso < startIso) {
+        hasTaskErrors = true;
+        issues.push({
+          tempId: item.tempId,
+          taskName: taskLabel,
+          field: "dueDate",
+          dependencyOrder: 5,
+          kind: "invalid",
+          message: "Due date cannot be earlier than the task start date.",
+        });
+      }
+    }
+
+    if (resolvedRepeatEnd && (item.repeatFrequency ?? "Once") !== "Once") {
+      const endIso = toIsoDateKey(resolvedRepeatEnd);
+      if (startIso && endIso && endIso < startIso) {
+        hasTaskErrors = true;
+        issues.push({
+          tempId: item.tempId,
+          taskName: taskLabel,
+          field: "repeatEnd",
+          dependencyOrder: 5,
+          kind: "invalid",
+          message: "Recurrence end date cannot be earlier than the task start date.",
+        });
       }
     }
 
