@@ -24,6 +24,7 @@ import { createDevTestStudioApi } from './lib/creativeStudio/devTestStudioApi.js
 import Notifications from './PMT/Notifications';
 import ProfileDropdown from './PMT/ProfileDropdown';
 import LoginView from './PMT/LoginView';
+import McpOAuthConsentScreen, { consumePendingMcpOAuth } from './PMT/McpOAuthConsentScreen';
 import TestModePanel, { TEST_USERS } from './PMT/TestModePanel';
 import { useAppTheme, ThemeToggleButton } from './utils/theme.jsx';
 
@@ -2090,6 +2091,32 @@ const App = () => {
       <div className="flex items-center justify-center min-h-screen bg-slate-50">
         <div className="text-sm font-semibold text-slate-500">Loading…</div>
       </div>
+    );
+  }
+
+  const isMcpOAuthMode = new URLSearchParams(window.location.search).get('mcp_oauth') === '1';
+  if (!isAuthRedirectMode && !isMcpOAuthMode && firebaseUser) {
+    const pendingOAuthSearch = consumePendingMcpOAuth();
+    if (pendingOAuthSearch) {
+      window.location.replace(`/${pendingOAuthSearch}`);
+      return (
+        <div className="flex items-center justify-center min-h-screen bg-slate-50">
+          <div className="text-sm font-semibold text-slate-500">Returning to authorization…</div>
+        </div>
+      );
+    }
+  }
+
+  if (isMcpOAuthMode) {
+    return (
+      <McpOAuthConsentScreen
+        firebaseUser={firebaseUser}
+        onLogin={handleLogin}
+        onMicrosoftLogin={handleMicrosoftLogin}
+        onSignOut={() => signOut(auth)}
+        loginError={loginError}
+        msLoginStatus={msLoginStatus}
+      />
     );
   }
 

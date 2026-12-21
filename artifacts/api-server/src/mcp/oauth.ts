@@ -287,6 +287,19 @@ function renderConsentPage(params: {
   const scopeList = params.scopes
     .map((s) => `<li style="margin:4px 0;font-size:13px;color:#334155;"><code>${escapeHtml(s)}</code></li>`)
     .join("");
+  const spaParams = new URLSearchParams({
+    mcp_oauth: "1",
+    client_id: params.clientId,
+    client_name: params.clientName,
+    redirect_uri: params.redirectUri,
+    code_challenge: params.codeChallenge,
+    code_challenge_method: "S256",
+    scope: params.scopes.join(" "),
+    resource: params.resource,
+  });
+  if (params.state) spaParams.set("state", params.state);
+  const spaUrl = `/?${spaParams.toString()}`;
+  const safeJsUrl = JSON.stringify(spaUrl).replace(/</g, "\\u003c");
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -305,10 +318,14 @@ function renderConsentPage(params: {
       <p style="margin:0 0 6px;font-size:11px;font-weight:700;text-transform:uppercase;color:#64748b;">Requested Scopes</p>
       <ul style="margin:0;padding-left:18px;">${scopeList}</ul>
     </div>
-    <p style="margin:0;font-size:12px;color:#64748b;">
-      To complete sign-in, authenticate in Ethinos Flow Pro and submit your verified session token to <code>POST /oauth/authorize/approve</code>.
+    <a href="${escapeHtml(spaUrl)}" style="display:block;text-align:center;background:#2563eb;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:11px 16px;border-radius:10px;">
+      Continue to Ethinos Flow Pro Sign-In
+    </a>
+    <p style="margin:12px 0 0;font-size:12px;color:#64748b;text-align:center;">
+      Redirecting to Ethinos Flow Pro sign-in…
     </p>
   </main>
+  <script>window.location.replace(${safeJsUrl});</script>
 </body>
 </html>`;
 }
