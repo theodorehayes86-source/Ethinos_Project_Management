@@ -39,7 +39,19 @@ Default mandatory flow for editing existing tasks (never creating duplicates):
    - Every successful modification writes an audit entry to `mcpTaskAudit/{auditId}` recording `taskId`, `clientId`, `clientName`, authenticated employee, `previousValues`, `updatedValues`, `timestamp`, and `source: "ChatGPT MCP"`, plus an event in `mcpActivity`.
 
 ## 4. Read-Only, Operational Query, Checklist & Template Tools
-- **Read-only:** `get_current_user`, `get_task_schema`, `search_clients`, `search_users`, `get_departments`, `get_task_categories`, `search_tasks`.
+- **Read-only:** `get_current_user`, `get_integration_version`, `get_task_schema`, `search_clients`, `search_users`, `get_departments`, `get_task_categories`, `search_tasks`.
 - **Operational queries:** `get_overdue_tasks`, `get_due_tasks`, `get_workload_summary`, `get_qc_pending_tasks`, `get_client_operational_summary`.
 - **Checklists & Templates:** `get_checklist_schema`, `prepare_checklist_draft`, `validate_checklist_draft`, `create_checklist`, `get_template_schema`, `prepare_template_draft`, `validate_template_draft`, `create_template`.
 - **MCP Prompts & Resources (Claude & ChatGPT):** `create-pmt-tasks`, `create-pmt-checklists`, `create-pmt-templates`, `query-pmt`.
+
+## 5. Update Architecture, Versioning & Tool Discovery
+- **Centralised Version Tracking (`artifacts/api-server/src/mcp/version.ts`):**
+  - `MCP_SERVER_VERSION` (`1.3.0`), `MCP_TOOL_SCHEMA_VERSION` (`2026-12-21.3`), and `MCP_WIDGET_VERSIONS` (`taskPreview: 1.2.0`, `taskEditPreview: 1.0.0`) are tracked independently and exposed via HTTP headers (`X-MCP-Server-Version`, `X-MCP-Tool-Schema-Version`) and the read-only `get_integration_version` diagnostic tool.
+- **Discovery Logging:** Every `tools/list` and `resources/read` request is logged via Pino and recorded in `mcpActivity` (`tool: "tools/list"`) so administrators can observe exactly when ChatGPT or Claude clients refresh their catalog.
+- **Advertised Capabilities & Transport Reality:**
+  - `McpServer` advertises `tools.listChanged: true`, `resources.listChanged: true`, and `prompts.listChanged: true`, and `emitCatalogChangeNotifications` calls the official SDK `sendToolListChanged()` / `sendResourceListChanged()`.
+  - Because production runs **stateless Streamable HTTP** (`sessionIdGenerator: undefined`, `enableJsonResponse: true`) behind Apache so OAuth sessions survive deployments without dropping, unsolicited push notifications cannot reach idle clients without an open SSE stream. Automatic client-side refresh on ChatGPT **must not be assumed** until verified live on both ChatGPT Free and Paid accounts.
+- **Future Development Discipline:**
+  - Preserve existing OAuth tokens and existing tool names/input schemas across deployments.
+  - Implement new business logic, permissions, validation, and live options inside existing stable tools wherever possible; never introduce unrestricted generic execution tools.
+  - When a new tool is added, guide users via the in-app **Connect ChatGPT** modal (**Plugins → Ethinos Flow Pro → Refresh**, no reconnect required) or refresh once at the Workspace level on ChatGPT Business/Enterprise.

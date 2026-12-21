@@ -17,6 +17,13 @@ import {
   normalizeCollection,
 } from "../services/permissionService";
 import { getEffectiveTaskSchema } from "../services/schemaService";
+import {
+  MCP_SERVER_NAME,
+  MCP_SERVER_VERSION,
+  MCP_TOOL_SCHEMA_VERSION,
+  MCP_WIDGET_VERSIONS,
+  getClientDiscoveryRecord,
+} from "../version";
 import type { AiConnectorConfig } from "../services/configService";
 import type {
   AuthenticatedMcpContext,
@@ -379,6 +386,51 @@ export function registerReadOnlyTools(
         limit,
         hasMore: offset + page.length < matched.length,
         tasks: page,
+      });
+    },
+  );
+
+  // 8. get_integration_version (read-only diagnostic tool for version & capability tracking)
+  server.registerTool(
+    "get_integration_version",
+    {
+      title: "Get Integration Version & Capabilities",
+      description:
+        "Return read-only version diagnostics for the Ethinos Flow Pro MCP integration, including server version, tool schema version, widget versions, advertised MCP capabilities, and last tools/list discovery state for the authenticated employee.",
+      inputSchema: {},
+      annotations: READ_ONLY_ANNOTATIONS,
+    },
+    async () => {
+      requireMcpScope(ctx, "pmt:profile:read");
+      const discovery = getClientDiscoveryRecord(ctx.uid, ctx.clientId);
+      return jsonToolResult({
+        serverName: MCP_SERVER_NAME,
+        serverVersion: MCP_SERVER_VERSION,
+        toolSchemaVersion: MCP_TOOL_SCHEMA_VERSION,
+        widgetVersions: MCP_WIDGET_VERSIONS,
+        capabilities: {
+          toolsListChangedAdvertised: true,
+          resourcesListChangedAdvertised: true,
+          promptsListChangedAdvertised: true,
+          transportMode: "stateless-streamable-http",
+          liveDataCacheControl: "no-store",
+        },
+        clientDiscovery: discovery
+          ? {
+              lastToolsListAt: discovery.lastToolsListAt,
+              lastToolsListSchemaVersion: discovery.lastToolsListSchemaVersion,
+              lastToolsListServerVersion: discovery.lastToolsListServerVersion,
+              toolsListCount: discovery.toolsListCount,
+              upToDate: discovery.lastToolsListSchemaVersion === MCP_TOOL_SCHEMA_VERSION,
+            }
+          : null,
+        authenticatedEmployee: {
+          id: ctx.user.id,
+          name: ctx.user.name,
+          email: ctx.email,
+          role: ctx.user.role,
+          department: ctx.user.department ?? null,
+        },
       });
     },
   );

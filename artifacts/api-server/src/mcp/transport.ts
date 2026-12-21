@@ -1,6 +1,16 @@
 import { Router, type IRouter, type Request, type Response } from "express";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { getAdminAuth, readFirebasePath } from "../lib/firebase-admin";
+import { logger } from "../lib/logger";
+import {
+  MCP_SERVER_VERSION,
+  MCP_TOOL_SCHEMA_VERSION,
+  MCP_WIDGET_VERSIONS,
+  emitCatalogChangeNotifications,
+  getClientDiscoveryRecord,
+  recordResourceReadDiscovery,
+  recordToolsListDiscovery,
+} from "./version";
 import {
   McpAuthError,
   authenticateMcpRequest,
@@ -31,6 +41,7 @@ import {
 } from "./services/configService";
 import {
   createFirebaseActivityStore,
+  logMcpActivity,
   type McpActivityStore,
 } from "./services/activityService";
 import {
@@ -140,6 +151,8 @@ export function createMcpTransportRouter(deps: McpTransportDeps): IRouter {
 
   const handleMcpPost = async (req: Request, res: Response): Promise<void> => {
     res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-MCP-Server-Version", MCP_SERVER_VERSION);
+    res.setHeader("X-MCP-Tool-Schema-Version", MCP_TOOL_SCHEMA_VERSION);
     let ctx;
     try {
       ctx = await authenticateMcpRequest(req, {
@@ -216,6 +229,89 @@ export function createMcpTransportRouter(deps: McpTransportDeps): IRouter {
 
     try {
       await server.connect(transport);
+
+      const rpcMethod =
+        req.body && typeof req.body === "object" && typeof (req.body as { method?: unknown }).method === "string"
+          ? (req.body as { method: string }).method
+          : null;
+      const effectiveActivityStore = isReviewerSandbox ? reviewerSandbox.activityStore : activityStore;
+
+      if (rpcMethod === "tools/list") {
+        const rec = recordToolsListDiscovery({
+          uid: ctx.uid,
+          email: ctx.email,
+          clientId: ctx.clientId,
+          nowMs: now(),
+        });
+        logger.info(
+          {
+            method: "tools/list",
+            uid: ctx.uid,
+            clientId: ctx.clientId,
+            serverVersion: MCP_SERVER_VERSION,
+            toolSchemaVersion: MCP_TOOL_SCHEMA_VERSION,
+            widgetVersions: MCP_WIDGET_VERSIONS,
+            toolsListCount: rec.toolsListCount,
+          },
+          "MCP client requested tools/list",
+        );
+        void logMcpActivity(effectiveActivityStore, {
+          timestamp: now(),
+          employeeUid: ctx.uid,
+          employeeId: ctx.user.id,
+          employeeName: ctx.user.name,
+          employeeEmail: ctx.email,
+          platform: "mcp",
+          tool: "tools/list",
+          draftId: null,
+          revision: null,
+          idempotencyKeyHash: null,
+          createdTaskIds: [],
+          createdCount: 0,
+          duplicateWarningsCount: 0,
+          outcome: "success",
+          errorCode: null,
+          latencyMs: 0,
+          sourceType: MCP_TOOL_SCHEMA_VERSION,
+        });
+      } else if (rpcMethod === "resources/read") {
+        const uri =
+          req.body &&
+          typeof req.body === "object" &&
+          (req.body as { params?: { uri?: unknown } }).params &&
+          typeof (req.body as { params?: { uri?: unknown } }).params?.uri === "string"
+            ? ((req.body as { params: { uri: string } }).params.uri)
+            : "";
+        if (uri) {
+          recordResourceReadDiscovery({
+            uid: ctx.uid,
+            email: ctx.email,
+            clientId: ctx.clientId,
+            uri,
+            nowMs: now(),
+          });
+          logger.info(
+            {
+              method: "resources/read",
+              uri,
+              uid: ctx.uid,
+              clientId: ctx.clientId,
+              widgetVersions: MCP_WIDGET_VERSIONS,
+            },
+            "MCP client read resource",
+          );
+        }
+      } else if (rpcMethod === "tools/call") {
+        const priorDiscovery = getClientDiscoveryRecord(ctx.uid, ctx.clientId);
+        if (
+          priorDiscovery &&
+          priorDiscovery.lastToolsListSchemaVersion &&
+          priorDiscovery.lastToolsListSchemaVersion !== MCP_TOOL_SCHEMA_VERSION
+        ) {
+          emitCatalogChangeNotifications(server, { toolsChanged: true, resourcesChanged: true });
+        }
+      }
+
       await transport.handleRequest(req, res, req.body);
     } catch (err) {
       if (!res.headersSent) {

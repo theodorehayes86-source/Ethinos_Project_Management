@@ -32,6 +32,7 @@ import {
   TASK_PREVIEW_RESOURCE_URI,
   buildTaskPreviewWidgetHtml,
 } from "./resources/taskPreview";
+import { MCP_SERVER_NAME, MCP_SERVER_VERSION } from "./version";
 import type { AuthenticatedMcpContext, McpDataReader } from "./types";
 
 const FALLBACK_INSTRUCTIONS = [
@@ -112,8 +113,8 @@ export function createEthinosMcpServer(
 
   const server = new McpServer(
     {
-      name: "ethinos-flow-pro",
-      version: "1.1.0",
+      name: MCP_SERVER_NAME,
+      version: MCP_SERVER_VERSION,
     },
     {
       instructions,

@@ -1,8 +1,10 @@
 import { RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import type { DraftValidationResult } from "../services/validationService";
+import { MCP_WIDGET_VERSIONS } from "../version";
 
 export const TASK_PREVIEW_RESOURCE_URI = "ui://widget/ethinos-task-preview.html";
 export const TASK_PREVIEW_MIME_TYPE = RESOURCE_MIME_TYPE;
+export const TASK_PREVIEW_WIDGET_VERSION = MCP_WIDGET_VERSIONS.taskPreview;
 
 function formatDisplayDateText(raw: string | null | undefined): string {
   if (!raw) return "";

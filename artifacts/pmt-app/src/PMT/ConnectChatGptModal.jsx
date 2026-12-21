@@ -146,6 +146,11 @@ export default function ConnectChatGptModal({ open, onClose }) {
             <span>Open ChatGPT</span>
             <ExternalLink size={15} />
           </a>
+
+          <div className="sunrise-chatgpt-update-note mt-4 px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 leading-relaxed">
+            <strong className="font-semibold text-slate-800">Keeping ChatGPT up to date:</strong>{' '}
+            New clients, staff, QC reviewers, permissions, and backend updates sync automatically — you never need to disconnect or sign in again. If a brand-new capability is announced, open <strong className="font-semibold text-slate-800">Plugins → Ethinos Flow Pro → Refresh</strong> once.
+          </div>
         </div>
 
         {/* Body — Things you can ask ChatGPT */}
