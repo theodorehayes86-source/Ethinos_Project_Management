@@ -40,6 +40,11 @@ import {
   normalizeCollection,
 } from "../services/permissionService";
 import { sha256Hex } from "../oauth";
+import {
+  buildPluginUpdateNotice,
+  getClientDiscoveryRecord,
+  loadPersistedDiscoveryFromFirebase,
+} from "../version";
 import type { AuthenticatedMcpContext, McpDataReader, PmtClient, PmtUser } from "../types";
 
 const DRAFT_WRITE_ANNOTATIONS = {
@@ -119,6 +124,15 @@ const PreviewOptionsOutputSchema = z.object({
   todayIso: z.string(),
 });
 
+const PluginUpdateNoticeOutputSchema = z.object({
+  updateRequired: z.boolean(),
+  currentToolSchemaVersion: z.string(),
+  clientToolSchemaVersion: z.string().nullable(),
+  serverVersion: z.string(),
+  releaseSummary: z.string(),
+  instructions: z.string(),
+});
+
 const ValidateTaskDraftOutputSchema = {
   draftId: z.string(),
   revision: z.number(),
@@ -132,6 +146,7 @@ const ValidateTaskDraftOutputSchema = {
   validation: ValidationResultOutputSchema,
   textPreview: z.string(),
   previewInstructions: z.string().optional(),
+  pluginUpdateNotice: PluginUpdateNoticeOutputSchema.optional(),
 };
 
 const UpdateTaskDraftOutputSchema = {
@@ -493,7 +508,16 @@ export function registerTaskDraftTools(
           todayIso,
         };
 
-        const textPreview = renderTextTaskPreview(validation);
+        const memDisc = getClientDiscoveryRecord(ctx.uid, ctx.clientId);
+        const persistedDisc = memDisc ? null : await loadPersistedDiscoveryFromFirebase(ctx.uid);
+        const clientSchemaVer =
+          memDisc?.lastToolsListSchemaVersion ?? persistedDisc?.lastToolsListSchemaVersion ?? null;
+        const pluginUpdateNotice = buildPluginUpdateNotice(clientSchemaVer);
+
+        const baseTextPreview = renderTextTaskPreview(validation);
+        const textPreview = pluginUpdateNotice.updateRequired
+          ? `> **Plugin Update Required:** ${pluginUpdateNotice.releaseSummary} ${pluginUpdateNotice.instructions}\n\n${baseTextPreview}`
+          : baseTextPreview;
 
         if (!validation.valid) {
           logger.info(
@@ -520,6 +544,7 @@ export function registerTaskDraftTools(
             options,
             validation,
             textPreview,
+            ...(pluginUpdateNotice.updateRequired ? { pluginUpdateNotice } : {}),
           });
         }
 
@@ -556,8 +581,9 @@ export function registerTaskDraftTools(
           options,
           validation,
           textPreview,
+          ...(pluginUpdateNotice.updateRequired ? { pluginUpdateNotice } : {}),
           previewInstructions:
-            "Present every resolved task (name, description, client, assignee, start/due dates, category, defaults applied, and any duplicate warnings) to the employee. NEVER display or repeat confirmationToken to the employee. If the interactive widget does not render, ask the employee to reply 'Confirm' in chat and call create_tasks ONLY after explicit confirmation.",
+            "Present every resolved task (name, description, client, assignee, start/due dates, category, defaults applied, and any duplicate warnings) to the employee. NEVER display or repeat confirmationToken to the employee. If pluginUpdateNotice.updateRequired is true, inform the employee to refresh or reinstall Ethinos Flow Pro in ChatGPT. If the interactive widget does not render, ask the employee to reply 'Confirm' in chat and call create_tasks ONLY after explicit confirmation.",
         });
       } catch (err) {
         logger.error(

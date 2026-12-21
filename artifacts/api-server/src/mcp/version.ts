@@ -1,4 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { getAdminDatabase } from "../lib/firebase-admin";
 
 /**
  * Centralised version metadata for the Ethinos Flow Pro MCP server.
@@ -8,6 +9,8 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 export const MCP_SERVER_NAME = "ethinos-flow-pro";
 export const MCP_SERVER_VERSION = "1.3.0";
 export const MCP_TOOL_SCHEMA_VERSION = "2026-12-21.3";
+export const MCP_RELEASE_SUMMARY =
+  "Individual & bulk task editing, live per-client QC reviewers, and calendar date selectors are now available.";
 
 export const MCP_WIDGET_VERSIONS = {
   taskPreview: "1.2.0",
@@ -24,6 +27,15 @@ export interface ClientDiscoveryRecord {
   lastResourceReadAt: number | null;
   lastResourceReadUri: string | null;
   toolsListCount: number;
+}
+
+export interface PluginUpdateNotice {
+  updateRequired: boolean;
+  currentToolSchemaVersion: string;
+  clientToolSchemaVersion: string | null;
+  serverVersion: string;
+  releaseSummary: string;
+  instructions: string;
 }
 
 const discoveryByKey = new Map<string, ClientDiscoveryRecord>();
@@ -53,6 +65,49 @@ export function recordToolsListDiscovery(params: {
   };
   discoveryByKey.set(key, updated);
   return updated;
+}
+
+export async function persistToolsListDiscoveryToFirebase(
+  record: ClientDiscoveryRecord,
+): Promise<void> {
+  try {
+    await getAdminDatabase()
+      .ref(`mcpClientDiscovery/${record.uid}`)
+      .update({
+        uid: record.uid,
+        email: record.email,
+        lastClientId: record.clientId,
+        lastToolsListAt: record.lastToolsListAt,
+        lastToolsListSchemaVersion: record.lastToolsListSchemaVersion,
+        lastToolsListServerVersion: record.lastToolsListServerVersion,
+        toolsListCount: record.toolsListCount,
+      });
+  } catch {
+    // Best-effort persistence; never block MCP requests (e.g. in unit tests without Firebase)
+  }
+}
+
+export async function loadPersistedDiscoveryFromFirebase(
+  uid: string,
+): Promise<{
+  lastToolsListAt: number | null;
+  lastToolsListSchemaVersion: string | null;
+  lastToolsListServerVersion: string | null;
+} | null> {
+  try {
+    const snap = await getAdminDatabase().ref(`mcpClientDiscovery/${uid}`).once("value");
+    const val = snap.val() as Record<string, unknown> | null;
+    if (!val || typeof val !== "object") return null;
+    return {
+      lastToolsListAt: typeof val.lastToolsListAt === "number" ? val.lastToolsListAt : null,
+      lastToolsListSchemaVersion:
+        typeof val.lastToolsListSchemaVersion === "string" ? val.lastToolsListSchemaVersion : null,
+      lastToolsListServerVersion:
+        typeof val.lastToolsListServerVersion === "string" ? val.lastToolsListServerVersion : null,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export function recordResourceReadDiscovery(params: {
@@ -86,6 +141,21 @@ export function getClientDiscoveryRecord(
   return discoveryByKey.get(discoveryKey(uid, clientId)) ?? null;
 }
 
+export function buildPluginUpdateNotice(
+  clientToolSchemaVersion: string | null,
+): PluginUpdateNotice {
+  const updateRequired = clientToolSchemaVersion !== MCP_TOOL_SCHEMA_VERSION;
+  return {
+    updateRequired,
+    currentToolSchemaVersion: MCP_TOOL_SCHEMA_VERSION,
+    clientToolSchemaVersion,
+    serverVersion: MCP_SERVER_VERSION,
+    releaseSummary: MCP_RELEASE_SUMMARY,
+    instructions:
+      "In ChatGPT, open Plugins → Ethinos Flow Pro → Refresh (or remove and re-add https://project.ethinos.com/mcp if new tools do not appear), then start a new chat.",
+  };
+}
+
 export function resetClientDiscoveryStoreForTests(): void {
   discoveryByKey.clear();
 }
@@ -93,10 +163,6 @@ export function resetClientDiscoveryStoreForTests(): void {
 /**
  * Emit official MCP SDK catalog change notifications (`notifications/tools/list_changed`
  * and/or `notifications/resources/list_changed`) on an active server instance.
- *
- * Note: Under stateless JSON-response Streamable HTTP (`enableJsonResponse: true`),
- * notifications are only deliverable when an SSE response stream is active; this helper
- * is safe to call in either mode and never throws into tool execution.
  */
 export function emitCatalogChangeNotifications(
   server: McpServer,

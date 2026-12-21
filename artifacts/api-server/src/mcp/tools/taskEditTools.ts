@@ -5,6 +5,11 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import { logger } from "../../lib/logger";
 import { requireMcpScope } from "../authentication";
+import {
+  buildPluginUpdateNotice,
+  getClientDiscoveryRecord,
+  loadPersistedDiscoveryFromFirebase,
+} from "../version";
 import { DEFAULT_TIMEZONE } from "../schemas/taskSchema";
 import { sha256Hex } from "../oauth";
 import { logMcpActivity, type McpActivityStore } from "../services/activityService";
@@ -103,6 +108,16 @@ const ValidateTaskEditOutputSchema = {
   validation: EditValidationOutputSchema,
   textPreview: z.string(),
   previewInstructions: z.string().optional(),
+  pluginUpdateNotice: z
+    .object({
+      updateRequired: z.boolean(),
+      currentToolSchemaVersion: z.string(),
+      clientToolSchemaVersion: z.string().nullable(),
+      serverVersion: z.string(),
+      releaseSummary: z.string(),
+      instructions: z.string(),
+    })
+    .optional(),
 };
 
 const UpdateTaskEditOutputSchema = {
@@ -349,7 +364,16 @@ export function registerTaskEditTools(
         todayIso,
       };
 
-      const textPreview = renderTextTaskEditPreview(validation);
+      const memDisc = getClientDiscoveryRecord(ctx.uid, ctx.clientId);
+      const persistedDisc = memDisc ? null : await loadPersistedDiscoveryFromFirebase(ctx.uid);
+      const clientSchemaVer =
+        memDisc?.lastToolsListSchemaVersion ?? persistedDisc?.lastToolsListSchemaVersion ?? null;
+      const pluginUpdateNotice = buildPluginUpdateNotice(clientSchemaVer);
+
+      const baseTextPreview = renderTextTaskEditPreview(validation);
+      const textPreview = pluginUpdateNotice.updateRequired
+        ? `> **Plugin Update Required:** ${pluginUpdateNotice.releaseSummary} ${pluginUpdateNotice.instructions}\n\n${baseTextPreview}`
+        : baseTextPreview;
 
       if (!validation.valid) {
         return structuredToolResult({
@@ -362,6 +386,7 @@ export function registerTaskEditTools(
           options,
           validation,
           textPreview,
+          ...(pluginUpdateNotice.updateRequired ? { pluginUpdateNotice } : {}),
         });
       }
 
@@ -386,8 +411,9 @@ export function registerTaskEditTools(
         options,
         validation,
         textPreview,
+        ...(pluginUpdateNotice.updateRequired ? { pluginUpdateNotice } : {}),
         previewInstructions:
-          "Present existing vs proposed values and any authorisation warnings. NEVER display or repeat confirmationToken to the employee. Call apply_task_edits ONLY after explicit employee confirmation.",
+          "Present existing vs proposed values and any authorisation warnings. NEVER display or repeat confirmationToken to the employee. If pluginUpdateNotice.updateRequired is true, inform the employee to refresh or reinstall Ethinos Flow Pro in ChatGPT. Call apply_task_edits ONLY after explicit employee confirmation.",
       });
     },
   );

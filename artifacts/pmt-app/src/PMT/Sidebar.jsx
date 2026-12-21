@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Home, Briefcase, Network, SlidersHorizontal, BarChart3, FileSpreadsheet, ChevronLeft, ChevronRight, ClipboardCheck, Download, Monitor, Apple, Info, X, Users, Loader2, ClipboardList, Palette } from 'lucide-react';
-import ConnectChatGptModal, { ChatGptIcon } from './ConnectChatGptModal';
+import ConnectChatGptModal, { ChatGptIcon, ChatGptPluginUpdateModal } from './ConnectChatGptModal';
+import { auth } from '../firebase.js';
 
 const REPO = 'theodorehayes86-source/Ethinos_Project_Management';
 const RELEASES_URL = `https://github.com/${REPO}/releases/latest`;
@@ -52,7 +53,56 @@ const Sidebar = ({ activeTab, setActiveTab, setSelectedClient, isMinimized, setI
   const [logoError, setLogoError] = useState(false);
   const [showMacInfo, setShowMacInfo] = useState(false);
   const [showChatGptModal, setShowChatGptModal] = useState(false);
+  const [pluginUpdateInfo, setPluginUpdateInfo] = useState(null);
+  const [showPluginUpdateModal, setShowPluginUpdateModal] = useState(false);
   const { winUrl, macUrl, linuxUrl, winVersion, macVersion, version, loading } = useLatestRelease();
+
+  useEffect(() => {
+    let cancelled = false;
+    const checkPluginStatus = async () => {
+      try {
+        const user = auth?.currentUser;
+        if (!user) return;
+        const token = await user.getIdToken();
+        const base = (import.meta.env.BASE_URL || '/').replace(/\/?$/, '/');
+        const res = await fetch(`${base}api/mcp/plugin-status`, {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: 'no-store',
+        });
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        if (cancelled) return;
+        if (data && data.connected && data.updateRequired) {
+          setPluginUpdateInfo(data);
+          const dismissKey = `ethinos_chatgpt_update_dismissed_${data.currentToolSchemaVersion}`;
+          if (!sessionStorage.getItem(dismissKey)) {
+            setShowPluginUpdateModal(true);
+          }
+        } else {
+          setPluginUpdateInfo(null);
+          setShowPluginUpdateModal(false);
+        }
+      } catch {
+        // Non-blocking background check
+      }
+    };
+    checkPluginStatus();
+    return () => { cancelled = true; };
+  }, []);
+
+  const dismissPluginUpdateModal = () => {
+    if (pluginUpdateInfo?.currentToolSchemaVersion) {
+      try {
+        sessionStorage.setItem(
+          `ethinos_chatgpt_update_dismissed_${pluginUpdateInfo.currentToolSchemaVersion}`,
+          '1'
+        );
+      } catch {
+        // ignore storage errors
+      }
+    }
+    setShowPluginUpdateModal(false);
+  };
 
   const menuItems = [
     { id: 'home', label: 'Home', icon: <Home size={18}/> },
@@ -182,25 +232,38 @@ const Sidebar = ({ activeTab, setActiveTab, setSelectedClient, isMinimized, setI
         {!isMinimized ? (
           <button
             type="button"
-            onClick={() => setShowChatGptModal(true)}
+            onClick={() => (pluginUpdateInfo?.updateRequired ? setShowPluginUpdateModal(true) : setShowChatGptModal(true))}
             className="sunrise-chatgpt-card w-full text-left px-3 py-2.5 bg-slate-50/90 hover:bg-slate-100/90 rounded-2xl border border-slate-200/80 shadow-sm backdrop-blur-sm transition-all flex items-center gap-2.5 group"
           >
-            <div className="sunrise-chatgpt-icon w-6 h-6 rounded-lg bg-slate-900 text-white flex items-center justify-center flex-shrink-0">
+            <div className="sunrise-chatgpt-icon relative w-6 h-6 rounded-lg bg-slate-900 text-white flex items-center justify-center flex-shrink-0">
               <ChatGptIcon className="w-3.5 h-3.5" />
+              {pluginUpdateInfo?.updateRequired && (
+                <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-500 ring-2 ring-white" />
+              )}
             </div>
             <div className="flex-1 min-w-0">
-              <p className="sunrise-chatgpt-title text-[9px] font-black text-slate-800 uppercase tracking-widest leading-none">Connect ChatGPT</p>
-              <p className="sunrise-chatgpt-sub text-[8px] text-slate-400 leading-none mt-0.5 truncate">Manage work via AI · Setup</p>
+              <div className="flex items-center gap-1.5">
+                <p className="sunrise-chatgpt-title text-[9px] font-black text-slate-800 uppercase tracking-widest leading-none">Connect ChatGPT</p>
+                {pluginUpdateInfo?.updateRequired && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[8px] font-bold leading-none">Update</span>
+                )}
+              </div>
+              <p className="sunrise-chatgpt-sub text-[8px] text-slate-400 leading-none mt-0.5 truncate">
+                {pluginUpdateInfo?.updateRequired ? 'Refresh or reinstall plugin' : 'Manage work via AI · Setup'}
+              </p>
             </div>
           </button>
         ) : (
           <button
             type="button"
-            onClick={() => setShowChatGptModal(true)}
-            title="Connect Ethinos Flow Pro to ChatGPT"
-            className="sunrise-chatgpt-mini w-full flex items-center justify-center py-2.5 rounded-xl bg-slate-50/90 border border-slate-200/80 hover:bg-slate-100/90 transition-all text-slate-700"
+            onClick={() => (pluginUpdateInfo?.updateRequired ? setShowPluginUpdateModal(true) : setShowChatGptModal(true))}
+            title={pluginUpdateInfo?.updateRequired ? 'Update Ethinos Flow Pro ChatGPT Plugin' : 'Connect Ethinos Flow Pro to ChatGPT'}
+            className="sunrise-chatgpt-mini relative w-full flex items-center justify-center py-2.5 rounded-xl bg-slate-50/90 border border-slate-200/80 hover:bg-slate-100/90 transition-all text-slate-700"
           >
             <ChatGptIcon className="w-3.5 h-3.5" />
+            {pluginUpdateInfo?.updateRequired && (
+              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-amber-500" />
+            )}
           </button>
         )}
 
@@ -285,6 +348,13 @@ const Sidebar = ({ activeTab, setActiveTab, setSelectedClient, isMinimized, setI
       <ConnectChatGptModal
         open={showChatGptModal}
         onClose={() => setShowChatGptModal(false)}
+      />
+      <ChatGptPluginUpdateModal
+        open={showPluginUpdateModal}
+        onClose={dismissPluginUpdateModal}
+        onOpenSetupGuide={() => setShowChatGptModal(true)}
+        releaseSummary={pluginUpdateInfo?.releaseSummary}
+        currentVersion={pluginUpdateInfo?.serverVersion}
       />
     </aside>
   );

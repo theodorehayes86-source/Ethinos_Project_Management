@@ -76,6 +76,10 @@ function createVersionHarness() {
       taskWriter,
       configStore: createInMemoryConfigStore(),
       activityStore,
+      verifyFirebaseIdToken: async (idToken: string) => {
+        const [uid, email] = idToken.split("|");
+        return { uid, email };
+      },
       expectedResource: "https://project.ethinos.com/mcp",
       now,
     }),
@@ -211,5 +215,86 @@ describe("MCP Versioning, Capability Advertisement & Discovery Logging", () => {
     expect(result).toEqual({ toolsNotified: true, resourcesNotified: true });
     expect(toolCalls).toBe(1);
     expect(resourceCalls).toBe(1);
+  });
+
+  it("reports updateRequired via /api/mcp/plugin-status and clears pluginUpdateNotice after tools/list", async () => {
+    const h = createVersionHarness();
+    const token = await h.mintToken("fb-sa", "theo@ethinos.com");
+
+    // Connected employee who has not yet fetched tools/list for current version
+    const statusRes = await request(h.app)
+      .get("/api/mcp/plugin-status")
+      .set("Authorization", "Bearer fb-sa|theo@ethinos.com")
+      .expect(200);
+    expect(statusRes.body.connected).toBe(true);
+    expect(statusRes.body.updateRequired).toBe(true);
+    expect(statusRes.body.currentToolSchemaVersion).toBe(MCP_TOOL_SCHEMA_VERSION);
+
+    // Prepare + validate draft BEFORE tools/list -> pluginUpdateNotice is included
+    const prep = await request(h.app)
+      .post("/mcp")
+      .set("Authorization", `Bearer ${token}`)
+      .set("Accept", "application/json, text/event-stream")
+      .set("Content-Type", "application/json")
+      .set("X-Forwarded-Proto", "https")
+      .set("Host", "project.ethinos.com")
+      .send({
+        jsonrpc: "2.0",
+        id: 10,
+        method: "tools/call",
+        params: {
+          name: "prepare_task_draft",
+          arguments: {
+            sourceSummary: "Test update banner",
+            tasks: [{ name: "Check banner", clientName: "Test Client", category: "Campaign Setup" }],
+          },
+        },
+      })
+      .expect(200);
+    const draftId = JSON.parse(prep.body.result.content[0].text).draftId;
+
+    const valBefore = await request(h.app)
+      .post("/mcp")
+      .set("Authorization", `Bearer ${token}`)
+      .set("Accept", "application/json, text/event-stream")
+      .set("Content-Type", "application/json")
+      .set("X-Forwarded-Proto", "https")
+      .set("Host", "project.ethinos.com")
+      .send({
+        jsonrpc: "2.0",
+        id: 11,
+        method: "tools/call",
+        params: { name: "validate_task_draft", arguments: { draftId } },
+      })
+      .expect(200);
+    expect(valBefore.body.result.structuredContent.pluginUpdateNotice?.updateRequired).toBe(true);
+    expect(valBefore.body.result.structuredContent.textPreview).toContain("Plugin Update Required");
+
+    // Client refreshes tools/list -> subsequent validate_task_draft clears pluginUpdateNotice
+    await request(h.app)
+      .post("/mcp")
+      .set("Authorization", `Bearer ${token}`)
+      .set("Accept", "application/json, text/event-stream")
+      .set("Content-Type", "application/json")
+      .set("X-Forwarded-Proto", "https")
+      .set("Host", "project.ethinos.com")
+      .send({ jsonrpc: "2.0", id: 12, method: "tools/list", params: {} })
+      .expect(200);
+
+    const valAfter = await request(h.app)
+      .post("/mcp")
+      .set("Authorization", `Bearer ${token}`)
+      .set("Accept", "application/json, text/event-stream")
+      .set("Content-Type", "application/json")
+      .set("X-Forwarded-Proto", "https")
+      .set("Host", "project.ethinos.com")
+      .send({
+        jsonrpc: "2.0",
+        id: 13,
+        method: "tools/call",
+        params: { name: "validate_task_draft", arguments: { draftId } },
+      })
+      .expect(200);
+    expect(valAfter.body.result.structuredContent.pluginUpdateNotice).toBeUndefined();
   });
 });

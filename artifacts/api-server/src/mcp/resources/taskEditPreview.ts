@@ -224,6 +224,7 @@ export function buildTaskEditPreviewWidgetHtml(): string {
         appliedResult: null,
         statusMsg: "",
         errorMsg: "",
+        dismissedUpdateNotice: false,
         mcpBridgeReady: false
       };
 
@@ -575,6 +576,11 @@ export function buildTaskEditPreviewWidgetHtml(): string {
           html += "<p class='muted'>Edit Draft " + esc(d.editDraftId) + " · Revision " + esc(d.revision) + " · Timezone: " + esc(opts.timezone || v.timezone) + "</p></div>";
           html += "<span class='badge " + (v.valid && !state.dirty ? "badge-ok" : "badge-warn") + "'>" + (v.valid && !state.dirty ? "Ready to Update" : (state.dirty ? "Revalidation Needed" : "Action Required")) + "</span></div>";
 
+          if (d.pluginUpdateNotice && d.pluginUpdateNotice.updateRequired && !state.dismissedUpdateNotice) {
+            html += "<div class='banner-warn' id='plugin-update-popup' style='display:flex;justify-content:space-between;align-items:flex-start;gap:10px;'>";
+            html += "<div><strong>Plugin Update Required — Refresh or Reinstall Ethinos Flow Pro</strong><div style='margin-top:3px;'>" + esc(d.pluginUpdateNotice.releaseSummary) + " " + esc(d.pluginUpdateNotice.instructions) + "</div></div>";
+            html += "<button type='button' id='btn-dismiss-update' class='btn-clear' title='Dismiss'>×</button></div>";
+          }
           if (state.errorMsg) html += "<div class='banner-err'>" + esc(state.errorMsg) + "</div>";
           if (state.statusMsg) html += "<div class='banner-warn'>" + esc(state.statusMsg) + "</div>";
           if (state.dirty) html += "<div class='banner-warn'>You modified selections or field values. Click <strong>Apply Edits</strong> to revalidate before updating tasks.</div>";
@@ -700,6 +706,12 @@ export function buildTaskEditPreviewWidgetHtml(): string {
           html += "</div></div>";
 
           root.innerHTML = html;
+
+          var btnDismissUpdate = document.getElementById("btn-dismiss-update");
+          if (btnDismissUpdate) btnDismissUpdate.addEventListener("click", function () {
+            state.dismissedUpdateNotice = true;
+            render();
+          });
 
           root.querySelectorAll(".bulk-field").forEach(function (el) {
             el.addEventListener("change", function (e) {

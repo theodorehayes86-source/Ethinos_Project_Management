@@ -799,6 +799,10 @@
   border-color: #32323C !important;
   color: #D4D4D8 !important;
 }
+[data-theme="dark"] .sunrise-chatgpt-update-icon {
+  background: rgba(245, 158, 11, 0.18) !important;
+  color: #FBBF24 !important;
+}
 [data-theme="dark"] .sunrise-chatgpt-cta {
   background: #FFFFFF !important;
   color: #111111 !important;

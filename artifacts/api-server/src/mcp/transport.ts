@@ -3,11 +3,15 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { getAdminAuth, readFirebasePath } from "../lib/firebase-admin";
 import { logger } from "../lib/logger";
 import {
+  MCP_RELEASE_SUMMARY,
   MCP_SERVER_VERSION,
   MCP_TOOL_SCHEMA_VERSION,
   MCP_WIDGET_VERSIONS,
+  buildPluginUpdateNotice,
   emitCatalogChangeNotifications,
   getClientDiscoveryRecord,
+  loadPersistedDiscoveryFromFirebase,
+  persistToolsListDiscoveryToFirebase,
   recordResourceReadDiscovery,
   recordToolsListDiscovery,
 } from "./version";
@@ -243,6 +247,9 @@ export function createMcpTransportRouter(deps: McpTransportDeps): IRouter {
           clientId: ctx.clientId,
           nowMs: now(),
         });
+        if (!isReviewerSandbox) {
+          void persistToolsListDiscoveryToFirebase(rec);
+        }
         logger.info(
           {
             method: "tools/list",
@@ -329,6 +336,36 @@ export function createMcpTransportRouter(deps: McpTransportDeps): IRouter {
 
   router.post("/mcp", handleMcpPost);
   router.post("/api/mcp", handleMcpPost);
+
+  // Authenticated PMT endpoint so the web app can show an update popup when an employee's
+  // connected ChatGPT plugin has not yet refreshed to the latest MCP_TOOL_SCHEMA_VERSION.
+  router.get("/api/mcp/plugin-status", async (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      const ctx = await authenticateReviewRequest(req);
+      const tokens = await deps.store.listUserAccessTokens(ctx.uid).catch(() => []);
+      const activeTokens = tokens.filter((t) => !t.revoked);
+      const persisted = await loadPersistedDiscoveryFromFirebase(ctx.uid);
+      const connected = activeTokens.length > 0 || persisted !== null;
+      const clientVersion = persisted?.lastToolsListSchemaVersion ?? null;
+      const notice = buildPluginUpdateNotice(clientVersion);
+      res.json({
+        connected,
+        updateRequired: connected && notice.updateRequired,
+        currentToolSchemaVersion: MCP_TOOL_SCHEMA_VERSION,
+        clientToolSchemaVersion: clientVersion,
+        serverVersion: MCP_SERVER_VERSION,
+        releaseSummary: MCP_RELEASE_SUMMARY,
+        instructions: notice.instructions,
+      });
+    } catch (err) {
+      if (err instanceof McpAuthError) {
+        res.status(err.status).json({ error: err.code, message: err.message });
+        return;
+      }
+      res.status(500).json({ error: "status_failed", message: "Could not check ChatGPT plugin status." });
+    }
+  });
 
   // Authenticated PMT review fallback endpoints when platform confirmation is unavailable.
   router.get("/api/mcp/drafts/:draftId/review", async (req: Request, res: Response) => {

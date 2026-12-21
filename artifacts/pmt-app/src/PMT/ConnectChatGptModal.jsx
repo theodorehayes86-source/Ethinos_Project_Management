@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Copy, Check, ExternalLink } from 'lucide-react';
+import { X, Copy, Check, ExternalLink, RefreshCw } from 'lucide-react';
 
 const MCP_SERVER_URL = 'https://project.ethinos.com/mcp';
 const CHATGPT_URL = 'https://chatgpt.com';
@@ -182,6 +182,150 @@ export default function ConnectChatGptModal({ open, onClose }) {
                 </button>
               );
             })}
+          </div>
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+}
+
+export function ChatGptPluginUpdateModal({
+  open,
+  onClose,
+  onOpenSetupGuide,
+  releaseSummary,
+  currentVersion,
+}) {
+  const [copiedUrl, setCopiedUrl] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleKey = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const handleCopyUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(MCP_SERVER_URL);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = MCP_SERVER_URL;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    setCopiedUrl(true);
+    setTimeout(() => setCopiedUrl(false), 2000);
+  };
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[1000] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="chatgpt-update-modal-title"
+    >
+      <div
+        className="sunrise-chatgpt-modal w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-2xl text-slate-900 overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="sunrise-chatgpt-modal-header flex items-center justify-between gap-3 px-6 py-4 border-b border-slate-200">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="sunrise-chatgpt-update-icon w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center flex-shrink-0">
+              <RefreshCw size={18} />
+            </div>
+            <div className="min-w-0">
+              <h2 id="chatgpt-update-modal-title" className="text-base font-bold text-slate-900 leading-tight">
+                Update Your ChatGPT Plugin
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                New Ethinos Flow Pro tools are ready{currentVersion ? ` · v${currentVersion}` : ''}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close update notice"
+            className="sunrise-chatgpt-close p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors flex-shrink-0"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="px-6 py-5 space-y-4">
+          <p className="text-[13px] text-slate-700 leading-relaxed">
+            {releaseSummary ||
+              'We released new Ethinos Flow Pro capabilities for ChatGPT. Refresh or reinstall the plugin once so ChatGPT loads the latest tools.'}
+          </p>
+
+          <ol className="space-y-2 text-[13px] text-slate-700 leading-snug">
+            <li>
+              <span className="font-semibold text-slate-900 mr-1.5">1.</span>
+              Open ChatGPT → <strong className="font-semibold text-slate-900">Plugins → Ethinos Flow Pro</strong>.
+            </li>
+            <li>
+              <span className="font-semibold text-slate-900 mr-1.5">2.</span>
+              Click <strong className="font-semibold text-slate-900">Refresh</strong> (or remove and re-add the plugin if new tools do not appear):
+            </li>
+          </ol>
+
+          <div className="sunrise-chatgpt-url-pill flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-100 border border-slate-200 text-xs font-mono text-slate-800">
+            <span className="truncate">{MCP_SERVER_URL}</span>
+            <button
+              type="button"
+              onClick={handleCopyUrl}
+              className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-900 flex-shrink-0 font-sans font-semibold"
+              title="Copy MCP server URL"
+            >
+              {copiedUrl ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
+              <span>{copiedUrl ? 'Copied' : 'Copy'}</span>
+            </button>
+          </div>
+
+          <p className="text-xs text-slate-500 leading-relaxed">
+            <strong className="font-semibold text-slate-700">3.</strong> Start a <strong className="font-semibold text-slate-700">new conversation</strong> in ChatGPT — this notice will disappear automatically once updated.
+          </p>
+
+          <div className="flex flex-col gap-2 pt-1">
+            <a
+              href={CHATGPT_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="sunrise-chatgpt-cta w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold transition-colors"
+            >
+              <span>Open ChatGPT to Update</span>
+              <ExternalLink size={15} />
+            </a>
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  if (onOpenSetupGuide) onOpenSetupGuide();
+                }}
+                className="text-xs font-semibold text-slate-600 hover:text-slate-900 underline underline-offset-2 transition-colors"
+              >
+                View full setup guide
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="text-xs font-semibold text-slate-500 hover:text-slate-800 transition-colors"
+              >
+                Remind me later
+              </button>
+            </div>
           </div>
         </div>
       </div>

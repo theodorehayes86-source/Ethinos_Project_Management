@@ -219,6 +219,7 @@ export function buildTaskPreviewWidgetHtml(): string {
         createdResult: null,
         statusMsg: "",
         errorMsg: "",
+        dismissedUpdateNotice: false,
         mcpBridgeReady: false
       };
 
@@ -659,6 +660,11 @@ export function buildTaskPreviewWidgetHtml(): string {
           html += "<p class='muted'>Draft " + esc(d.draftId) + " · Revision " + esc(d.revision) + " · Timezone: " + esc(opts.timezone || v.timezone || "Asia/Kolkata") + "</p></div>";
           html += "<span class='badge " + (v.valid && !state.dirty ? "badge-ok" : "badge-warn") + "'>" + (v.valid && !state.dirty ? "Ready to Create" : (state.dirty ? "Revalidation Needed" : "Needs Clarification")) + "</span></div>";
 
+          if (d.pluginUpdateNotice && d.pluginUpdateNotice.updateRequired && !state.dismissedUpdateNotice) {
+            html += "<div class='banner-warn' id='plugin-update-popup' style='display:flex;justify-content:space-between;align-items:flex-start;gap:10px;'>";
+            html += "<div><strong>Plugin Update Required — Refresh or Reinstall Ethinos Flow Pro</strong><div style='margin-top:3px;'>" + esc(d.pluginUpdateNotice.releaseSummary) + " " + esc(d.pluginUpdateNotice.instructions) + "</div></div>";
+            html += "<button type='button' id='btn-dismiss-update' class='btn-clear' title='Dismiss'>×</button></div>";
+          }
           if (state.errorMsg) {
             html += "<div class='banner-err'>" + esc(state.errorMsg) + "</div>";
           }
@@ -784,6 +790,12 @@ export function buildTaskPreviewWidgetHtml(): string {
           html += "</div></div>";
 
           root.innerHTML = html;
+
+          var btnDismissUpdate = document.getElementById("btn-dismiss-update");
+          if (btnDismissUpdate) btnDismissUpdate.addEventListener("click", function () {
+            state.dismissedUpdateNotice = true;
+            render();
+          });
 
           // Bind bulk edit controls
           root.querySelectorAll(".bulk-field").forEach(function (el) {
