@@ -1,0 +1,854 @@
+import { RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
+import type { TaskEditValidationResult } from "../services/taskEditService";
+
+export const TASK_EDIT_PREVIEW_RESOURCE_URI = "ui://widget/ethinos-task-edit-preview.html";
+export const TASK_EDIT_PREVIEW_MIME_TYPE = RESOURCE_MIME_TYPE;
+
+function formatDisplayDateText(raw: unknown): string {
+  if (typeof raw !== "string" || !raw.trim()) return "Blank";
+  const s = raw.trim();
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (iso) {
+    const idx = Number(iso[2]) - 1;
+    if (idx >= 0 && idx < 12) return `${iso[3]} ${months[idx]} ${iso[1]}`;
+  }
+  const pmt = s.match(/^(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3})\s+(\d{4})$/i);
+  if (pmt) {
+    const dd = pmt[1].padStart(2, "0");
+    const mon = pmt[2].slice(0, 1).toUpperCase() + pmt[2].slice(1, 3).toLowerCase();
+    return `${dd} ${mon} ${pmt[3]}`;
+  }
+  return s;
+}
+
+/**
+ * Clean Markdown/text fallback preview for MCP clients that do not render interactive widgets.
+ * Never includes confirmationToken or unauthorised task details.
+ */
+export function renderTextTaskEditPreview(validation: TaskEditValidationResult): string {
+  const lines: string[] = [
+    `### Ethinos Flow Pro Task Edit Preview (Edit Draft ${validation.editDraftId} · rev ${validation.revision})`,
+    `Status: ${validation.valid ? "Ready for confirmation" : "Action required before updating"} | Timezone: ${validation.timezone}`,
+    "",
+  ];
+
+  if (validation.authorisationWarnings.length > 0) {
+    lines.push("**Authorisation Warnings (skipped from update):**");
+    for (const w of validation.authorisationWarnings) {
+      lines.push(`- Task \`${w.taskId}\` (${w.clientId}): ${w.message}`);
+    }
+    lines.push("");
+  }
+
+  const authorisedItems = validation.items.filter((i) => i.authorised);
+  if (authorisedItems.length > 0) {
+    lines.push("**Proposed Task Updates:**");
+    authorisedItems.forEach((item, idx) => {
+      const ex = item.existing || {};
+      const pr = item.proposed || {};
+      const nameDisp = String(pr.name || ex.name || item.taskId);
+      lines.push(`${idx + 1}. **${nameDisp}** [${item.clientName}] (ID: ${item.taskId})${item.selected ? "" : " — Deselected"}`);
+      if (item.changedFields.length === 0) {
+        lines.push("   No field changes.");
+      } else {
+        for (const f of item.changedFields) {
+          const prevVal = f === "date" || f === "dueDate" || f === "repeatEnd"
+            ? formatDisplayDateText(ex[f])
+            : f === "assigneeId"
+              ? String(ex.assigneeName || ex.assigneeId || "Unassigned")
+              : f === "qcAssigneeId"
+                ? String(ex.qcAssigneeName || ex.qcAssigneeId || "None")
+                : Array.isArray(ex[f])
+                  ? (ex[f] as string[]).join(", ")
+                  : String(ex[f] ?? "Blank");
+          const nextVal = f === "date" || f === "dueDate" || f === "repeatEnd"
+            ? formatDisplayDateText(pr[f])
+            : f === "assigneeId"
+              ? String(pr.assigneeName || pr.assigneeId || "Unassigned")
+              : f === "qcAssigneeId"
+                ? String(pr.qcAssigneeName || pr.qcAssigneeId || "None")
+                : Array.isArray(pr[f])
+                  ? (pr[f] as string[]).join(", ")
+                  : String(pr[f] ?? "Blank");
+          lines.push(`   - ${f}: ${prevVal} → **${nextVal}**`);
+        }
+      }
+    });
+    lines.push("");
+  }
+
+  if (validation.issues.length > 0) {
+    lines.push("**Validation Issues:**");
+    for (const iss of validation.issues) {
+      lines.push(`- ${iss.field}: ${iss.message}`);
+    }
+    lines.push("");
+  } else if (validation.valid) {
+    lines.push(
+      'Reply **"Confirm"** to apply these updates in Ethinos Flow Pro, or tell me which fields or tasks to adjust.',
+    );
+  }
+
+  return lines.join("\n").trim();
+}
+
+/**
+ * Self-contained MCP Apps / OpenAI Apps SDK interactive task-editing preview widget
+ * (`text/html;profile=mcp-app`).
+ */
+export function buildTaskEditPreviewWidgetHtml(): string {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Ethinos Flow Pro — Edit Tasks Preview</title>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 14px; background: #f8fafc; color: #0f172a; font-size: 13px; }
+    body.dark-theme { background: #101010; color: #e8e8e8; color-scheme: dark; }
+    body.light-theme { color-scheme: light; }
+    body.dark-theme .card { background: #262626 !important; border-color: #404040 !important; }
+    body.dark-theme .subcard, body.dark-theme .bulk-panel { background: #1a1a20 !important; border-color: #333333 !important; }
+    body.dark-theme .header, body.dark-theme .footer { border-color: #404040 !important; }
+    body.dark-theme input, body.dark-theme select, body.dark-theme textarea { background: #2c2c34 !important; color: #f2f2f5 !important; border-color: #4a4a58 !important; color-scheme: dark; }
+    body.dark-theme .muted, body.dark-theme .date-fmt, body.dark-theme .diff-prev { color: #a5aecf !important; }
+    body.dark-theme .badge-ok, body.dark-theme .banner-ok { background: #14331c !important; color: #5ee03e !important; border-color: #4ec32e !important; }
+    body.dark-theme .badge-warn, body.dark-theme .banner-warn { background: #362f12 !important; color: #f1dd55 !important; border-color: #c9b53e !important; }
+    body.dark-theme .banner-err, body.dark-theme .field-err, body.dark-theme .badge-err { background: #3a1918 !important; color: #ff847a !important; border-color: #e65144 !important; }
+    body.dark-theme .btn-secondary, body.dark-theme .btn-clear { background: #33333e !important; color: #e8e8e8 !important; border-color: #4a4a58 !important; }
+    body.dark-theme .diff-chip { background: #1e293b !important; border-color: #334155 !important; color: #93c5fd !important; }
+    body.dark-theme .task-link { color: #7db4ff !important; }
+    @media (prefers-color-scheme: dark) {
+      body:not(.light-theme) { background: #101010; color: #e8e8e8; color-scheme: dark; }
+      body:not(.light-theme) .card { background: #262626 !important; border-color: #404040 !important; }
+      body:not(.light-theme) .subcard, body:not(.light-theme) .bulk-panel { background: #1a1a20 !important; border-color: #333333 !important; }
+      body:not(.light-theme) .header, body:not(.light-theme) .footer { border-color: #404040 !important; }
+      body:not(.light-theme) input, body:not(.light-theme) select, body:not(.light-theme) textarea { background: #2c2c34 !important; color: #f2f2f5 !important; border-color: #4a4a58 !important; color-scheme: dark; }
+      body:not(.light-theme) .muted, body:not(.light-theme) .date-fmt, body:not(.light-theme) .diff-prev { color: #a5aecf !important; }
+      body:not(.light-theme) .badge-ok, body:not(.light-theme) .banner-ok { background: #14331c !important; color: #5ee03e !important; border-color: #4ec32e !important; }
+      body:not(.light-theme) .badge-warn, body:not(.light-theme) .banner-warn { background: #362f12 !important; color: #f1dd55 !important; border-color: #c9b53e !important; }
+      body:not(.light-theme) .banner-err, body:not(.light-theme) .field-err, body:not(.light-theme) .badge-err { background: #3a1918 !important; color: #ff847a !important; border-color: #e65144 !important; }
+      body:not(.light-theme) .btn-secondary, body:not(.light-theme) .btn-clear { background: #33333e !important; color: #e8e8e8 !important; border-color: #4a4a58 !important; }
+      body:not(.light-theme) .diff-chip { background: #1e293b !important; border-color: #334155 !important; color: #93c5fd !important; }
+      body:not(.light-theme) .task-link { color: #7db4ff !important; }
+    }
+    .card { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 16px; max-width: 840px; margin: 0 auto; }
+    .header { display: flex; justify-content: space-between; align-items: center; gap: 10px; border-bottom: 1px solid #e2e8f0; padding-bottom: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+    .title { font-size: 15px; font-weight: 800; margin: 0; }
+    .muted { color: #64748b; font-size: 11px; margin: 2px 0 0; }
+    .badge { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+    .badge-ok { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
+    .badge-warn { background: #fffbeb; color: #92400e; border: 1px solid #fde68a; }
+    .badge-err { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
+    .banner-ok { background: #ecfdf5; border: 1px solid #a7f3d0; color: #047857; border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; font-size: 12px; }
+    .banner-warn { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; font-size: 12px; }
+    .banner-err { background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; font-size: 12px; }
+    .bulk-panel { background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 10px; padding: 12px; margin-bottom: 12px; }
+    .bulk-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+    .bulk-title { font-size: 12px; font-weight: 800; margin: 0; }
+    .subcard { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px; margin-bottom: 10px; }
+    .subcard.deselected { opacity: 0.55; }
+    .subcard.unauthorised { border-color: #fecaca; opacity: 0.85; }
+    .grid, .bulk-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+    @media (max-width: 520px) { .grid, .bulk-grid { grid-template-columns: 1fr; } }
+    label.field { display: flex; flex-direction: column; gap: 3px; font-size: 11px; font-weight: 600; }
+    .field-label-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+    .date-fmt { font-size: 10px; font-weight: 600; color: #475569; }
+    .diff-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .diff-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #eff6ff; border: 1px solid #bfdbfe; color: #1d4ed8; }
+    .diff-prev { color: #64748b; text-decoration: line-through; }
+    .date-row { display: flex; align-items: center; gap: 4px; }
+    .date-row input[type="date"] { flex: 1; min-width: 0; }
+    .btn-clear { border: 1px solid #cbd5e1; background: #e2e8f0; color: #334155; border-radius: 6px; padding: 4px 7px; font-size: 11px; font-weight: 700; cursor: pointer; line-height: 1.2; }
+    input, select, textarea { border: 1px solid #cbd5e1; border-radius: 7px; padding: 5px 8px; font-size: 12px; font-family: inherit; width: 100%; }
+    input[type="date"] { color-scheme: light dark; }
+    .field-err { margin-top: 2px; padding: 3px 6px; border-radius: 5px; font-size: 11px; font-weight: 500; background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; }
+    .footer { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 14px; padding-top: 10px; border-top: 1px solid #e2e8f0; flex-wrap: wrap; }
+    button { border: none; border-radius: 8px; padding: 7px 14px; font-size: 12px; font-weight: 700; cursor: pointer; }
+    .btn-primary { background: #2563eb; color: #ffffff; }
+    .btn-update { background: #059669; color: #ffffff; }
+    .btn-secondary { background: #e2e8f0; color: #1e293b; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .updated-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; padding: 8px 0; border-bottom: 1px solid rgba(148,163,184,0.2); }
+    .updated-row:last-child { border-bottom: none; }
+    .task-link { color: #2563eb; font-weight: 700; text-decoration: none; font-size: 12px; white-space: nowrap; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+  </style>
+</head>
+<body>
+  <div id="root" class="card">
+    <p class="muted">Loading Ethinos Flow Pro task edit preview...</p>
+  </div>
+  <script>
+    (function () {
+      var STATUS_OPTIONS = ["Pending", "WIP", "Done", "On Hold"];
+      var REPEAT_OPTIONS = ["Once", "Daily", "Weekly", "Monthly"];
+      var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+      var MONTH_LOOKUP = {
+        jan: "01", feb: "02", mar: "03", apr: "04", may: "05", jun: "06",
+        jul: "07", aug: "08", sep: "09", oct: "10", nov: "11", dec: "12"
+      };
+
+      function blankBulk() {
+        return {
+          status: "",
+          assigneeId: "",
+          date: "",
+          dueDate: "",
+          clearDueDate: false,
+          department: "",
+          category: "",
+          billable: "",
+          qcEnabled: "",
+          qcAssigneeId: "",
+          repeatFrequency: "",
+          repeatEnd: "",
+          clearRepeatEnd: false
+        };
+      }
+
+      var state = {
+        data: null,
+        selected: {},
+        edits: {},
+        bulk: blankBulk(),
+        bulkErr: "",
+        dirty: false,
+        busy: false,
+        locked: null,
+        appliedResult: null,
+        statusMsg: "",
+        errorMsg: "",
+        mcpBridgeReady: false
+      };
+
+      var rpcNextId = 1;
+      var rpcPending = {};
+
+      function logError(context, err) {
+        try { console.error("[ethinos-task-edit-preview] " + context, err && err.message ? err.message : err); } catch (_) {}
+      }
+
+      function esc(v) {
+        return String(v == null ? "" : v)
+          .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+      }
+
+      function pmtDateToIso(raw) {
+        if (typeof raw !== "string") return "";
+        var s = raw.trim();
+        if (!s) return "";
+        if (/^\\d{4}-\\d{2}-\\d{2}$/.test(s)) return s;
+        var m = s.match(/^(\\d{1,2})(?:st|nd|rd|th)?\\s+([A-Za-z]{3})\\s+(\\d{4})$/i);
+        if (!m) return "";
+        var mon = MONTH_LOOKUP[m[2].toLowerCase()];
+        if (!mon) return "";
+        var dd = m[1].length === 1 ? ("0" + m[1]) : m[1];
+        return m[3] + "-" + mon + "-" + dd;
+      }
+
+      function isoToDisplayDate(iso) {
+        if (typeof iso !== "string") return "";
+        var m = iso.trim().match(/^(\\d{4})-(\\d{2})-(\\d{2})$/);
+        if (!m) return "";
+        var idx = parseInt(m[2], 10) - 1;
+        if (idx < 0 || idx > 11) return "";
+        return m[3] + " " + MONTHS[idx] + " " + m[1];
+      }
+
+      function getLocalDateErrors(ed) {
+        var errs = {};
+        if (ed.dueDate && ed.date && ed.dueDate < ed.date) {
+          errs.dueDate = "Due date cannot be earlier than the task start date.";
+        }
+        if ((ed.repeatFrequency || "Once") !== "Once" && ed.repeatEnd && ed.date && ed.repeatEnd < ed.date) {
+          errs.repeatEnd = "Recurrence end date cannot be earlier than the task start date.";
+        }
+        return errs;
+      }
+
+      function getQcReviewers(opts, clientId) {
+        if (!opts) return [];
+        if (clientId && opts.qcReviewersByClient && Array.isArray(opts.qcReviewersByClient[clientId])) {
+          return opts.qcReviewersByClient[clientId];
+        }
+        return Array.isArray(opts.qcReviewers) ? opts.qcReviewers : [];
+      }
+
+      function getAssignees(opts, clientId) {
+        if (!opts) return [];
+        if (clientId && opts.usersByClient && Array.isArray(opts.usersByClient[clientId])) {
+          return opts.usersByClient[clientId];
+        }
+        return Array.isArray(opts.users) ? opts.users : [];
+      }
+
+      function safeParseJson(text) {
+        if (typeof text !== "string" || !text.trim()) return null;
+        try { return JSON.parse(text); } catch (err) { logError("safeParseJson failed", err); return null; }
+      }
+
+      function extractToolPayload(res) {
+        if (!res || typeof res !== "object") return null;
+        if (res.structuredContent && typeof res.structuredContent === "object") return res.structuredContent;
+        if (Array.isArray(res.content)) {
+          for (var i = 0; i < res.content.length; i++) {
+            var block = res.content[i];
+            if (block && block.type === "text" && typeof block.text === "string") {
+              var parsed = safeParseJson(block.text);
+              if (parsed && typeof parsed === "object") return parsed;
+            }
+          }
+        }
+        if (res.editDraftId || res.validation || res.updatedTasks) return res;
+        return null;
+      }
+
+      function applyHostTheme(theme) {
+        if (theme === "dark") {
+          document.body.classList.add("dark-theme");
+          document.body.classList.remove("light-theme");
+        } else if (theme === "light") {
+          document.body.classList.add("light-theme");
+          document.body.classList.remove("dark-theme");
+        }
+      }
+
+      function sendMcpNotification(method, params) {
+        try {
+          if (window.parent && window.parent !== window) {
+            window.parent.postMessage({ jsonrpc: "2.0", method: method, params: params || {} }, "*");
+          }
+        } catch (err) { logError("sendMcpNotification", err); }
+      }
+
+      function sendMcpRequest(method, params) {
+        return new Promise(function (resolve, reject) {
+          if (!window.parent || window.parent === window) {
+            reject(new Error("MCP Apps parent host unavailable"));
+            return;
+          }
+          var id = rpcNextId++;
+          var timer = setTimeout(function () {
+            delete rpcPending[id];
+            reject(new Error("Timed out waiting for host response to " + method));
+          }, 30000);
+          rpcPending[id] = {
+            resolve: function (val) { clearTimeout(timer); resolve(val); },
+            reject: function (err) { clearTimeout(timer); reject(err); }
+          };
+          try {
+            window.parent.postMessage({ jsonrpc: "2.0", id: id, method: method, params: params || {} }, "*");
+          } catch (err) {
+            clearTimeout(timer);
+            delete rpcPending[id];
+            reject(err);
+          }
+        });
+      }
+
+      function notifySizeChanged() {
+        try {
+          var h = Math.ceil(document.documentElement.getBoundingClientRect().height);
+          var w = Math.ceil(window.innerWidth);
+          if (state.mcpBridgeReady) {
+            sendMcpNotification("ui/notifications/size-changed", { width: w, height: h });
+          }
+        } catch (_) {}
+      }
+
+      function initFromOutput(out) {
+        if (!out || typeof out !== "object") return;
+        if (out.updated === true && Array.isArray(out.updatedTasks)) {
+          state.locked = "updated";
+          state.appliedResult = out;
+          state.busy = false;
+          state.dirty = false;
+          render();
+          return;
+        }
+        if (out.cancelled === true || out.status === "cancelled") {
+          state.locked = "cancelled";
+          state.busy = false;
+          state.dirty = false;
+          render();
+          return;
+        }
+        state.data = out;
+        state.selected = {};
+        state.edits = {};
+        state.bulk = blankBulk();
+        state.bulkErr = "";
+        state.dirty = false;
+        state.statusMsg = "";
+        state.errorMsg = "";
+        var items = (out.validation && out.validation.items) || [];
+        items.forEach(function (it) {
+          if (!it || !it.itemId) return;
+          state.selected[it.itemId] = Boolean(it.authorised && it.selected);
+          if (!it.authorised || !it.proposed) return;
+          var p = it.proposed;
+          var dept = Array.isArray(p.departments) && p.departments.length ? p.departments[0] : "";
+          state.edits[it.itemId] = {
+            clientId: it.clientId,
+            taskId: it.taskId,
+            name: p.name || "",
+            comment: p.comment || "",
+            status: p.status || "Pending",
+            assigneeId: p.assigneeId == null ? "" : String(p.assigneeId),
+            category: p.category || "",
+            department: dept,
+            date: pmtDateToIso(p.date),
+            dueDate: pmtDateToIso(p.dueDate),
+            billable: p.billable !== false,
+            qcEnabled: p.qcEnabled === true,
+            qcAssigneeId: p.qcAssigneeId == null ? "" : String(p.qcAssigneeId),
+            repeatFrequency: p.repeatFrequency || "Once",
+            repeatEnd: pmtDateToIso(p.repeatEnd)
+          };
+        });
+        render();
+      }
+
+      function callTool(name, args) {
+        if (state.locked) return Promise.resolve(null);
+        state.busy = true;
+        state.errorMsg = "";
+        state.statusMsg = name === "apply_task_edits" ? "Updating tasks in Ethinos Flow Pro..." : "Revalidating edits...";
+        render();
+
+        var promise;
+        if (state.mcpBridgeReady) {
+          promise = sendMcpRequest("tools/call", { name: name, arguments: args });
+        } else if (window.openai && typeof window.openai.callTool === "function") {
+          promise = window.openai.callTool(name, args);
+        } else {
+          state.busy = false;
+          state.statusMsg = "";
+          state.errorMsg = "Interactive bridge unavailable. Please reply 'Confirm' in chat to proceed.";
+          render();
+          return Promise.resolve(null);
+        }
+
+        return promise.then(function (res) {
+          state.busy = false;
+          if (res && res.isError) {
+            state.statusMsg = "";
+            state.errorMsg = (res.content && res.content[0] && res.content[0].text) || "Tool call failed.";
+            render();
+            return null;
+          }
+          var payload = extractToolPayload(res);
+          if (payload) {
+            initFromOutput(payload);
+            return payload;
+          }
+          state.statusMsg = "Completed " + name + ".";
+          render();
+          return res;
+        }).catch(function (err) {
+          state.busy = false;
+          state.statusMsg = "";
+          state.errorMsg = "Error: " + (err && err.message ? err.message : String(err));
+          render();
+          return null;
+        });
+      }
+
+      function renderUpdatedState(root) {
+        var res = state.appliedResult || {};
+        var list = res.updatedTasks || [];
+        var html = "";
+        html += "<div class='header'><div><h2 class='title'>Ethinos Flow Pro · Tasks Updated</h2>";
+        html += "<p class='muted'>Edit Draft " + esc(res.editDraftId) + " · Revision " + esc(res.revision) + (res.idempotentReplay ? " · Duplicate retry prevented" : "") + "</p></div>";
+        html += "<span class='badge badge-ok'>Updated (" + list.length + ")</span></div>";
+        html += "<div class='banner-ok'>Successfully updated " + list.length + " task" + (list.length === 1 ? "" : "s") + " in Ethinos Flow Pro. Audit entries recorded.</div>";
+        html += "<div class='subcard'>";
+        list.forEach(function (t, idx) {
+          html += "<div class='updated-row'><div><div style='font-weight:700;'>" + (idx + 1) + ". " + esc(t.taskName) + "</div>";
+          html += "<div class='muted'>Client: <strong>" + esc(t.clientName) + "</strong> · Changed: " + esc((t.changedFields || []).join(", ")) + "</div>";
+          html += "<div class='muted mono'>Task ID: " + esc(t.taskId) + " · Audit: " + esc(t.auditId) + "</div></div></div>";
+        });
+        html += "</div>";
+        root.innerHTML = html;
+        notifySizeChanged();
+      }
+
+      function renderCancelledState(root) {
+        var d = state.data || {};
+        var html = "";
+        html += "<div class='header'><div><h2 class='title'>Ethinos Flow Pro · Edit Draft Cancelled</h2>";
+        html += "<p class='muted'>Edit Draft " + esc(d.editDraftId || "") + "</p></div>";
+        html += "<span class='badge badge-warn'>Cancelled</span></div>";
+        html += "<div class='banner-warn'>This edit draft was cancelled. No existing tasks were modified.</div>";
+        root.innerHTML = html;
+        notifySizeChanged();
+      }
+
+      function renderBulkPanel(opts, selectedCount) {
+        var b = state.bulk;
+        var html = "<div class='bulk-panel' id='bulk-edit-panel'>";
+        html += "<div class='bulk-header'><h3 class='bulk-title'>Bulk Edit Selected Tasks (" + selectedCount + " selected)</h3>";
+        html += "<button type='button' id='btn-bulk-apply' class='btn-primary' " + (state.busy || selectedCount === 0 ? "disabled" : "") + ">Apply to Selected (" + selectedCount + ")</button></div>";
+        if (state.bulkErr) html += "<div class='banner-err' style='margin-bottom:8px;'>" + esc(state.bulkErr) + "</div>";
+        html += "<div class='bulk-grid'>";
+
+        html += "<label class='field'>Status<select class='bulk-field' data-bulk='status'" + (state.busy ? " disabled" : "") + "><option value=''>— No change —</option>";
+        STATUS_OPTIONS.forEach(function (st) { html += "<option value='" + esc(st) + "' " + (b.status === st ? "selected" : "") + ">" + esc(st) + "</option>"; });
+        html += "</select></label>";
+
+        html += "<label class='field'>Assignee<select class='bulk-field' data-bulk='assigneeId'" + (state.busy ? " disabled" : "") + "><option value=''>— No change —</option>";
+        (opts.users || []).forEach(function (u) { html += "<option value='" + esc(u.id) + "' " + (String(b.assigneeId) === String(u.id) ? "selected" : "") + ">" + esc(u.name) + "</option>"; });
+        html += "</select></label>";
+
+        html += "<label class='field'><span class='field-label-row'><span>Start Date</span><span class='date-fmt'>" + esc(b.date ? isoToDisplayDate(b.date) : "No change") + "</span></span>";
+        html += "<input type='date' class='bulk-field' data-bulk='date' value='" + esc(b.date) + "'" + (state.busy ? " disabled" : "") + " /></label>";
+
+        html += "<label class='field'><span class='field-label-row'><span>Due Date</span><span class='date-fmt'>" + esc(b.clearDueDate ? "Clear due date" : (b.dueDate ? isoToDisplayDate(b.dueDate) : "No change")) + "</span></span>";
+        html += "<div class='date-row'><input type='date' class='bulk-field' data-bulk='dueDate' value='" + esc(b.dueDate) + "'" + (b.date ? " min='" + esc(b.date) + "'" : "") + (state.busy ? " disabled" : "") + " />";
+        html += "<button type='button' class='btn-clear' id='bulk-clear-due'" + (state.busy ? " disabled" : "") + ">Clear</button></div></label>";
+
+        html += "<label class='field'>Department<select class='bulk-field' data-bulk='department'" + (state.busy ? " disabled" : "") + "><option value=''>— No change —</option>";
+        (opts.departments || []).forEach(function (dept) { html += "<option value='" + esc(dept) + "' " + (b.department === dept ? "selected" : "") + ">" + esc(dept) + "</option>"; });
+        html += "</select></label>";
+
+        html += "<label class='field'>Category<select class='bulk-field' data-bulk='category'" + (state.busy ? " disabled" : "") + "><option value=''>— No change —</option>";
+        (opts.categories || []).forEach(function (cat) { html += "<option value='" + esc(cat) + "' " + (b.category === cat ? "selected" : "") + ">" + esc(cat) + "</option>"; });
+        html += "</select></label>";
+
+        html += "<label class='field'>Billable<select class='bulk-field' data-bulk='billable'" + (state.busy ? " disabled" : "") + ">";
+        html += "<option value=''>— No change —</option><option value='true' " + (b.billable === "true" ? "selected" : "") + ">Billable</option><option value='false' " + (b.billable === "false" ? "selected" : "") + ">Non-billable</option></select></label>";
+
+        html += "<label class='field'>QC Requirement<select class='bulk-field' data-bulk='qcEnabled'" + (state.busy ? " disabled" : "") + ">";
+        html += "<option value=''>— No change —</option><option value='true' " + (b.qcEnabled === "true" ? "selected" : "") + ">QC Required</option><option value='false' " + (b.qcEnabled === "false" ? "selected" : "") + ">No QC</option></select></label>";
+
+        if (b.qcEnabled === "true") {
+          html += "<label class='field'>QC Reviewer<select class='bulk-field' data-bulk='qcAssigneeId'" + (state.busy ? " disabled" : "") + "><option value=''>Select QC reviewer (optional)</option>";
+          getQcReviewers(opts, null).forEach(function (r) {
+            html += "<option value='" + esc(r.id) + "' " + (String(b.qcAssigneeId) === String(r.id) ? "selected" : "") + ">" + esc(r.name + (r.role ? " (" + r.role + ")" : "")) + "</option>";
+          });
+          html += "</select></label>";
+        }
+
+        html += "<label class='field'>Recurrence<select class='bulk-field' data-bulk='repeatFrequency'" + (state.busy ? " disabled" : "") + "><option value=''>— No change —</option>";
+        REPEAT_OPTIONS.forEach(function (rf) { html += "<option value='" + esc(rf) + "' " + (b.repeatFrequency === rf ? "selected" : "") + ">" + esc(rf) + "</option>"; });
+        html += "</select></label>";
+
+        if (b.repeatFrequency && b.repeatFrequency !== "Once") {
+          html += "<label class='field'><span class='field-label-row'><span>Recurrence End Date</span><span class='date-fmt'>" + esc(b.clearRepeatEnd ? "Clear end date" : (b.repeatEnd ? isoToDisplayDate(b.repeatEnd) : "Optional")) + "</span></span>";
+          html += "<div class='date-row'><input type='date' class='bulk-field' data-bulk='repeatEnd' value='" + esc(b.repeatEnd) + "'" + (b.date ? " min='" + esc(b.date) + "'" : "") + (state.busy ? " disabled" : "") + " />";
+          html += "<button type='button' class='btn-clear' id='bulk-clear-repeat-end'" + (state.busy ? " disabled" : "") + ">Clear</button></div></label>";
+        }
+
+        html += "</div></div>";
+        return html;
+      }
+
+      function render() {
+        try {
+          var root = document.getElementById("root");
+          if (!root) return;
+          if (state.locked === "updated") { renderUpdatedState(root); return; }
+          if (state.locked === "cancelled") { renderCancelledState(root); return; }
+
+          var d = state.data;
+          if (!d || !d.validation) {
+            root.innerHTML = "<p class='muted'>Waiting for validated task edit preview...</p>";
+            notifySizeChanged();
+            return;
+          }
+
+          var v = d.validation;
+          var opts = d.options || { users: [], usersByClient: {}, qcReviewers: [], qcReviewersByClient: {}, categories: [], departments: [], timezone: "Asia/Kolkata" };
+          var items = v.items || [];
+          var authItems = items.filter(function (i) { return i.authorised; });
+          var selectedCount = Object.keys(state.selected).filter(function (k) { return state.selected[k]; }).length;
+          var hasLocalDateError = false;
+
+          var html = "";
+          html += "<div class='header'><div><h2 class='title'>Ethinos Flow Pro · Edit Tasks Preview</h2>";
+          html += "<p class='muted'>Edit Draft " + esc(d.editDraftId) + " · Revision " + esc(d.revision) + " · Timezone: " + esc(opts.timezone || v.timezone) + "</p></div>";
+          html += "<span class='badge " + (v.valid && !state.dirty ? "badge-ok" : "badge-warn") + "'>" + (v.valid && !state.dirty ? "Ready to Update" : (state.dirty ? "Revalidation Needed" : "Action Required")) + "</span></div>";
+
+          if (state.errorMsg) html += "<div class='banner-err'>" + esc(state.errorMsg) + "</div>";
+          if (state.statusMsg) html += "<div class='banner-warn'>" + esc(state.statusMsg) + "</div>";
+          if (state.dirty) html += "<div class='banner-warn'>You modified selections or field values. Click <strong>Apply Edits</strong> to revalidate before updating tasks.</div>";
+
+          if (v.authorisationWarnings && v.authorisationWarnings.length) {
+            html += "<div class='banner-err'><strong>Authorisation warnings (" + v.authorisationWarnings.length + " skipped):</strong><ul style='margin:4px 0 0;padding-left:16px;'>";
+            v.authorisationWarnings.forEach(function (w) {
+              html += "<li><span class='mono'>" + esc(w.taskId) + "</span>: " + esc(w.message) + "</li>";
+            });
+            html += "</ul></div>";
+          }
+
+          if (v.issues && v.issues.length) {
+            html += "<div class='banner-err'><strong>Validation issues (" + v.issues.length + "):</strong><ul style='margin:4px 0 0;padding-left:16px;'>";
+            v.issues.forEach(function (iss) { html += "<li><strong>" + esc(iss.field) + ":</strong> " + esc(iss.message) + "</li>"; });
+            html += "</ul></div>";
+          }
+
+          if (authItems.length > 1) {
+            html += renderBulkPanel(opts, selectedCount);
+          }
+
+          items.forEach(function (it, idx) {
+            if (!it.authorised) {
+              html += "<div class='subcard unauthorised'>";
+              html += "<div style='display:flex;justify-content:space-between;align-items:center;gap:8px;'>";
+              html += "<span style='font-weight:700;'>Task #" + (idx + 1) + ": " + esc((it.existing && it.existing.name) || it.taskId) + "</span>";
+              html += "<span class='badge badge-err'>Not Authorised</span></div>";
+              html += "<p class='muted' style='margin-top:4px;'>" + esc(it.authorisationWarning) + "</p></div>";
+              return;
+            }
+
+            var ed = state.edits[it.itemId] || {};
+            var ex = it.existing || {};
+            var isSelected = Boolean(state.selected[it.itemId]);
+            var localErrs = getLocalDateErrors(ed);
+            if (localErrs.dueDate || localErrs.repeatEnd) hasLocalDateError = true;
+            var assignees = getAssignees(opts, it.clientId);
+            var reviewers = getQcReviewers(opts, it.clientId);
+
+            html += "<div class='subcard" + (isSelected ? "" : " deselected") + "'>";
+            html += "<div style='display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;'>";
+            html += "<label style='display:flex;align-items:center;gap:6px;font-weight:700;cursor:pointer;'>";
+            html += "<input type='checkbox' class='sel-box' style='width:auto;' data-id='" + esc(it.itemId) + "' " + (isSelected ? "checked" : "") + (state.busy ? " disabled" : "") + " />";
+            html += "Task #" + (idx + 1) + ": " + esc(ed.name || ex.name) + " (" + esc(it.clientName) + ")</label>";
+            html += "<span class='muted mono'>ID: " + esc(it.taskId) + "</span></div>";
+
+            if (it.changedFields && it.changedFields.length) {
+              html += "<div class='diff-list'>";
+              it.changedFields.forEach(function (f) {
+                var prevStr = f === "date" || f === "dueDate" || f === "repeatEnd"
+                  ? (isoToDisplayDate(pmtDateToIso(ex[f])) || "Blank")
+                  : String(ex[f] == null ? "Blank" : ex[f]);
+                var nextStr = f === "date" || f === "dueDate" || f === "repeatEnd"
+                  ? (isoToDisplayDate(pmtDateToIso(it.proposed[f])) || "Blank")
+                  : String(it.proposed[f] == null ? "Blank" : it.proposed[f]);
+                html += "<span class='diff-chip'><strong>" + esc(f) + ":</strong> <span class='diff-prev'>" + esc(prevStr) + "</span> → " + esc(nextStr) + "</span>";
+              });
+              html += "</div>";
+            }
+
+            html += "<div class='grid'>";
+            html += "<label class='field'>Status<select class='ed-field' data-id='" + esc(it.itemId) + "' data-field='status'" + (state.busy ? " disabled" : "") + ">";
+            STATUS_OPTIONS.forEach(function (st) { html += "<option value='" + esc(st) + "' " + (ed.status === st ? "selected" : "") + ">" + esc(st) + "</option>"; });
+            html += "</select></label>";
+
+            html += "<label class='field'>Assignee<select class='ed-field' data-id='" + esc(it.itemId) + "' data-field='assigneeId'" + (state.busy ? " disabled" : "") + ">";
+            assignees.forEach(function (u) { html += "<option value='" + esc(u.id) + "' " + (String(ed.assigneeId) === String(u.id) ? "selected" : "") + ">" + esc(u.name) + "</option>"; });
+            html += "</select></label>";
+
+            html += "<label class='field'>Department<select class='ed-field' data-id='" + esc(it.itemId) + "' data-field='department'" + (state.busy ? " disabled" : "") + "><option value=''>Select department...</option>";
+            (opts.departments || []).forEach(function (dept) { html += "<option value='" + esc(dept) + "' " + (ed.department === dept ? "selected" : "") + ">" + esc(dept) + "</option>"; });
+            html += "</select></label>";
+
+            html += "<label class='field'>Category<select class='ed-field' data-id='" + esc(it.itemId) + "' data-field='category'" + (state.busy ? " disabled" : "") + ">";
+            (opts.categories || []).forEach(function (cat) { html += "<option value='" + esc(cat) + "' " + (ed.category === cat ? "selected" : "") + ">" + esc(cat) + "</option>"; });
+            html += "</select></label>";
+
+            html += "<label class='field'><span class='field-label-row'><span>Start Date</span><span class='date-fmt'>" + esc(isoToDisplayDate(ed.date) || "Not set") + "</span></span>";
+            html += "<input type='date' class='ed-field' data-id='" + esc(it.itemId) + "' data-field='date' value='" + esc(ed.date || "") + "'" + (state.busy ? " disabled" : "") + " /></label>";
+
+            html += "<label class='field'><span class='field-label-row'><span>Due Date</span><span class='date-fmt'>" + esc(ed.dueDate ? isoToDisplayDate(ed.dueDate) : "Blank") + "</span></span>";
+            html += "<div class='date-row'><input type='date' class='ed-field' data-id='" + esc(it.itemId) + "' data-field='dueDate' value='" + esc(ed.dueDate || "") + "'" + (ed.date ? " min='" + esc(ed.date) + "'" : "") + (state.busy ? " disabled" : "") + " />";
+            if (ed.dueDate) html += "<button type='button' class='btn-clear clear-date-btn' data-id='" + esc(it.itemId) + "' data-field='dueDate'" + (state.busy ? " disabled" : "") + ">×</button>";
+            html += "</div>" + (localErrs.dueDate ? "<div class='field-err'>" + esc(localErrs.dueDate) + "</div>" : "") + "</label>";
+
+            html += "<label class='field'>Billable<select class='ed-field' data-id='" + esc(it.itemId) + "' data-field='billable'" + (state.busy ? " disabled" : "") + ">";
+            html += "<option value='true' " + (ed.billable !== false ? "selected" : "") + ">Billable</option><option value='false' " + (ed.billable === false ? "selected" : "") + ">Non-billable</option></select></label>";
+
+            html += "<label class='field'>QC Requirement<select class='ed-field' data-id='" + esc(it.itemId) + "' data-field='qcEnabled'" + (state.busy ? " disabled" : "") + ">";
+            html += "<option value='false' " + (!ed.qcEnabled ? "selected" : "") + ">No QC</option><option value='true' " + (ed.qcEnabled ? "selected" : "") + ">QC Required</option></select></label>";
+
+            if (ed.qcEnabled) {
+              html += "<label class='field'>QC Reviewer<select class='ed-field' data-id='" + esc(it.itemId) + "' data-field='qcAssigneeId'" + (state.busy ? " disabled" : "") + "><option value=''>Select QC reviewer (optional)</option>";
+              reviewers.forEach(function (r) {
+                html += "<option value='" + esc(r.id) + "' " + (String(ed.qcAssigneeId) === String(r.id) ? "selected" : "") + ">" + esc(r.name + (r.role ? " (" + r.role + ")" : "")) + "</option>";
+              });
+              html += "</select></label>";
+            }
+
+            html += "<label class='field'>Recurrence<select class='ed-field' data-id='" + esc(it.itemId) + "' data-field='repeatFrequency'" + (state.busy ? " disabled" : "") + ">";
+            REPEAT_OPTIONS.forEach(function (rf) { html += "<option value='" + esc(rf) + "' " + ((ed.repeatFrequency || "Once") === rf ? "selected" : "") + ">" + esc(rf) + "</option>"; });
+            html += "</select></label>";
+
+            if ((ed.repeatFrequency || "Once") !== "Once") {
+              html += "<label class='field'><span class='field-label-row'><span>Recurrence End Date</span><span class='date-fmt'>" + esc(ed.repeatEnd ? isoToDisplayDate(ed.repeatEnd) : "Optional") + "</span></span>";
+              html += "<div class='date-row'><input type='date' class='ed-field' data-id='" + esc(it.itemId) + "' data-field='repeatEnd' value='" + esc(ed.repeatEnd || "") + "'" + (ed.date ? " min='" + esc(ed.date) + "'" : "") + (state.busy ? " disabled" : "") + " />";
+              if (ed.repeatEnd) html += "<button type='button' class='btn-clear clear-date-btn' data-id='" + esc(it.itemId) + "' data-field='repeatEnd'" + (state.busy ? " disabled" : "") + ">×</button>";
+              html += "</div>" + (localErrs.repeatEnd ? "<div class='field-err'>" + esc(localErrs.repeatEnd) + "</div>" : "") + "</label>";
+            }
+
+            html += "</div>";
+            html += "<label class='field' style='margin-top:8px;'>Task Name<input type='text' class='ed-field' data-id='" + esc(it.itemId) + "' data-field='name' value='" + esc(ed.name) + "'" + (state.busy ? " disabled" : "") + " /></label>";
+            html += "<label class='field' style='margin-top:6px;'>Description<textarea rows='2' class='ed-field' data-id='" + esc(it.itemId) + "' data-field='comment'" + (state.busy ? " disabled" : "") + ">" + esc(ed.comment) + "</textarea></label>";
+            html += "</div>";
+          });
+
+          html += "<div class='footer'>";
+          html += "<button type='button' id='btn-cancel' class='btn-secondary' " + (state.busy ? "disabled" : "") + ">Cancel</button>";
+          html += "<div style='display:flex;gap:8px;'>";
+          html += "<button type='button' id='btn-revalidate' class='btn-primary' " + (state.busy || hasLocalDateError ? "disabled" : "") + ">Apply Edits</button>";
+          html += "<button type='button' id='btn-apply-updates' class='btn-update' " + (!d.readyForConfirmation || !d.confirmationToken || state.dirty || hasLocalDateError || selectedCount === 0 || state.busy ? "disabled" : "") + ">Update Selected Tasks (" + selectedCount + ")</button>";
+          html += "</div></div>";
+
+          root.innerHTML = html;
+
+          root.querySelectorAll(".bulk-field").forEach(function (el) {
+            el.addEventListener("change", function (e) {
+              var k = e.target.dataset.bulk;
+              state.bulk[k] = e.target.value;
+              if (k === "dueDate" && e.target.value) state.bulk.clearDueDate = false;
+              if (k === "repeatEnd" && e.target.value) state.bulk.clearRepeatEnd = false;
+              if (k === "qcEnabled" && e.target.value !== "true") state.bulk.qcAssigneeId = "";
+              state.bulkErr = "";
+              render();
+            });
+          });
+          var bcd = document.getElementById("bulk-clear-due");
+          if (bcd) bcd.addEventListener("click", function () { state.bulk.dueDate = ""; state.bulk.clearDueDate = true; render(); });
+          var bcre = document.getElementById("bulk-clear-repeat-end");
+          if (bcre) bcre.addEventListener("click", function () { state.bulk.repeatEnd = ""; state.bulk.clearRepeatEnd = true; render(); });
+
+          var btnBulk = document.getElementById("btn-bulk-apply");
+          if (btnBulk) btnBulk.addEventListener("click", function () {
+            var b = state.bulk;
+            if (b.date && b.dueDate && b.dueDate < b.date) { state.bulkErr = "Bulk due date cannot be earlier than bulk start date."; render(); return; }
+            if (b.date && b.repeatFrequency && b.repeatFrequency !== "Once" && b.repeatEnd && b.repeatEnd < b.date) { state.bulkErr = "Bulk recurrence end date cannot be earlier than bulk start date."; render(); return; }
+            Object.keys(state.selected).forEach(function (id) {
+              if (!state.selected[id] || !state.edits[id]) return;
+              var ed = state.edits[id];
+              if (b.status) ed.status = b.status;
+              if (b.assigneeId) ed.assigneeId = b.assigneeId;
+              if (b.date) ed.date = b.date;
+              if (b.clearDueDate) ed.dueDate = ""; else if (b.dueDate) ed.dueDate = b.dueDate;
+              if (b.department) ed.department = b.department;
+              if (b.category) ed.category = b.category;
+              if (b.billable === "true" || b.billable === "false") ed.billable = b.billable === "true";
+              if (b.qcEnabled === "true" || b.qcEnabled === "false") { ed.qcEnabled = b.qcEnabled === "true"; if (!ed.qcEnabled) ed.qcAssigneeId = ""; }
+              if (b.qcAssigneeId && ed.qcEnabled) ed.qcAssigneeId = b.qcAssigneeId;
+              if (b.repeatFrequency) { ed.repeatFrequency = b.repeatFrequency; if (b.repeatFrequency === "Once") ed.repeatEnd = ""; }
+              if (b.clearRepeatEnd) ed.repeatEnd = ""; else if (b.repeatEnd && ed.repeatFrequency !== "Once") ed.repeatEnd = b.repeatEnd;
+            });
+            state.dirty = true;
+            state.statusMsg = "Bulk edits staged. Click Apply Edits to revalidate before updating.";
+            render();
+          });
+
+          root.querySelectorAll(".sel-box").forEach(function (el) {
+            el.addEventListener("change", function (e) { state.selected[e.target.dataset.id] = e.target.checked; state.dirty = true; render(); });
+          });
+          root.querySelectorAll(".clear-date-btn").forEach(function (btn) {
+            btn.addEventListener("click", function () {
+              if (state.edits[btn.dataset.id]) { state.edits[btn.dataset.id][btn.dataset.field] = ""; state.dirty = true; render(); }
+            });
+          });
+          root.querySelectorAll(".ed-field").forEach(function (el) {
+            function onEd(e) {
+              var id = e.target.dataset.id, f = e.target.dataset.field;
+              if (!state.edits[id]) return;
+              if (f === "billable" || f === "qcEnabled") {
+                state.edits[id][f] = e.target.value === "true";
+                if (f === "qcEnabled" && !state.edits[id].qcEnabled) state.edits[id].qcAssigneeId = "";
+              } else {
+                state.edits[id][f] = e.target.value;
+                if (f === "repeatFrequency" && e.target.value === "Once") state.edits[id].repeatEnd = "";
+              }
+              state.dirty = true;
+            }
+            el.addEventListener("input", onEd);
+            el.addEventListener("change", function (e) { onEd(e); render(); });
+          });
+
+          var btnCancel = document.getElementById("btn-cancel");
+          if (btnCancel) btnCancel.addEventListener("click", function () { callTool("cancel_task_edit_draft", { editDraftId: d.editDraftId }); });
+
+          var btnReval = document.getElementById("btn-revalidate");
+          if (btnReval) btnReval.addEventListener("click", function () {
+            var itemUpdates = Object.keys(state.edits).map(function (id) {
+              var ed = state.edits[id];
+              return {
+                itemId: id,
+                selected: Boolean(state.selected[id]),
+                changes: {
+                  name: ed.name,
+                  comment: ed.comment,
+                  status: ed.status,
+                  assigneeId: ed.assigneeId || undefined,
+                  departments: ed.department ? [ed.department] : undefined,
+                  category: ed.category || undefined,
+                  date: ed.date || undefined,
+                  dueDate: ed.dueDate ? ed.dueDate : null,
+                  billable: ed.billable !== false,
+                  qcEnabled: Boolean(ed.qcEnabled),
+                  qcAssigneeId: ed.qcEnabled && ed.qcAssigneeId ? ed.qcAssigneeId : null,
+                  repeatFrequency: ed.repeatFrequency || "Once",
+                  repeatEnd: (ed.repeatFrequency || "Once") !== "Once" && ed.repeatEnd ? ed.repeatEnd : null
+                }
+              };
+            });
+            callTool("update_task_edit_draft", { editDraftId: d.editDraftId, itemUpdates: itemUpdates })
+              .then(function (r) { if (r) return callTool("validate_task_edit_draft", { editDraftId: d.editDraftId }); });
+          });
+
+          var btnApply = document.getElementById("btn-apply-updates");
+          if (btnApply) btnApply.addEventListener("click", function () {
+            if (state.busy || state.locked || state.dirty) return;
+            callTool("apply_task_edits", {
+              editDraftId: d.editDraftId,
+              revision: d.revision,
+              confirmationToken: d.confirmationToken,
+              employeeConfirmed: true,
+              idempotencyKey: d.editDraftId + ":rev:" + d.revision
+            });
+          });
+
+          notifySizeChanged();
+        } catch (err) {
+          logError("render failed", err);
+        }
+      }
+
+      window.addEventListener("message", function (ev) {
+        var msg = ev && ev.data;
+        if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0") return;
+        if (msg.id != null && rpcPending[msg.id]) {
+          var p = rpcPending[msg.id]; delete rpcPending[msg.id];
+          if (msg.error) p.reject(new Error(msg.error.message || "Host RPC error")); else p.resolve(msg.result);
+          return;
+        }
+        if (msg.method === "ui/notifications/tool-result" && msg.params) {
+          var payload = extractToolPayload(msg.params);
+          if (payload) initFromOutput(payload);
+        } else if (msg.method === "ui/notifications/host-context-changed" && msg.params && msg.params.theme) {
+          applyHostTheme(msg.params.theme);
+        }
+      });
+
+      if (window.parent && window.parent !== window) {
+        sendMcpRequest("ui/initialize", {
+          protocolVersion: "2026-01-26",
+          appInfo: { name: "ethinos-task-edit-preview", version: "1.0.0" },
+          appCapabilities: {}
+        }).then(function (initRes) {
+          state.mcpBridgeReady = true;
+          if (initRes && initRes.hostContext && initRes.hostContext.theme) applyHostTheme(initRes.hostContext.theme);
+          sendMcpNotification("ui/notifications/initialized", {});
+          notifySizeChanged();
+        }).catch(function () {});
+      }
+
+      if (window.openai && window.openai.toolOutput) initFromOutput(window.openai.toolOutput);
+      window.addEventListener("openai:set_globals", function (ev) {
+        if (ev && ev.detail && ev.detail.globals && ev.detail.globals.toolOutput) initFromOutput(ev.detail.globals.toolOutput);
+      });
+    })();
+  </script>
+</body>
+</html>`;
+}

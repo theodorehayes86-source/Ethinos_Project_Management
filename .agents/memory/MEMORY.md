@@ -11,3 +11,4 @@
 - [Mobile team-card layout](mobile-team-card-layout.md) — show full names; compact avatars, badges and actions rather than truncating names.
 - [Dual-theme UI rules](dual-theme-ui-rules.md) — every UI or content change must be built and checked for both Light View and Black View (Ethinos Sunrise Dark).
 - [MCP client write scope](mcp-client-write-scope.md) — only Super Admins can create/update tasks on unassigned clients; all other roles (including Director and Admin) are restricted to their own clients.
+- [MCP task editing & Claude parity](mcp-task-editing-and-claude-parity.md) — `/mcp` is shared identically by ChatGPT and Claude; strict edit permissions (std emp: own Personal only; leadership: assigned clients; Super Admin: all), live options, concurrency & audit trail.

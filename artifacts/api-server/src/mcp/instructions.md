@@ -7,7 +7,8 @@ For **every** task creation request — single or multiple tasks, from emails, m
 `get_task_schema` -> Extract information -> Resolve records -> `prepare_task_draft` -> `validate_task_draft` (opens the interactive task preview automatically) -> Explicit employee confirmation -> `create_tasks`.
 
 - **Interactive preview is the default:** Always call `validate_task_draft` immediately after `prepare_task_draft` and after any `update_task_draft` so the interactive preview widget opens automatically. Employees must never need to ask for a preview.
-- **Conversational fallback:** If the host cannot render the interactive widget, present the full `textPreview` returned by `validate_task_draft` and ask the employee to reply "Confirm" before calling `create_tasks`.
+- **Individual & Bulk Editing of Existing Tasks:** To modify existing tasks (e.g. rescheduling overdue tasks, reassigning, changing status/due dates/QC/recurrence), ALWAYS look up existing tasks first via `search_tasks`, `get_overdue_tasks`, or `get_due_tasks` to obtain their unique `(clientId, taskId)` pairs — NEVER create duplicate tasks as a substitute for editing. Automatically run `prepare_task_edit_draft` -> `validate_task_edit_draft` (opens the interactive edit preview automatically) -> Explicit employee confirmation -> `apply_task_edits`.
+- **Conversational fallback:** If the host cannot render the interactive widget, present the full `textPreview` returned by `validate_task_draft` or `validate_task_edit_draft` and ask the employee to reply "Confirm" before calling `create_tasks` or `apply_task_edits`.
 
 ## Non-Negotiable Rules
 - Always call `get_task_schema` before preparing a task draft; re-fetch if client, department, or task type changes.

@@ -4,6 +4,16 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { registerAppResource } from "@modelcontextprotocol/ext-apps/server";
 import { registerReadOnlyTools } from "./tools/readOnlyTools";
 import { registerTaskDraftTools, type TaskDraftToolsDeps } from "./tools/taskDraftTools";
+import { registerTaskEditTools } from "./tools/taskEditTools";
+import {
+  createFirebaseTaskEditStore,
+  type McpTaskEditStore,
+} from "./services/taskEditService";
+import {
+  TASK_EDIT_PREVIEW_MIME_TYPE,
+  TASK_EDIT_PREVIEW_RESOURCE_URI,
+  buildTaskEditPreviewWidgetHtml,
+} from "./resources/taskEditPreview";
 import {
   createInMemoryChecklistDraftStore,
   registerChecklistTools,
@@ -75,6 +85,7 @@ export function loadCreateTaskSkill(): string {
 }
 
 export interface EthinosMcpServerDeps extends Partial<TaskDraftToolsDeps> {
+  editStore?: McpTaskEditStore;
   checklistDraftStore?: ChecklistDraftStore;
   templateDraftStore?: TemplateDraftStore;
 }
@@ -121,6 +132,12 @@ export function createEthinosMcpServer(
     publicOrigin: draftDeps?.publicOrigin,
     now: draftDeps?.now,
   });
+  registerTaskEditTools(server, ctx, reader, {
+    editStore: draftDeps?.editStore ?? createFirebaseTaskEditStore(),
+    taskWriter,
+    activityStore: draftDeps?.activityStore,
+    now: draftDeps?.now,
+  });
   registerChecklistTools(server, ctx, reader, {
     store: draftDeps?.checklistDraftStore ?? createInMemoryChecklistDraftStore(),
     writer: taskWriter,
@@ -162,6 +179,41 @@ export function createEthinosMcpServer(
             },
             "openai/widgetDescription":
               "Interactive Ethinos Flow Pro task preview with authorised client/assignee/category selectors, field-level validation errors, duplicate warnings, Cancel, and Create Selected Tasks.",
+            "openai/widgetPrefersBorder": true,
+          },
+        },
+      ],
+    }),
+  );
+
+  // Expose the MCP Apps / OpenAI Apps SDK interactive task-editing preview component (with conversational text fallback).
+  registerAppResource(
+    server,
+    "ethinos-task-edit-preview",
+    TASK_EDIT_PREVIEW_RESOURCE_URI,
+    {
+      title: "Ethinos Flow Pro Interactive Task Edit Preview",
+      description:
+        "Interactive MCP Apps / OpenAI Apps SDK task edit preview showing existing vs proposed values, calendar date selectors, bulk editing, authorisation warnings, Cancel, and Update Selected Tasks.",
+      mimeType: TASK_EDIT_PREVIEW_MIME_TYPE,
+    },
+    async () => ({
+      contents: [
+        {
+          uri: TASK_EDIT_PREVIEW_RESOURCE_URI,
+          mimeType: TASK_EDIT_PREVIEW_MIME_TYPE,
+          text: buildTaskEditPreviewWidgetHtml(),
+          _meta: {
+            ui: {
+              prefersBorder: true,
+              csp: {
+                connectDomains: [],
+                resourceDomains: [],
+                frameDomains: [],
+              },
+            },
+            "openai/widgetDescription":
+              "Interactive Ethinos Flow Pro task editing preview with selection checkboxes, existing vs proposed diffs, calendar date pickers, bulk edit panel, authorisation warnings, Cancel, and Update Selected Tasks.",
             "openai/widgetPrefersBorder": true,
           },
         },

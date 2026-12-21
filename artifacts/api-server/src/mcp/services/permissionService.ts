@@ -165,6 +165,93 @@ export function getQcReviewersForClient(
 }
 
 /**
+ * Determine whether an authenticated employee has client-level leadership permissions
+ * for a given client workspace using existing PMT role definitions and client assignments.
+ */
+export function hasClientLeadershipPermission(user: PmtUser, client: PmtClient): boolean {
+  if (!isActiveStaff(user)) return false;
+  if (user.role === "Super Admin") return true;
+  if (!isManagementRole(user.role)) return false;
+  if (client.id === "__ethinos__") return true;
+  if (!isActiveClient(client)) return false;
+
+  const assignedProjects = Array.isArray(user.assignedProjects) ? user.assignedProjects : [];
+  if (assignedProjects.includes(client.name)) return true;
+
+  if (CLIENT_OWNER_ROLES.has(user.role) && Array.isArray(client.ownerIds)) {
+    if (client.ownerIds.some((id) => String(id) === String(user.id))) return true;
+  }
+
+  return false;
+}
+
+export interface TaskEditPermissionDecision {
+  allowed: boolean;
+  reason?: string;
+}
+
+/**
+ * Strict role-based authorisation for editing existing PMT tasks:
+ *  - Super Admin: can edit all existing tasks across all clients, departments, and employees (including personal tasks).
+ *  - Standard employees: can edit ONLY their own tasks in their Personal workspace (`__personal__`);
+ *    cannot edit another employee's personal tasks or any existing client tasks (even if assigned to them).
+ *  - Client leadership: can edit existing tasks belonging to clients where they hold an authorised leadership assignment
+ *    (including tasks assigned to other employees), plus their own personal tasks; cannot edit tasks outside their
+ *    leadership clients or another employee's personal tasks.
+ */
+export function canUserEditExistingTask(
+  user: PmtUser,
+  clientId: string,
+  client: PmtClient | null,
+  task: Record<string, unknown>,
+): TaskEditPermissionDecision {
+  if (!isActiveStaff(user)) {
+    return { allowed: false, reason: "Your account is not active." };
+  }
+
+  if (user.role === "Super Admin") {
+    return { allowed: true };
+  }
+
+  if (clientId === "__personal__") {
+    const isOwnPersonalTask =
+      String(task.assigneeId ?? "") === String(user.id) ||
+      String(task.creatorId ?? "") === String(user.id);
+    if (isOwnPersonalTask) {
+      return { allowed: true };
+    }
+    return {
+      allowed: false,
+      reason: "You do not have permission to edit another employee's personal task.",
+    };
+  }
+
+  if (!client) {
+    return {
+      allowed: false,
+      reason: "Target client workspace was not found or is not authorised.",
+    };
+  }
+
+  if (hasClientLeadershipPermission(user, client)) {
+    return { allowed: true };
+  }
+
+  if (!isManagementRole(user.role)) {
+    return {
+      allowed: false,
+      reason:
+        "Standard employees cannot edit existing client tasks. Client-level leadership permissions are required.",
+    };
+  }
+
+  return {
+    allowed: false,
+    reason: `You do not have client leadership permissions for '${client.name}'.`,
+  };
+}
+
+/**
  * Determine whether an employee can see a specific task record inside an authorised client bucket.
  */
 export function isTaskVisibleToUser(

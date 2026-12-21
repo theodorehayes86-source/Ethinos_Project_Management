@@ -14,6 +14,11 @@ import {
   loadOwnedDraft,
   type McpDraftStore,
 } from "./services/draftService";
+import {
+  createFirebaseTaskEditStore,
+  createInMemoryTaskEditStore,
+  type McpTaskEditStore,
+} from "./services/taskEditService";
 import { validateTaskDraft } from "./services/validationService";
 import {
   createFirebaseTaskWriter,
@@ -51,6 +56,7 @@ export interface McpTransportDeps {
   store: McpOAuthStore;
   reader?: McpDataReader;
   draftStore?: McpDraftStore;
+  editStore?: McpTaskEditStore;
   taskWriter?: McpTaskWriter;
   configStore?: McpConfigStore;
   activityStore?: McpActivityStore;
@@ -69,6 +75,8 @@ export function createMcpTransportRouter(deps: McpTransportDeps): IRouter {
   const router: IRouter = Router();
   const reader = deps.reader ?? defaultReader;
   const draftStore = deps.draftStore ?? createFirebaseDraftStore();
+  const editStore = deps.editStore ?? createFirebaseTaskEditStore();
+  const reviewerEditStore = createInMemoryTaskEditStore();
   const taskWriter = deps.taskWriter ?? createFirebaseTaskWriter();
   const configStore = deps.configStore ?? createFirebaseConfigStore();
   const activityStore = deps.activityStore ?? createFirebaseActivityStore();
@@ -186,6 +194,7 @@ export function createMcpTransportRouter(deps: McpTransportDeps): IRouter {
       isReviewerSandbox ? reviewerSandbox.reader : reader,
       {
         draftStore: isReviewerSandbox ? reviewerSandbox.draftStore : draftStore,
+        editStore: isReviewerSandbox ? reviewerEditStore : editStore,
         taskWriter: isReviewerSandbox ? reviewerSandbox.taskWriter : taskWriter,
         checklistDraftStore: isReviewerSandbox ? reviewerSandbox.checklistDraftStore : checklistDraftStore,
         templateDraftStore: isReviewerSandbox ? reviewerSandbox.templateDraftStore : templateDraftStore,
